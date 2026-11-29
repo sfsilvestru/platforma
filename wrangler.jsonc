@@ -18,12 +18,10 @@
   "keep_vars": true,
   "env": {
     "staging": {
-      "name": "platforma-staging",
-      "keep_vars": true
+      "name": "platforma-staging"
     },
     "production": {
-      "name": "platforma-production",
-      "keep_vars": true
+      "name": "platforma-production"
     }
   }
 }
