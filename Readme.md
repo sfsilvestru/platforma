@@ -1,1 +1,170 @@
-# Platforma Web Sfantul Silvestru
+# Platforma Web Sfântul Silvestru
+
+Platformă web privată pentru comunitatea Parohiei Sfântul Silvestru din București. Accesul este permis doar utilizatorilor autentificați, în funcție de rol și de funcțiile (privilegiile) primite. Înscrierea se face doar prin invitație sau manual.
+
+> Documentație pentru dezvoltatori. Regulile pentru agenți AI sunt în [AGENTS.md](AGENTS.md), iar rețetele de lucru în [SKILLS.md](SKILLS.md).
+
+## Stare
+
+| Componentă | Stare |
+| --- | --- |
+| Schelet Astro + Cloudflare Workers, teme închisă (implicit) / deschisă | gata |
+| Autentificare cu ID cont, nume vizual, telefon sau e-mail + parolă | gata, netestată pe un proiect Supabase real |
+| Blocare după încercări eșuate (5 în 10 minute → 10 minute) | gata, testat pe PGlite |
+| Cont developer din variabilele Workerului | gata, netestat pe un proiect Supabase real |
+| Roluri, titluri și funcții în baza de date (RLS + RPC) | gata, testat pe PGlite |
+| Panou ascuns `/admin/developer` (matrice utilizatori × funcții, activare funcții) | gata |
+| Avizier (structura paginii: anunțuri stânga, program liturgic dreapta) | doar structura |
+| Programator spovedanie, Cateheza copii/adulți, Formulare pomelnic | pagini de așteptare |
+| Invitații (e-mail Brevo), creare manuală de conturi, Google/Facebook | planificat |
+| Editor program liturgic (calendar ortodox, import din fotografie) | planificat |
+
+Lista completă a funcțiilor și a stării lor: [docs/permisiuni/functii.md](docs/permisiuni/functii.md).
+
+## Arhitectură
+
+- **Astro 7** cu randare pe server (`output: 'server'`) și adaptorul **@astrojs/cloudflare**, rulat pe **Cloudflare Workers**. Sesiunile Astro (KV) și Cloudflare Images nu sunt activate.
+- **Supabase**: PostgreSQL + Auth. Sesiunea este ținută în cookie-uri `httpOnly` prin `@supabase/ssr`. Regulile de acces stau în baza de date (RLS și funcții `security definer`).
+- **Strat de autentificare** ([src/lib/auth/](src/lib/auth/provider.ts)): aplicația folosește doar interfața `AuthProvider`; implementarea curentă este [supabase-provider.ts](src/lib/auth/supabase-provider.ts). Pentru migrarea pe alt furnizor se înlocuiesc adaptorul și funcția SQL `public.current_profile_id()`.
+- **Middleware** ([src/middleware.ts](src/middleware.ts)): validează sesiunea, încarcă profilul (`my_profile()`) și funcțiile utilizatorului (`my_functions()`), protejează rutele și adaugă antete de securitate. Orice rută este privată, cu excepția `/` (autentificare) și `/api/auth/login`.
+- **Securitate**: CSP generat de Astro (hash-uri pentru scripturi/stiluri), verificare de origine pentru formulare și endpointuri, `X-Frame-Options: DENY`, `noindex` în toate mediile.
+- **Servicii planificate**: Cloudinary (imagini), Cloudflare R2 (fișiere), Workers AI (extragerea programului din fotografie), Brevo (e-mail tranzacțional, inclusiv invitațiile trimise de platformă). Se configurează doar când funcționalitatea care le folosește este implementată.
+
+### Roluri, titluri și funcții
+
+| Nivel | Cum se obține | Ce înseamnă |
+| --- | --- | --- |
+| Enoriaș | rol de bază implicit | funcțiile de bază |
+| Preot | rol setat de developer | funcțiile de bază; poate primi funcții individuale de la developer |
+| Moderator | automat, pentru un enoriaș cu cel puțin o funcție acordată | funcțiile primite |
+| Administrator | titlu ales de developer, doar pentru preoți | implicit toate funcțiile de moderare și administrare; deleagă funcții de moderare enoriașilor |
+| Developer | variabilele Workerului `DEVELOPER_USERNAME` / `DEVELOPER_PASSWORD` | tot, inclusiv panoul `/admin/developer` |
+
+Detalii pe roluri în [docs/permisiuni/](docs/permisiuni/functii.md). Sursa canonică pentru cod este [src/lib/permissions/catalog.ts](src/lib/permissions/catalog.ts); `npm test` verifică sincronizarea cu migrările și documentația.
+
+### Conturi și autentificare
+
+- Fiecare cont are un **ID unic** (`profiles.account_id`): număr secvențial de 6 cifre, de la `100001`, atribuit automat, nemodificabil și nereutilizat. Este afișat utilizatorului și poate fi folosit la autentificare.
+- Identificatori acceptați la autentificare: ID cont, nume vizual (unic), telefon sau e-mail (ambele opționale, stocate în profil).
+- Supabase Auth cere e-mail sau telefon pentru fiecare cont. Adaptorul creează în fundal un cont tehnic cu același ID ca profilul și e-mailul tehnic `<id-profil>@auth.invalid` (domeniu rezervat, care nu primește mesaje). Nu este afișat și nu se folosește în afara adaptorului.
+- **Blocare după încercări eșuate** (similar fail2ban): 5 eșecuri în 10 minute de pe aceeași conexiune → blocare 10 minute. Conexiunea este identificată prin hash-ul adresei IP (IPv6 grupat pe /64); adresa nu se stochează. Valorile sunt în `LOGIN_GUARD` din [src/lib/auth/login.ts](src/lib/auth/login.ts). Un login reușit resetează contorul.
+
+### Contul developer
+
+Developerul principal se autentifică doar cu `DEVELOPER_USERNAME` și `DEVELOPER_PASSWORD` (secrete ale Workerului). La prima autentificare se creează automat profilul developer (cu numele vizual egal cu `DEVELOPER_USERNAME`) și contul tehnic; la schimbarea parolei în variabile, contul tehnic se actualizează la următoarea autentificare. Parola trebuie să aibă minim 12 caractere, cu litere și cifre (politica Supabase).
+
+Dacă developerul a fost blocat după încercări eșuate, setați `DEVELOPER_BYPASS_LOGIN_GUARD=true`: developerul se poate autentifica oricum (cu datele corecte), iar autentificarea reușită resetează blocarea. Readuceți valoarea la `false` imediat după: cât timp este `true`, numele developerului nu mai este protejat de blocare.
+
+Alți developeri se pot adăuga doar prin SQL (`update public.profiles set is_developer = true where account_id = …`).
+
+## Cerințe
+
+- Node.js `22.23.4` sau mai nou (vezi [.nvmrc](.nvmrc)), npm 10+. Versiunile dependențelor sunt fixate; folosiți `npm ci`.
+- Un proiect Supabase pentru staging și unul pentru producție (separate).
+- Cont Cloudflare cu Workers.
+
+Scripturile de instalare pentru `workerd` și `esbuild` sunt aprobate explicit în `allowScripts` din `package.json`.
+
+## Configurare locală
+
+```sh
+npm ci
+cp .dev.vars.example .dev.vars   # completați cu valorile proiectului de STAGING
+npm run dev                      # http://localhost:4321
+```
+
+Variabile ale Workerului (toate citite la rulare, nu incluse în build; aceleași nume în `.dev.vars` local):
+
+| Variabilă | Obligatorie | Unde o găsiți | Descriere |
+| --- | --- | --- | --- |
+| `SUPABASE_URL` | da | Supabase → Project Settings → Data API (`https://<ref>.supabase.co`) | URL-ul API al proiectului |
+| `SUPABASE_PUBLISHABLE_KEY` | da | Supabase → Project Settings → API Keys (`sb_publishable_…`) | cheia folosită cu sesiunea utilizatorului (RLS) |
+| `SUPABASE_SECRET_KEY` | da | Supabase → Project Settings → API Keys → Secret keys (`sb_secret_…`) | doar pe server, pentru fluxul de autentificare |
+| `DEVELOPER_USERNAME` | da, pentru acces developer | ales de voi | numele de autentificare și numele vizual al developerului |
+| `DEVELOPER_PASSWORD` | da, pentru acces developer | alesă de voi (≥ 12 caractere, litere și cifre) | parola developerului |
+| `DEVELOPER_BYPASS_LOGIN_GUARD` | nu (implicit `false`) | — | `true` doar temporar, pentru deblocarea developerului |
+| `AUTH_PROVIDERS` | nu (implicit gol) | — | furnizori OAuth activați (`google,facebook`), când vor fi implementați |
+
+Cloudinary, R2, Workers AI și Brevo nu au încă variabile sau bindinguri; se adaugă odată cu funcționalitățile care le folosesc.
+
+`.dev.vars` și `.env.*` sunt ignorate de Git; se versionează doar fișierele `*.example`. Atenție: local se lucrează pe staging, deci orice scriere modifică date reale de test.
+
+`npm run dev` rulează Astro în runtime-ul workerd. Pentru a verifica artefactul final folosiți `npm run preview` (build + `wrangler dev`, http://localhost:8787).
+
+## Baza de date
+
+Migrările sunt în [supabase/migrations/](supabase/migrations/). Configurația locală a CLI-ului este [supabase/config.jsonc](supabase/config.jsonc) (înscriere publică dezactivată, seed automat dezactivat).
+
+### Aplicarea migrărilor
+
+Operație manuală, separată de build și deploy. Fiecare mediu are fișierul său local (ignorat de Git), creat din exemplul versionat:
+
+| Fișier | Variabilă | Unde o găsiți |
+| --- | --- | --- |
+| `.env.supabase.staging` / `.env.supabase.production` | `SUPABASE_PROJECT_REF` | Supabase → Project Settings → General → Project ID (20 de caractere) |
+| | `SUPABASE_DB_URL` | Supabase → **Connect** → Session pooler (port 5432) sau Direct connection; păstrați literal `[YOUR-PASSWORD]` |
+
+Parola bazei de date (Supabase → Project Settings → Database) nu se scrie nicăieri: scriptul o cere ascuns în terminal.
+
+```sh
+cp .env.supabase.staging.example .env.supabase.staging   # referința + URL cu [YOUR-PASSWORD]
+npm run db:push:staging -- --dry-run
+npm run db:push:staging
+```
+
+Scriptul [scripts/db-push.mjs](scripts/db-push.mjs) validează mediul și ținta (conexiune directă sau Session pooler; Transaction pooler este refuzat), cere confirmarea numelui mediului, verifică accesibilitatea gazdei, cere parola PostgreSQL ascuns și o transmite către Supabase CLI doar prin `PGPASSWORD`. Pentru producție cere în plus referința proiectului și se rulează doar după verificarea pe staging, backup și aprobare.
+
+Dacă rețeaua nu are IPv6 și conexiunea directă eșuează, folosiți URL-ul **Session pooler** din Supabase Dashboard → Connect.
+
+> Transmiterea parolei prin `PGPASSWORD` către `supabase db push --remote=<url>` (CLI 3.x) trebuie confirmată la prima rulare pe staging.
+
+### Seed-uri
+
+Nu există seed-uri automate. Fișierele SQL locale stau în `seeds/` (ignorat de Git) și se rulează doar explicit; un runner dedicat va fi adăugat când va fi nevoie.
+
+### Setări Supabase (per proiect, din Dashboard)
+
+- Authentication → Sign In / Providers: **Allow new users to sign up = dezactivat**; providerul Email activ (conturile tehnice sunt create deja confirmate, deci nu se trimit e-mailuri); parolă minim 10 caractere cu litere și cifre.
+- URL Configuration: Site URL = domeniul mediului.
+- E-mailurile Supabase Auth nu se folosesc; invitațiile vor fi trimise prin Brevo de către platformă.
+- Chei API: se folosesc cheile `sb_publishable_…` / `sb_secret_…`.
+
+## Teste și verificări
+
+```sh
+npm run check    # tipuri Astro/TypeScript
+npm test         # Vitest: logică, catalog permisiuni, script migrări, migrări + RLS pe PGlite
+npm run build
+npm run verify   # toate de mai sus
+```
+
+Testele de bază de date rulează migrările reale pe PGlite (PostgreSQL în WASM) cu o simulare minimă a schemei `auth` și a rolurilor Supabase. Ele nu înlocuiesc verificarea pe staging.
+
+## Deploy
+
+Nu se face deploy fără aprobare. Pași pentru un mediu:
+
+```sh
+npx wrangler secret put SUPABASE_URL --env staging
+npx wrangler secret put SUPABASE_PUBLISHABLE_KEY --env staging
+npx wrangler secret put SUPABASE_SECRET_KEY --env staging
+npx wrangler secret put DEVELOPER_USERNAME --env staging
+npx wrangler secret put DEVELOPER_PASSWORD --env staging
+npm run verify
+npx wrangler deploy --env staging
+```
+
+Valorile se introduc la promptul ascuns al comenzii. Deblocarea developerului: `npx wrangler secret put DEVELOPER_BYPASS_LOGIN_GUARD --env <mediu>` cu valoarea `true`, apoi, după autentificare, `npx wrangler secret delete DEVELOPER_BYPASS_LOGIN_GUARD --env <mediu>` (sau valoarea `false`). Secretele se păstrează la deploy, spre deosebire de variabilele editate în dashboard.
+
+Migrările se aplică separat, înainte de deploy, dacă versiunea nouă depinde de ele. Domeniile și rutele Workerului se configurează pentru fiecare mediu când sunt stabilite. Revenire: `npx wrangler rollback --env <mediu>` (migrările nu se anulează automat).
+
+## Decizii deschise
+
+1. **Conturi fără e-mail și telefon** (create manual): se identifică prin ID cont sau nume vizual; fluxul de creare și de comunicare a parolei inițiale rămâne de stabilit.
+2. **Protecție suplimentară la autentificare**: blocarea după încercări eșuate există; pentru atacuri distribuite se pot adăuga Turnstile și o regulă de rate limiting Cloudflare pe `/api/auth/login`. Limitele proprii ale Supabase Auth văd adresele Workerului, nu ale utilizatorilor.
+3. **Calendarul ortodox**: calendar.patriarhia.ro nu oferă un API public documentat; trebuie verificați termenii de utilizare înainte de preluarea automată. Alternativ: import manual periodic.
+4. **Import din fotografie**: Workers AI (model vizual) propune structura, utilizatorul confirmă; de stabilit modelul și limitele de cost.
+5. **Lista preoților pentru spovedanie**: propunere: preoții sunt utilizatori cu rol `preot` și un marcaj „spovedește”, nu nume fixe în cod.
+6. **Domenii și medii**: domeniile pentru staging și producție, contul Cloudflare și responsabilul de aprobare.
+7. **Unicitatea numelui vizual**: fiind identificator de autentificare, numele vizual este unic (fără diferență de majuscule).
+8. **Google/Facebook**: necesită legarea identității OAuth de un profil existent (doar conturi invitate); de proiectat în adaptor.

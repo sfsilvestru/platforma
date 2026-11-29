@@ -1,0 +1,22 @@
+# Titlu: Moderator (enoriaș cu privilegii)
+
+Titlul nu se alege manual: apare automat pentru un enoriaș care are cel puțin o funcție acordată explicit. Funcțiile pot fi acordate de developer sau de un administrator (doar cele de moderare).
+
+## Funcții disponibile
+
+Toate funcțiile de [enoriaș](enorias.md), plus funcțiile acordate individual dintre:
+
+| Cheie | Funcție | Acordată de | Stare |
+| --- | --- | --- | --- |
+| `avizier.anunturi_gestionare` | Publicare, editare și fixare anunțuri | developer, administrator | planificat |
+| `program.editare` | Editare program liturgic | developer, administrator | planificat |
+| `spovedanie.gestionare` | Gestionare intervale de spovedanie | developer, administrator | planificat |
+| `cateheza.gestionare` | Gestionare conținut cateheze | developer, administrator | planificat |
+| `pomelnic.gestionare` | Vizualizare și procesare pomelnice | developer, administrator | planificat |
+| `utilizatori.creare_manuala` | Creare manuală de conturi | developer, administrator | planificat |
+
+Funcțiile de administrare (`utilizatori.invitare`, `privilegii.delegare_moderare`) pot fi acordate unui enoriaș doar de developer.
+
+## Note
+
+- Un moderator nu poate delega funcții altor utilizatori.

@@ -1,0 +1,69 @@
+---
+import AppLayout from '../layouts/AppLayout.astro';
+---
+
+<AppLayout title="Avizier">
+  <h1 class="sr-only">Avizier</h1>
+  <div class="avizier">
+    <section class="board" aria-labelledby="titlu-anunturi">
+      <h2 id="titlu-anunturi">Anunțuri</h2>
+      <div class="board-surface">
+        <p class="empty muted">Nu există anunțuri fixate deocamdată.</p>
+      </div>
+    </section>
+
+    <aside class="card program" aria-labelledby="titlu-program">
+      <h2 id="titlu-program">Programul liturgic al săptămânii</h2>
+      <p class="empty muted">Programul săptămânii va fi publicat aici.</p>
+    </aside>
+  </div>
+</AppLayout>
+
+<style>
+  .avizier {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(20rem, 26rem);
+    gap: 1.5rem;
+    align-items: start;
+  }
+
+  @media (max-width: 60rem) {
+    .avizier {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  h2 {
+    margin: 0 0 1rem;
+    font-size: 1.35rem;
+    color: var(--accent-strong);
+  }
+
+  .board-surface {
+    min-height: 24rem;
+    padding: 1.5rem;
+    border-radius: 1rem;
+    border: 1px solid var(--border);
+    background:
+      radial-gradient(circle at 20% 20%, rgb(255 255 255 / 0.03), transparent 40%),
+      repeating-linear-gradient(45deg, transparent 0 6px, rgb(0 0 0 / 0.04) 6px 7px),
+      var(--board);
+    box-shadow: inset 0 2px 12px rgb(0 0 0 / 0.25);
+    display: grid;
+    place-items: center;
+  }
+
+  .program {
+    padding: 1.5rem;
+    border-top: 3px solid var(--liturgic);
+  }
+
+  .program h2 {
+    text-align: center;
+  }
+
+  .empty {
+    margin: 0;
+    text-align: center;
+  }
+</style>

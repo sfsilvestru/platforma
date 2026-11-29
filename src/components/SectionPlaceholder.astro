@@ -1,0 +1,43 @@
+---
+interface Props {
+  title: string;
+  description: string;
+}
+
+const { title, description } = Astro.props;
+---
+
+<section class="card placeholder" aria-labelledby="titlu-sectiune">
+  <h1 id="titlu-sectiune">{title}</h1>
+  <p class="muted">{description}</p>
+  <p class="status">Secțiune în pregătire.</p>
+  <slot />
+</section>
+
+<style>
+  .placeholder {
+    padding: 2rem;
+    display: grid;
+    gap: 0.75rem;
+    max-width: 48rem;
+  }
+
+  h1 {
+    margin: 0;
+    color: var(--accent-strong);
+  }
+
+  p {
+    margin: 0;
+  }
+
+  .status {
+    display: inline-block;
+    justify-self: start;
+    padding: 0.25rem 0.75rem;
+    border-radius: 999px;
+    border: 1px dashed var(--border);
+    color: var(--text-muted);
+    font-size: 0.875rem;
+  }
+</style>

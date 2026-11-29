@@ -1,0 +1,74 @@
+# AGENTS.md – reguli pentru agenți AI
+
+Platforma web privată a Parohiei Sfântul Silvestru (București). Citește acest fișier, [Readme.md](Readme.md), [SKILLS.md](SKILLS.md) și [docs/permisiuni/](docs/permisiuni/functii.md) înainte de orice modificare.
+
+## Mod de lucru
+
+- Citește cerința, documentația și codul relevant; identifică traseul care controlează comportamentul și cea mai ieftină verificare. Fă cea mai mică modificare utilă și testeaz-o.
+- Dacă utilizatorul cere doar analiză, explicații sau plan, nu modifica proiectul.
+- Respectă arhitectura existentă (Astro + Cloudflare Workers + Supabase). Nu adăuga dependențe, servicii sau bindinguri fără o nevoie reală și fără să le documentezi.
+- Nu inventa reguli de business, permisiuni, date liturgice sau rezultate de verificare. Întreabă când o decizie importantă nu poate fi dedusă (vezi „Decizii deschise” din Readme).
+- Verifică `git status` înainte de editări și păstrează modificările altora. Nu reseta, nu șterge date, nu crea commituri/branch-uri și nu face push fără cerere explicită.
+- Limba interfeței și a documentației este româna, cu diacritice. Codul (identificatori) poate fi în engleză; cheile funcțiilor sunt în română.
+- Raportează concis ce ai schimbat, ce verificări au trecut și ce nu a putut fi verificat.
+
+## Siguranță
+
+- Nu afișa, nu copia și nu scrie în fișiere versionate parole, tokenuri, chei sau date personale reale. Nu citi conținutul `.dev.vars` sau `.env.*`; cel mult numele variabilelor.
+- Nu cere secrete prin conversație. Parolele se introduc direct în promptul ascuns al terminalului.
+- Nu aplica migrări sau seed-uri pe producție și nu face deploy fără autorizare explicită. Pentru producție cere confirmarea exactă a mediului (și a fișierului, la seed).
+- Migrările, seed-urile și deploy-ul sunt operații separate; niciuna nu se execută implicit din build.
+- `SUPABASE_SECRET_KEY` se folosește doar pe server și doar unde sesiunea utilizatorului nu ajunge (azi: fluxul de autentificare – rezolvarea contului, blocarea după încercări eșuate, contul tehnic al developerului). Toate celelalte operații folosesc `Astro.locals.supabase` (sesiunea utilizatorului, cu RLS).
+- Autentificarea trece exclusiv prin `Astro.locals.auth` (interfața `AuthProvider` din [src/lib/auth/provider.ts](src/lib/auth/provider.ts)). Nu apela `supabase.auth` în afara adaptorului [src/lib/auth/supabase-provider.ts](src/lib/auth/supabase-provider.ts), iar în SQL identitatea se obține doar prin `public.current_profile_id()`, nu prin `auth.uid()`.
+- Aplicația lucrează cu ID-ul profilului (`profiles.id`) și cu ID-ul unic al contului (`profiles.account_id`, nemodificabil). Contul tehnic din Supabase Auth (cu e-mail tehnic `<id>@auth.invalid`) este un detaliu al adaptorului și nu se afișează.
+- Datele din Google Sheets/fotografii/calendare externe și ieșirea AI sunt nefiabile: validează-le pe server înainte de salvare. Nu copia în cod sau teste nume reale de enoriași.
+
+## Permisiuni – regulă obligatorie
+
+Orice funcționalitate nouă care trebuie restricționată **trebuie** să aibă o funcție în catalog. La adăugarea sau modificarea unei funcții actualizează, în aceeași modificare:
+
+1. [src/lib/permissions/catalog.ts](src/lib/permissions/catalog.ts) – cheia, titlul, categoria (`baza`, `moderare`, `administrare`, `dezvoltare`) și starea (`planificat`/`activ`);
+2. o **migrare nouă** în `supabase/migrations/` care inserează/modifică rândul din `public.app_functions` (nu edita migrări deja aplicate pe staging/producție);
+3. [docs/permisiuni/functii.md](docs/permisiuni/functii.md) și fiecare fișier de rol din `docs/permisiuni/` care are acces la funcție;
+4. [src/lib/permissions/routes.ts](src/lib/permissions/routes.ts), dacă funcția protejează o rută.
+
+`npm test` eșuează dacă catalogul, migrările și documentația nu sunt sincronizate. Autoritatea pentru acces este baza de date (`public.has_function`, RLS, funcțiile RPC `security definer`); interfața doar ascunde ce nu este permis.
+
+## Comenzi
+
+| Scop | Comandă |
+| --- | --- |
+| Instalare reproductibilă | `npm ci` |
+| Server de dezvoltare (Astro în workerd) | `npm run dev` → http://localhost:4321 |
+| Verificare tipuri | `npm run check` |
+| Teste (unitare + migrări pe PGlite) | `npm test` |
+| Build | `npm run build` |
+| Preview Worker din build | `npm run preview` → http://localhost:8787 |
+| Toate verificările | `npm run verify` |
+| Migrări (manual, interactiv) | `npm run db:push:staging -- --dry-run`, apoi fără `--dry-run` |
+
+Înainte de a raporta o modificare finalizată rulează cel puțin testele relevante și `npm run verify`; pentru modificări de documentație și `git diff --check`.
+
+## Structură
+
+```text
+src/
+  components/        componente Astro reutilizabile
+  layouts/           BaseLayout (temă, CSP) și AppLayout (navigație autentificată)
+  lib/               logică de domeniu: auth/, permissions/, supabase/, http.ts
+  middleware.ts      sesiune Supabase, încărcarea funcțiilor, protecția rutelor, antete de securitate
+  pages/             rute și endpointuri (api/)
+  styles/            stiluri globale și temele închisă/deschisă
+supabase/migrations/ migrări versionate
+scripts/             operații explicite (db-push)
+tests/               teste Vitest; tests/db/ rulează migrările pe PGlite
+docs/permisiuni/     catalogul descriptiv al funcțiilor și fișierele pe roluri
+```
+
+## Convenții
+
+- Toate paginile sunt randate pe server (`output: 'server'`); orice rută nouă este privată implicit (vezi `PUBLIC_PATHS`).
+- Endpointurile care modifică date: verifică originea (`isSameOrigin`), validează inputul, apelează o funcție RPC care aplică regulile în baza de date și răspund cu mesaje generice (`rpcErrorResponse`).
+- CSP este activ (`security.csp`): nu folosi atribute `style=""`, scripturi inline sau resurse externe neadăugate explicit în `astro.config.mjs`.
+- Culorile se iau din variabilele CSS din [src/styles/global.css](src/styles/global.css); ambele teme trebuie să rămână lizibile (contrast, focus vizibil).
+- Testele folosesc exclusiv date fictive.

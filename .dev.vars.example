@@ -1,0 +1,12 @@
+# Copiază în .dev.vars (ignorat de Git) și completează cu valorile proiectului Supabase de dezvoltare/staging.
+# Nu folosi niciodată cheile de producție local.
+SUPABASE_URL=https://<referinta-proiect>.supabase.co
+SUPABASE_PUBLISHABLE_KEY=sb_publishable_...
+SUPABASE_SECRET_KEY=sb_secret_...
+# Furnizori OAuth activați în Supabase, separați prin virgulă: google,facebook
+AUTH_PROVIDERS=
+# Contul developer (doar prin aceste variabile). Parola: minim 12 caractere, cu litere și cifre.
+DEVELOPER_USERNAME=
+DEVELOPER_PASSWORD=
+# true = developerul se poate autentifica și când conexiunea este blocată după încercări eșuate.
+DEVELOPER_BYPASS_LOGIN_GUARD=false

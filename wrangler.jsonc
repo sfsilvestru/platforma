@@ -1,0 +1,33 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "platforma-sfantul-silvestru",
+  "main": "@astrojs/cloudflare/entrypoints/server",
+  "compatibility_date": "2026-11-20",
+  "assets": {
+    "binding": "ASSETS",
+    "directory": "./dist/client"
+  },
+  "observability": {
+    "enabled": true
+  },
+  // Secrete per mediu (`wrangler secret put <NUME> --env <mediu>`): SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY,
+  // SUPABASE_SECRET_KEY, DEVELOPER_USERNAME, DEVELOPER_PASSWORD și, temporar, DEVELOPER_BYPASS_LOGIN_GUARD=true.
+  // Bindingurile pentru R2, Workers AI etc. se adaugă doar când funcționalitatea care le folosește este implementată.
+  "vars": {
+    "AUTH_PROVIDERS": ""
+  },
+  "env": {
+    "staging": {
+      "name": "platforma-sfantul-silvestru-staging",
+      "vars": {
+        "AUTH_PROVIDERS": ""
+      }
+    },
+    "production": {
+      "name": "platforma-sfantul-silvestru",
+      "vars": {
+        "AUTH_PROVIDERS": ""
+      }
+    }
+  }
+}
