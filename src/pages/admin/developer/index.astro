@@ -1,219 +1,57 @@
 ---
 import AppLayout from '../../../layouts/AppLayout.astro';
-import { APP_FUNCTIONS, FUNCTION_KINDS, GRANTABLE_KINDS } from '../../../lib/permissions/catalog';
-import { profileTitle, ROLE_LABELS, type Profile } from '../../../lib/permissions/profile';
+import PrivilegesPanel from '../../../components/developer/PrivilegesPanel.astro';
+import CreateUsersPanel from '../../../components/developer/CreateUsersPanel.astro';
+import FunctionsPanel from '../../../components/developer/FunctionsPanel.astro';
+import { DEVELOPER_TABS, developerTab } from '../../../lib/developer/tabs';
+import '../../../styles/developer.css';
 
 // Accesul este verificat în middleware (`dezvoltator.panou`); datele sunt citite cu sesiunea utilizatorului (RLS).
-const { supabase, readOnly } = Astro.locals;
-
-const results = readOnly
-  ? null
-  : await Promise.all([
-      supabase
-        .from('profiles')
-        .select('id, account_id, display_name, role, is_admin, is_developer, is_active')
-        .order('display_name')
-        .overrideTypes<Profile[], { merge: false }>(),
-      supabase
-        .from('user_functions')
-        .select('user_id, function_key')
-        .overrideTypes<{ user_id: string; function_key: string }[], { merge: false }>(),
-      supabase
-        .from('app_functions')
-        .select('key, enabled')
-        .overrideTypes<{ key: string; enabled: boolean }[], { merge: false }>(),
-    ]);
-const [profilesResult, grantsResult, functionsResult] = results ?? [null, null, null];
-
-const loadError = profilesResult?.error || grantsResult?.error || functionsResult?.error;
-if (loadError) console.error('Panou developer: încărcare eșuată', { code: loadError.code });
-
-const profiles = profilesResult?.data ?? [];
-const grants = new Set((grantsResult?.data ?? []).map((g) => `${g.user_id}:${g.function_key}`));
-const enabled = new Map((functionsResult?.data ?? []).map((f) => [f.key, f.enabled]));
-const grantable = APP_FUNCTIONS.filter((f) => GRANTABLE_KINDS.includes(f.kind));
-
-function grantCount(userId: string) {
-  return grantable.filter((f) => grants.has(`${userId}:${f.key}`)).length;
-}
-
-function implicitReason(p: Profile, kind: string): string | null {
-  if (p.is_developer) return 'Implicit pentru developer';
-  if (p.is_admin && GRANTABLE_KINDS.includes(kind as never)) return 'Implicit pentru administrator';
-  return null;
-}
+const active = developerTab(Astro.url.searchParams.get('tab'));
+const { readOnly } = Astro.locals;
 ---
 
 <AppLayout title="Developer">
   <div class="dev">
     <header>
-      <h1>Panou developer</h1>
+      <h1>Consola developer</h1>
       <p class="muted">
-        Modificările se salvează imediat. Regulile de acces sunt aplicate în baza de date; panoul doar le afișează.
+        Modificările se salvează imediat. Regulile de acces sunt aplicate în baza de date; consola doar le afișează.
       </p>
-      <p class="alert alert-error" role="alert" hidden data-dev-error></p>
-      <p class="sr-only" role="status" aria-live="polite" data-dev-status></p>
     </header>
+
+    <nav class="tabs" aria-label="Instrumente developer">
+      <ul>
+        {
+          DEVELOPER_TABS.map((tab) => (
+            <li>
+              <a href={`?tab=${tab.id}`} aria-current={tab.id === active ? 'page' : undefined}>
+                {tab.label}
+              </a>
+            </li>
+          ))
+        }
+      </ul>
+    </nav>
 
     {
       readOnly && (
         <p class="muted">
-          În modul doar citire datele utilizatorilor nu sunt încărcate, iar comenzile sunt dezactivate. Mai jos este
-          catalogul funcțiilor din cod.
+          În modul doar citire datele din baza de date nu sunt încărcate, iar comenzile sunt dezactivate.
         </p>
       )
     }
 
-    {
-      loadError && (
-        <p class="alert alert-error" role="alert">
-          Datele nu au putut fi încărcate. Reîncărcați pagina.
-        </p>
-      )
-    }
-
-    <section class="card block" aria-labelledby="titlu-utilizatori">
-      <h2 id="titlu-utilizatori">Utilizatori și privilegii</h2>
-      <div class="table-wrap">
-        <table class="matrix">
-          <thead>
-            <tr>
-              <th scope="col">Utilizator</th>
-              <th scope="col">Rol de bază</th>
-              <th scope="col">Administrator</th>
-              {
-                grantable.map((f) => (
-                  <th scope="col" class="fn" title={f.title}>
-                    <span>{f.title}</span>
-                    <code>{f.key}</code>
-                  </th>
-                ))
-              }
-            </tr>
-          </thead>
-          <tbody>
-            {
-              profiles.length === 0 && (
-                <tr>
-                  <td colspan={3 + grantable.length} class="muted">
-                    Nu există utilizatori.
-                  </td>
-                </tr>
-              )
-            }
-            {
-              profiles.map((p) => (
-                <tr data-user={p.id}>
-                  <th scope="row">
-                    <span class="user-name">{p.display_name}</span>
-                    <span class="muted user-title">ID {p.account_id}</span>
-                    <span class="muted user-title">
-                      {p.is_developer ? 'Developer · ' : ''}
-                      {profileTitle(p, grantCount(p.id))}
-                      {!p.is_active && ' · inactiv'}
-                    </span>
-                  </th>
-                  <td>
-                    <label class="sr-only" for={`rol-${p.id}`}>
-                      Rol de bază pentru {p.display_name}
-                    </label>
-                    <select class="input compact" id={`rol-${p.id}`} data-role disabled={readOnly}>
-                      {Object.entries(ROLE_LABELS).map(([value, label]) => (
-                        <option value={value} selected={p.role === value}>
-                          {label}
-                        </option>
-                      ))}
-                    </select>
-                  </td>
-                  <td class="center">
-                    <input
-                      type="checkbox"
-                      data-admin
-                      checked={p.is_admin}
-                      disabled={readOnly || p.role !== 'preot'}
-                      aria-label={`Administrator: ${p.display_name}`}
-                      title={p.role !== 'preot' ? 'Doar preoții pot fi administratori' : undefined}
-                    />
-                  </td>
-                  {grantable.map((f) => {
-                    const implicit = implicitReason(p, f.kind);
-                    return (
-                      <td class="center">
-                        <input
-                          type="checkbox"
-                          data-function={f.key}
-                          checked={implicit !== null || grants.has(`${p.id}:${f.key}`)}
-                          disabled={readOnly || implicit !== null}
-                          title={implicit ?? undefined}
-                          aria-label={`${f.title}: ${p.display_name}`}
-                        />
-                      </td>
-                    );
-                  })}
-                </tr>
-              ))
-            }
-          </tbody>
-        </table>
-      </div>
-      <p class="muted small">
-        Funcțiile bifate și dezactivate sunt implicite (administrator sau developer). Titlul de moderator apare automat
-        pentru enoriașii cu cel puțin o funcție acordată.
-      </p>
-    </section>
-
-    <section class="card block" aria-labelledby="titlu-functii">
-      <h2 id="titlu-functii">Funcții ale platformei</h2>
-      <div class="table-wrap">
-        <table class="functions">
-          <thead>
-            <tr>
-              <th scope="col">Funcție</th>
-              <th scope="col">Categorie</th>
-              <th scope="col">Stare implementare</th>
-              <th scope="col">Activă</th>
-            </tr>
-          </thead>
-          <tbody>
-            {
-              APP_FUNCTIONS.map((f) => (
-                <tr>
-                  <th scope="row">
-                    {f.title}
-                    <code>{f.key}</code>
-                  </th>
-                  <td title={FUNCTION_KINDS[f.kind]}>{f.kind}</td>
-                  <td>{f.status}</td>
-                  <td class="center">
-                    <input
-                      type="checkbox"
-                      data-toggle-function={f.key}
-                      checked={enabled.get(f.key) ?? false}
-                      disabled={readOnly || !enabled.has(f.key)}
-                      title={
-                        readOnly
-                          ? 'Indisponibil în modul doar citire'
-                          : enabled.has(f.key)
-                            ? undefined
-                            : 'Funcția lipsește din baza de date (migrare neaplicată)'
-                      }
-                      aria-label={`Funcție activă: ${f.title}`}
-                    />
-                  </td>
-                </tr>
-              ))
-            }
-          </tbody>
-        </table>
-      </div>
-    </section>
+    {active === 'privilegii' && <PrivilegesPanel />}
+    {active === 'creare' && <CreateUsersPanel />}
+    {active === 'functii' && <FunctionsPanel />}
   </div>
 </AppLayout>
 
 <style>
   .dev {
     display: grid;
-    gap: 1.5rem;
+    gap: 1.25rem;
   }
 
   h1 {
@@ -222,164 +60,40 @@ function implicitReason(p: Profile, kind: string): string | null {
   }
 
   header p {
-    margin: 0.25rem 0;
+    margin: 0;
   }
 
-  .block {
-    padding: 1.25rem;
-  }
-
-  h2 {
-    margin: 0 0 1rem;
-    font-size: 1.2rem;
-  }
-
-  .table-wrap {
-    overflow-x: auto;
-  }
-
-  table {
-    border-collapse: collapse;
-    width: 100%;
-    font-size: 0.925rem;
-  }
-
-  th,
-  td {
-    padding: 0.55rem 0.6rem;
+  .tabs ul {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
     border-bottom: 1px solid var(--border);
-    text-align: left;
-    vertical-align: middle;
   }
 
-  thead th {
-    background: var(--surface-2);
+  .tabs a {
+    display: inline-block;
+    padding: 0.6rem 1rem;
+    border: 1px solid transparent;
+    border-bottom: 0;
+    border-radius: 0.6rem 0.6rem 0 0;
+    color: var(--text-muted);
+    text-decoration: none;
     font-weight: 600;
   }
 
-  .fn {
-    min-width: 8rem;
-    font-size: 0.8rem;
+  .tabs a:hover {
+    color: var(--text);
+    background: var(--surface-2);
   }
 
-  code {
-    display: block;
-    color: var(--text-muted);
-    font-size: 0.75rem;
-  }
-
-  .center {
-    text-align: center;
-  }
-
-  .user-name,
-  .user-title {
-    display: block;
-  }
-
-  .user-title {
-    font-size: 0.8rem;
-    font-weight: 400;
-  }
-
-  .compact {
-    min-height: 2.25rem;
-    padding: 0.3rem 0.5rem;
-    width: auto;
-  }
-
-  input[type='checkbox'] {
-    width: 1.15rem;
-    height: 1.15rem;
-    accent-color: var(--accent);
-    cursor: pointer;
-  }
-
-  input[type='checkbox']:disabled {
-    cursor: not-allowed;
-  }
-
-  .small {
-    font-size: 0.85rem;
-    margin: 0.75rem 0 0;
+  .tabs a[aria-current='page'] {
+    color: var(--accent-strong);
+    background: var(--surface);
+    border-color: var(--border);
+    box-shadow: inset 0 2px 0 var(--accent);
+    margin-bottom: -1px;
   }
 </style>
-
-<script>
-  const errorBox = document.querySelector<HTMLElement>('[data-dev-error]');
-  const statusBox = document.querySelector<HTMLElement>('[data-dev-status]');
-
-  async function post(path: string, body: unknown): Promise<boolean> {
-    if (errorBox) errorBox.hidden = true;
-    try {
-      const response = await fetch(path, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      });
-      if (response.ok) {
-        if (statusBox) statusBox.textContent = 'Modificare salvată.';
-        return true;
-      }
-      const data = (await response.json().catch(() => null)) as { error?: string } | null;
-      throw new Error(data?.error ?? 'Operația nu a putut fi efectuată.');
-    } catch (error) {
-      if (errorBox) {
-        errorBox.textContent = error instanceof Error ? error.message : 'Operația nu a putut fi efectuată.';
-        errorBox.hidden = false;
-      }
-      return false;
-    }
-  }
-
-  async function withLock(control: HTMLInputElement | HTMLSelectElement, action: () => Promise<boolean>) {
-    control.disabled = true;
-    const ok = await action();
-    if (ok) {
-      // Reîncărcarea reflectă titlurile și funcțiile implicite recalculate de server.
-      window.location.reload();
-    } else {
-      control.disabled = false;
-      if (control instanceof HTMLInputElement) control.checked = !control.checked;
-      else control.value = [...control.options].find((o) => o.defaultSelected)?.value ?? control.value;
-    }
-  }
-
-  for (const row of document.querySelectorAll<HTMLTableRowElement>('tr[data-user]')) {
-    const userId = row.dataset.user;
-    const role = row.querySelector<HTMLSelectElement>('[data-role]');
-    const admin = row.querySelector<HTMLInputElement>('[data-admin]');
-
-    const saveAccess = (control: HTMLInputElement | HTMLSelectElement) =>
-      withLock(control, () =>
-        post('/api/developer/acces-utilizator', {
-          userId,
-          role: role?.value,
-          isAdmin: role?.value === 'preot' && Boolean(admin?.checked),
-        }),
-      );
-
-    role?.addEventListener('change', () => saveAccess(role));
-    admin?.addEventListener('change', () => saveAccess(admin));
-
-    for (const box of row.querySelectorAll<HTMLInputElement>('[data-function]')) {
-      box.addEventListener('change', () =>
-        withLock(box, () =>
-          post('/api/developer/functie-utilizator', {
-            userId,
-            functionKey: box.dataset.function,
-            granted: box.checked,
-          }),
-        ),
-      );
-    }
-  }
-
-  for (const box of document.querySelectorAll<HTMLInputElement>('[data-toggle-function]')) {
-    box.addEventListener('change', () =>
-      withLock(box, () =>
-        post('/api/developer/functie', { functionKey: box.dataset.toggleFunction, enabled: box.checked }),
-      ),
-    );
-  }
-</script>

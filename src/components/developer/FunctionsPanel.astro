@@ -1,0 +1,91 @@
+---
+import { APP_FUNCTIONS, FUNCTION_KINDS } from '../../lib/permissions/catalog';
+
+const { supabase, readOnly } = Astro.locals;
+
+const result = readOnly
+  ? null
+  : await supabase.from('app_functions').select('key, enabled').overrideTypes<{ key: string; enabled: boolean }[], { merge: false }>();
+if (result?.error) console.error('Panou developer: funcțiile nu au putut fi încărcate', { code: result.error.code });
+const enabled = new Map((result?.data ?? []).map((f) => [f.key, f.enabled]));
+---
+
+<section class="card dev-block" aria-labelledby="titlu-functii" data-functions>
+  <h2 id="titlu-functii">Funcții ale platformei</h2>
+  <p class="alert alert-error dev-feedback" role="alert" hidden data-feedback-error></p>
+  {
+    result?.error && (
+      <p class="alert alert-error dev-feedback" role="alert">
+        Starea funcțiilor nu a putut fi încărcată. Reîncărcați pagina.
+      </p>
+    )
+  }
+  <div class="dev-table-wrap">
+    <table class="dev-table">
+      <thead>
+        <tr>
+          <th scope="col">Funcție</th>
+          <th scope="col">Categorie</th>
+          <th scope="col">Stare implementare</th>
+          <th scope="col">Activă</th>
+        </tr>
+      </thead>
+      <tbody>
+        {
+          APP_FUNCTIONS.map((f) => (
+            <tr>
+              <th scope="row">
+                {f.title}
+                <code>{f.key}</code>
+              </th>
+              <td title={FUNCTION_KINDS[f.kind]}>{f.kind}</td>
+              <td>{f.status}</td>
+              <td class="center">
+                <input
+                  type="checkbox"
+                  data-toggle-function={f.key}
+                  checked={enabled.get(f.key) ?? false}
+                  disabled={readOnly || !enabled.has(f.key)}
+                  title={
+                    readOnly
+                      ? 'Indisponibil în modul doar citire'
+                      : enabled.has(f.key)
+                        ? undefined
+                        : 'Funcția lipsește din baza de date (migrare neaplicată)'
+                  }
+                  aria-label={`Funcție activă: ${f.title}`}
+                />
+              </td>
+            </tr>
+          ))
+        }
+      </tbody>
+    </table>
+  </div>
+  <p class="muted dev-note">O funcție dezactivată nu mai este disponibilă nimănui, cu excepția developerului.</p>
+</section>
+
+<script>
+  import { postJson } from '../../lib/client/post-json';
+
+  const panel = document.querySelector<HTMLElement>('[data-functions]');
+  const errorBox = panel?.querySelector<HTMLElement>('[data-feedback-error]');
+
+  for (const box of panel?.querySelectorAll<HTMLInputElement>('[data-toggle-function]') ?? []) {
+    box.addEventListener('change', async () => {
+      box.disabled = true;
+      if (errorBox) errorBox.hidden = true;
+      const result = await postJson('/api/developer/functie', { functionKey: box.dataset.toggleFunction, enabled: box.checked });
+      if (result.ok) {
+        window.location.reload();
+        return;
+      }
+      if (errorBox) {
+        errorBox.textContent = result.error;
+        errorBox.hidden = false;
+      }
+      box.checked = !box.checked;
+      box.disabled = false;
+    });
+  }
+</script>

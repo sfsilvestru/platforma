@@ -13,7 +13,7 @@ Toate funcțiile de [enoriaș](enorias.md), plus funcțiile acordate individual 
 | `spovedanie.gestionare` | Gestionare intervale de spovedanie | developer, administrator | planificat |
 | `cateheza.gestionare` | Gestionare conținut cateheze | developer, administrator | planificat |
 | `pomelnic.gestionare` | Vizualizare și procesare pomelnice | developer, administrator | planificat |
-| `utilizatori.creare_manuala` | Creare manuală de conturi | developer, administrator | planificat |
+| `utilizatori.creare_manuala` | Creare manuală de conturi (doar enoriași) | developer, administrator | activ |
 
 Funcțiile de administrare (`utilizatori.invitare`, `privilegii.delegare_moderare`) pot fi acordate unui enoriaș doar de developer.
 

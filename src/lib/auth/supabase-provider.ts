@@ -1,5 +1,5 @@
 import { isAuthRetryableFetchError, type SupabaseClient } from '@supabase/supabase-js';
-import type { AuthProvider } from './provider';
+import { AccountError, type AuthProvider } from './provider';
 
 // Supabase cere e-mail sau telefon pentru fiecare cont. Adaptorul generează un identificator tehnic
 // din ID-ul profilului (domeniu rezervat .invalid); nu este afișat și nu primește niciodată mesaje.
@@ -32,9 +32,12 @@ export function createSupabaseAuthProvider(session: SupabaseClient, admin: () =>
 
     async ensureAccount(profileId, password, authUserId) {
       const client = admin();
+      const accountError = (operation: string, error: { code?: string; status?: number }) =>
+        new AccountError(error.code ?? 'unknown', `${operation} contului tehnic a eșuat (${error.code ?? error.status})`);
+
       if (authUserId) {
         const { error } = await client.auth.admin.updateUserById(authUserId, { password });
-        if (error) throw new Error(`Actualizarea contului tehnic a eșuat (${error.code ?? error.status})`);
+        if (error) throw accountError('Actualizarea', error);
         return;
       }
 
@@ -45,16 +48,14 @@ export function createSupabaseAuthProvider(session: SupabaseClient, admin: () =>
         email_confirm: true,
       });
       if (error) {
-        if (error.code !== 'email_exists') {
-          throw new Error(`Crearea contului tehnic a eșuat (${error.code ?? error.status})`);
-        }
+        if (error.code !== 'email_exists') throw accountError('Crearea', error);
         // Contul a fost creat la o încercare anterioară, dar legătura nu s-a salvat.
         const { error: updateError } = await client.auth.admin.updateUserById(profileId, { password });
-        if (updateError) throw new Error(`Actualizarea contului tehnic a eșuat (${updateError.code ?? updateError.status})`);
+        if (updateError) throw accountError('Actualizarea', updateError);
       }
 
       const { error: linkError } = await client.rpc('link_auth_user', { p_profile: profileId, p_auth_user: profileId });
-      if (linkError) throw new Error(`Legarea contului tehnic a eșuat (${linkError.code})`);
+      if (linkError) throw accountError('Legarea', linkError);
     },
 
     async signOut() {

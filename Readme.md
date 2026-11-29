@@ -13,10 +13,11 @@ Platformă web privată pentru comunitatea Parohiei Sfântul Silvestru din Bucur
 | Blocare după încercări eșuate (5 în 10 minute → 10 minute) | gata, testat pe PGlite |
 | Cont developer din variabilele Workerului | gata, netestat pe un proiect Supabase real |
 | Roluri, titluri și funcții în baza de date (RLS + RPC) | gata, testat pe PGlite |
-| Panou ascuns `/admin/developer` (matrice utilizatori × funcții, activare funcții) | gata |
+| Consola ascunsă `/admin/developer`, pe taburi: privilegii, creare utilizatori, funcții | gata |
+| Creare manuală de conturi și invitații prin e-mail (Brevo) | gata, netestată cu Brevo real |
 | Avizier (structura paginii: anunțuri stânga, program liturgic dreapta) | doar structura |
 | Programator spovedanie, Cateheza copii/adulți, Formulare pomelnic | pagini de așteptare |
-| Invitații (e-mail Brevo), creare manuală de conturi, Google/Facebook | planificat |
+| Google/Facebook | planificat |
 | Editor program liturgic (calendar ortodox, import din fotografie) | planificat |
 
 Lista completă a funcțiilor și a stării lor: [docs/permisiuni/functii.md](docs/permisiuni/functii.md).
@@ -48,6 +49,15 @@ Detalii pe roluri în [docs/permisiuni/](docs/permisiuni/functii.md). Sursa cano
 - Identificatori acceptați la autentificare: ID cont, nume vizual (unic), telefon sau e-mail (ambele opționale, stocate în profil).
 - Supabase Auth cere e-mail sau telefon pentru fiecare cont. Adaptorul creează în fundal un cont tehnic cu același ID ca profilul și e-mailul tehnic `<id-profil>@auth.invalid` (domeniu rezervat, care nu primește mesaje). Nu este afișat și nu se folosește în afara adaptorului.
 - **Blocare după încercări eșuate** (similar fail2ban): 5 eșecuri în 10 minute de pe aceeași conexiune → blocare 10 minute. Conexiunea este identificată prin hash-ul adresei IP (IPv6 grupat pe /64); adresa nu se stochează. Valorile sunt în `LOGIN_GUARD` din [src/lib/auth/login.ts](src/lib/auth/login.ts). Un login reușit resetează contorul.
+
+### Crearea utilizatorilor
+
+Din consola developer, tabul **Creare utilizatori** (`/admin/developer?tab=creare`):
+
+- **Manual:** nume vizual și parolă inițială obligatorii (buton de generare), e-mail și telefon opționale, rol de bază. Contul primește imediat ID-ul unic, afișat o singură dată împreună cu parola, pentru a fi comunicate personal.
+- **Invitație:** doar adresa de e-mail (și rolul). Se trimite prin Brevo un link `/invitatie?token=…`, valabil 7 zile și de unică folosință; în baza de date se păstrează doar hash-ul tokenului. Invitatul își alege numele vizual, telefonul (opțional) și parola și este autentificat automat. O invitație nouă pentru aceeași adresă o anulează pe cea veche; invitațiile în așteptare pot fi anulate din consolă. Dacă trimiterea e-mailului eșuează, invitația este anulată automat.
+
+Regulile sunt aplicate în baza de date (`public.create_profile`, `public.create_invitation`): sunt necesare funcțiile `utilizatori.creare_manuala`, respectiv `utilizatori.invitare`, iar rolul de preot poate fi ales doar de developer.
 
 ### Contul developer
 
@@ -93,8 +103,11 @@ Variabile ale Workerului (toate citite la rulare, nu incluse în build; aceleaș
 | `DEVELOPER_PASSWORD` | da, pentru acces developer | alesă de voi (≥ 12 caractere, litere și cifre) | parola developerului |
 | `DEVELOPER_BYPASS_LOGIN_GUARD` | nu (implicit `false`) | — | `true` doar temporar, pentru deblocarea developerului |
 | `AUTH_PROVIDERS` | nu (implicit gol) | — | furnizori OAuth activați (`google,facebook`), când vor fi implementați |
+| `BREVO_API_KEY` | da, pentru invitații | Brevo → SMTP & API → API Keys (tip **Secret**) | trimiterea e-mailurilor de invitație |
+| `EMAIL_FROM_ADDRESS` | da, pentru invitații | o adresă validată în Brevo → Senders, Domains & Dedicated IPs | expeditorul invitațiilor |
+| `EMAIL_FROM_NAME` | nu (implicit „Parohia Sfântul Silvestru”) | — | numele afișat al expeditorului |
 
-Cloudinary, R2, Workers AI și Brevo nu au încă variabile sau bindinguri; se adaugă odată cu funcționalitățile care le folosesc.
+Cloudinary, R2 și Workers AI nu au încă variabile sau bindinguri; se adaugă odată cu funcționalitățile care le folosesc.
 
 `.dev.vars` și `.env.*` sunt ignorate de Git; se versionează doar fișierele `*.example`. Atenție: local se lucrează pe staging, deci orice scriere modifică date reale de test.
 

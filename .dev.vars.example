@@ -10,3 +10,7 @@ DEVELOPER_USERNAME=
 DEVELOPER_PASSWORD=
 # true = developerul se poate autentifica și când conexiunea este blocată după încercări eșuate.
 DEVELOPER_BYPASS_LOGIN_GUARD=false
+# E-mail (invitații) prin Brevo. Expeditorul trebuie validat în Brevo -> Senders, Domains & Dedicated IPs.
+BREVO_API_KEY=
+EMAIL_FROM_ADDRESS=
+EMAIL_FROM_NAME=Parohia Sfântul Silvestru

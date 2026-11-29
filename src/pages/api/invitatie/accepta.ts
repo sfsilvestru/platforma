@@ -1,0 +1,50 @@
+import type { APIRoute } from 'astro';
+import { AccountError } from '../../../lib/auth/provider';
+import { createSupabaseAdminClient } from '../../../lib/supabase/server';
+import { hashInvitationToken, isInvitationToken } from '../../../lib/users/invitation';
+import { parseDisplayName, parseOptionalPhone, passwordProblem } from '../../../lib/users/validation';
+import { HOME_AFTER_LOGIN } from '../../../lib/permissions/routes';
+
+// Ruta este publică: invitatul nu are încă sesiune, deci operațiile trec prin cheia secretă (doar pe server).
+export const POST: APIRoute = async ({ request, locals, redirect }) => {
+  const form = await request.formData().catch(() => null);
+  const token = form?.get('token');
+  if (!isInvitationToken(token)) return redirect('/invitatie?eroare=expirata', 303);
+  const back = (code: string) => redirect(`/invitatie?token=${encodeURIComponent(token)}&eroare=${code}`, 303);
+
+  const name = parseDisplayName(form?.get('nume'));
+  if (!name.ok) return back('nume');
+  const phone = parseOptionalPhone(form?.get('telefon'));
+  if (!phone.ok) return back('telefon');
+  const password = form?.get('parola');
+  if (passwordProblem(password)) return back('parola');
+  if (password !== form?.get('confirmare')) return back('confirmare');
+
+  const admin = createSupabaseAdminClient();
+  const { data: profileId, error } = await admin.rpc('accept_invitation', {
+    p_token_hash: await hashInvitationToken(token),
+    p_display_name: name.value,
+    p_phone: phone.value,
+  });
+  if (error) {
+    if (error.code === '23505') return back('duplicat');
+    if (error.code === '22023') return redirect('/invitatie?eroare=expirata', 303);
+    console.error('Acceptarea invitației a eșuat', { code: error.code });
+    return back('serviciu');
+  }
+
+  try {
+    await locals.auth.ensureAccount(profileId as string, password as string, null);
+  } catch (accountError) {
+    const { error: rollbackError } = await admin.rpc('rollback_invitation_acceptance', { p_profile: profileId });
+    if (rollbackError) console.error('Anularea acceptării a eșuat', { code: rollbackError.code });
+    if (accountError instanceof AccountError && accountError.code === 'weak_password') return back('parola');
+    console.error('Crearea contului tehnic la invitație a eșuat', {
+      message: accountError instanceof Error ? accountError.message : 'necunoscut',
+    });
+    return back('serviciu');
+  }
+
+  const result = await locals.auth.signIn(profileId as string, password as string);
+  return redirect(result === 'ok' ? HOME_AFTER_LOGIN : '/', 303);
+};

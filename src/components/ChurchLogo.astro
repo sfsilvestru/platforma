@@ -1,0 +1,39 @@
+---
+interface Props {
+  size?: 'sm' | 'md' | 'lg';
+}
+
+const { size = 'md' } = Astro.props;
+---
+
+<span class:list={['church-logo', size]} aria-hidden="true"></span>
+
+<style>
+  /* Desenul este o mască: culoarea urmează tema (variabila --logo). */
+  .church-logo {
+    display: inline-block;
+    flex: none;
+    aspect-ratio: 251 / 300;
+    background-color: var(--logo);
+    -webkit-mask: url('/logo/biserica-masca.png') center / contain no-repeat;
+    mask: url('/logo/biserica-masca.png') center / contain no-repeat;
+  }
+
+  .sm {
+    height: 2.4rem;
+  }
+
+  .md {
+    height: 5.5rem;
+  }
+
+  .lg {
+    height: clamp(6.5rem, 22vw, 9.5rem);
+  }
+
+  @media (forced-colors: active) {
+    .church-logo {
+      background-color: CanvasText;
+    }
+  }
+</style>

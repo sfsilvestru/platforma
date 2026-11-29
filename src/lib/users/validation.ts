@@ -1,0 +1,78 @@
+import { normalizePhone } from '../auth/identifier';
+import type { UserRole } from '../permissions/profile';
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const ROLES: readonly UserRole[] = ['enorias', 'preot'];
+export const MIN_PASSWORD_LENGTH = 10;
+export const MAX_PASSWORD_LENGTH = 256;
+
+export type Validation<T> = { ok: true; value: T } | { ok: false; error: string };
+
+/** Politica parolei, aliniată cu setarea Supabase (minim 10 caractere, litere și cifre). */
+export function passwordProblem(password: unknown): string | null {
+  if (typeof password !== 'string' || password.length < MIN_PASSWORD_LENGTH) {
+    return `Parola trebuie să aibă cel puțin ${MIN_PASSWORD_LENGTH} caractere.`;
+  }
+  if (password.length > MAX_PASSWORD_LENGTH) return 'Parola este prea lungă.';
+  if (!/\p{L}/u.test(password) || !/\d/.test(password)) return 'Parola trebuie să conțină litere și cifre.';
+  return null;
+}
+
+/** Numele vizual este și identificator de login, deci trebuie să conțină o literă (nu poate arăta ca un ID sau telefon). */
+export function parseDisplayName(raw: unknown): Validation<string> {
+  const value = typeof raw === 'string' ? raw.trim().replace(/\s+/g, ' ') : '';
+  if (value.length < 2 || value.length > 80) return { ok: false, error: 'Numele vizual trebuie să aibă între 2 și 80 de caractere.' };
+  if (!/\p{L}/u.test(value) || value.includes('@')) {
+    return { ok: false, error: 'Numele vizual trebuie să conțină litere și nu poate fi un e-mail.' };
+  }
+  return { ok: true, value };
+}
+
+export function parseOptionalEmail(raw: unknown): Validation<string | null> {
+  const value = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  if (!value) return { ok: true, value: null };
+  if (value.length > 254 || !EMAIL_RE.test(value)) return { ok: false, error: 'Adresa de e-mail nu este validă.' };
+  return { ok: true, value };
+}
+
+export function parseRequiredEmail(raw: unknown): Validation<string> {
+  const result = parseOptionalEmail(raw);
+  if (!result.ok) return result;
+  return result.value ? { ok: true, value: result.value } : { ok: false, error: 'Adresa de e-mail este obligatorie.' };
+}
+
+export function parseOptionalPhone(raw: unknown): Validation<string | null> {
+  const value = typeof raw === 'string' ? raw.trim() : '';
+  if (!value) return { ok: true, value: null };
+  const phone = normalizePhone(value);
+  return phone ? { ok: true, value: phone } : { ok: false, error: 'Numărul de telefon nu este valid.' };
+}
+
+export function parseRole(raw: unknown): Validation<UserRole> {
+  return ROLES.includes(raw as UserRole) ? { ok: true, value: raw as UserRole } : { ok: false, error: 'Rol invalid.' };
+}
+
+export interface NewUserInput {
+  displayName: string;
+  email: string | null;
+  phone: string | null;
+  role: UserRole;
+  password: string;
+}
+
+export function parseNewUser(body: Record<string, unknown>): Validation<NewUserInput> {
+  const displayName = parseDisplayName(body.displayName);
+  if (!displayName.ok) return displayName;
+  const email = parseOptionalEmail(body.email);
+  if (!email.ok) return email;
+  const phone = parseOptionalPhone(body.phone);
+  if (!phone.ok) return phone;
+  const role = parseRole(body.role);
+  if (!role.ok) return role;
+  const problem = passwordProblem(body.password);
+  if (problem) return { ok: false, error: problem };
+  return {
+    ok: true,
+    value: { displayName: displayName.value, email: email.value, phone: phone.value, role: role.value, password: body.password as string },
+  };
+}

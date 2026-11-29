@@ -47,13 +47,13 @@ Stare: **activ** = implementată; **planificat** = definită în catalog și în
 | `spovedanie.gestionare` | Gestionare intervale de spovedanie | Programator spovedanie | planificat | Definirea intervalelor și locurilor de spovedanie pe preot; gestionarea programărilor. |
 | `cateheza.gestionare` | Gestionare conținut cateheze | Cateheze | planificat | Publicarea și editarea întâlnirilor și materialelor de cateheză (copii și adulți). |
 | `pomelnic.gestionare` | Vizualizare și procesare pomelnice | Formulare pomelnic | planificat | Consultarea și marcarea pomelnicelor primite. |
-| `utilizatori.creare_manuala` | Creare manuală de conturi | Utilizatori | planificat | Crearea unui cont fără invitație prin e-mail (ex. pentru enoriași fără e-mail). |
+| `utilizatori.creare_manuala` | Creare manuală de conturi | Utilizatori | activ | Crearea unui cont fără invitație: nume vizual și parolă inițială obligatorii, e-mail și telefon opționale (`public.create_profile`, endpoint `/api/utilizatori/creare`). Doar developerul poate alege rolul de preot. Interfața există deocamdată doar în consola developer (tabul „Creare utilizatori”). |
 
 ### Administrare
 
 | Cheie | Funcție | Secțiune | Stare | Descriere |
 | --- | --- | --- | --- | --- |
-| `utilizatori.invitare` | Invitare utilizatori prin e-mail | Utilizatori | planificat | Trimiterea invitațiilor de înscriere prin e-mail. |
+| `utilizatori.invitare` | Invitare utilizatori prin e-mail | Utilizatori | activ | Trimiterea unei invitații (doar adresa de e-mail) prin Brevo; linkul este valabil 7 zile și se folosește o singură dată, iar invitatul își alege numele vizual și parola pe `/invitatie`. Include lista și anularea invitațiilor în așteptare (`public.create_invitation`, `public.revoke_invitation`). Doar developerul poate invita preoți. Interfața există deocamdată doar în consola developer. |
 | `privilegii.delegare_moderare` | Delegare funcții de moderare către enoriași | Privilegii | planificat | Acordarea și retragerea funcțiilor de moderare enoriașilor. Regula este deja aplicată în `public.set_user_function`; lipsește interfața pentru administratori. |
 
 ### Dezvoltare

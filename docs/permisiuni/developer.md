@@ -4,13 +4,28 @@ Acces tehnic complet. Contul developer principal se autentifică exclusiv cu var
 
 ## Funcții disponibile
 
-Toate funcțiile din [functii.md](functii.md), inclusiv cele dezactivate global, plus funcțiile exclusive:
+Implicit **toate** funcțiile din [functii.md](functii.md) (de bază, moderare, administrare și dezvoltare), inclusiv cele dezactivate global și cele adăugate ulterior, fără a fi nevoie să fie acordate. Regula este aplicată în baza de date (`public.profile_has_function`). Funcțiile exclusive:
 
 | Cheie | Funcție | Stare |
 | --- | --- | --- |
-| `dezvoltator.panou` | Acces la panoul /admin/developer | activ |
+| `dezvoltator.panou` | Acces la consola /admin/developer | activ |
 | `dezvoltator.privilegii` | Matrice utilizatori × funcții, rol de bază și titlu de administrator | activ |
 | `dezvoltator.functii` | Activare și dezactivare globală a funcțiilor | activ |
+
+Funcții folosite din consolă (implicite pentru developer):
+
+| Cheie | Funcție | Stare |
+| --- | --- | --- |
+| `utilizatori.creare_manuala` | Creare manuală de conturi, cu orice rol de bază | activ |
+| `utilizatori.invitare` | Invitare utilizatori prin e-mail, cu orice rol de bază | activ |
+
+## Consola developer
+
+Instrumentele sunt grupate pe taburi (`/admin/developer?tab=…`):
+
+- **Utilizatori și privilegii** (`privilegii`): matricea utilizatori × funcții, rolul de bază și titlul de administrator;
+- **Creare utilizatori** (`creare`): cont creat manual (nume vizual, e-mail, telefon, rol, parolă inițială) sau invitație doar cu e-mailul; lista și anularea invitațiilor în așteptare;
+- **Funcții platformă** (`functii`): activarea/dezactivarea globală a funcțiilor.
 
 ## Note
 

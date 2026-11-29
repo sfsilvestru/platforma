@@ -16,10 +16,13 @@ export const SECTIONS: readonly Section[] = [
   { href: '/pomelnic', label: 'Formulare pomelnic', requires: 'pomelnic.trimitere' },
   { href: '/admin/developer', label: 'Developer', requires: 'dezvoltator.panou', hidden: true },
   { href: '/api/developer', label: 'API developer', requires: 'dezvoltator.panou', hidden: true },
+  { href: '/api/utilizatori/creare', label: 'Creare utilizator', requires: 'utilizatori.creare_manuala', hidden: true },
+  { href: '/api/utilizatori/invitatie', label: 'Invitație', requires: 'utilizatori.invitare', hidden: true },
+  { href: '/api/utilizatori/invitatie-revocare', label: 'Revocare invitație', requires: 'utilizatori.invitare', hidden: true },
 ];
 
 /** Rutele accesibile fără autentificare. Orice altă rută cere un utilizator activ. */
-export const PUBLIC_PATHS: readonly string[] = ['/', '/api/auth/login'];
+export const PUBLIC_PATHS: readonly string[] = ['/', '/api/auth/login', '/invitatie', '/api/invitatie/accepta'];
 
 export const HOME_AFTER_LOGIN = '/avizier';
 export const DEVELOPER_HOME = '/admin/developer';

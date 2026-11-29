@@ -1,7 +1,7 @@
 ---
 import BaseLayout from './BaseLayout.astro';
 import ThemeToggle from '../components/ThemeToggle.astro';
-import CrossMark from '../components/CrossMark.astro';
+import ChurchLogo from '../components/ChurchLogo.astro';
 import { SECTIONS, normalizePath } from '../lib/permissions/routes';
 import { profileTitle } from '../lib/permissions/profile';
 import { GRANTABLE_KINDS, getFunction } from '../lib/permissions/catalog';
@@ -24,7 +24,7 @@ const grantedCount = [...functions].filter((key) => {
 <BaseLayout title={title}>
   <header class="app-header">
     <a class="brand" href="/avizier">
-      <CrossMark />
+      <ChurchLogo size="sm" />
       <span class="serif">Sfântul Silvestru</span>
     </a>
 
@@ -102,11 +102,6 @@ const grantedCount = [...functions].filter((key) => {
     color: var(--accent-strong);
     text-decoration: none;
     font-size: 1.2rem;
-  }
-
-  .brand :global(.cross) {
-    width: 20px;
-    height: 30px;
   }
 
   nav {

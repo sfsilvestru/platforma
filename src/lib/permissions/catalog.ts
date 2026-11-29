@@ -34,9 +34,9 @@ export const APP_FUNCTIONS = [
   { key: 'spovedanie.gestionare', title: 'Gestionare intervale de spovedanie', section: 'Programator spovedanie', kind: 'moderare', status: 'planificat' },
   { key: 'cateheza.gestionare', title: 'Gestionare conținut cateheze', section: 'Cateheze', kind: 'moderare', status: 'planificat' },
   { key: 'pomelnic.gestionare', title: 'Vizualizare și procesare pomelnice', section: 'Formulare pomelnic', kind: 'moderare', status: 'planificat' },
-  { key: 'utilizatori.creare_manuala', title: 'Creare manuală de conturi', section: 'Utilizatori', kind: 'moderare', status: 'planificat' },
+  { key: 'utilizatori.creare_manuala', title: 'Creare manuală de conturi', section: 'Utilizatori', kind: 'moderare', status: 'activ' },
 
-  { key: 'utilizatori.invitare', title: 'Invitare utilizatori prin e-mail', section: 'Utilizatori', kind: 'administrare', status: 'planificat' },
+  { key: 'utilizatori.invitare', title: 'Invitare utilizatori prin e-mail', section: 'Utilizatori', kind: 'administrare', status: 'activ' },
   { key: 'privilegii.delegare_moderare', title: 'Delegare funcții de moderare către enoriași', section: 'Privilegii', kind: 'administrare', status: 'planificat' },
 
   { key: 'dezvoltator.panou', title: 'Acces la panoul /admin/developer', section: 'Dezvoltare', kind: 'dezvoltare', status: 'activ' },

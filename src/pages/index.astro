@@ -1,7 +1,7 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
 import ThemeToggle from '../components/ThemeToggle.astro';
-import CrossMark from '../components/CrossMark.astro';
+import ChurchLogo from '../components/ChurchLogo.astro';
 import { AUTH_PROVIDERS } from 'astro:env/server';
 
 const ERRORS: Record<string, string> = {
@@ -30,7 +30,7 @@ const providers = [
 
   <main id="continut" class="login-page">
     <header class="brand">
-      <CrossMark />
+      <ChurchLogo size="lg" />
       <p class="brand-kicker">Parohia</p>
       <h1>Biserica Sfântul Silvestru</h1>
       <p class="brand-place">București</p>

@@ -4,6 +4,17 @@
  */
 export type SignInResult = 'ok' | 'invalid' | 'unavailable';
 
+/** Eșec la crearea/actualizarea contului tehnic; `code` vine de la furnizor (ex. `weak_password`). */
+export class AccountError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'AccountError';
+  }
+}
+
 export interface AuthProvider {
   /** ID-ul contului tehnic din sesiunea curentă, după verificarea semnăturii; null fără sesiune. */
   getSessionAuthUserId(): Promise<string | null>;

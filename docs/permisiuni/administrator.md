@@ -13,8 +13,8 @@ Toate funcțiile de [preot](preot.md), plus implicit toate funcțiile de moderar
 | `spovedanie.gestionare` | Gestionare intervale de spovedanie | planificat |
 | `cateheza.gestionare` | Gestionare conținut cateheze | planificat |
 | `pomelnic.gestionare` | Vizualizare și procesare pomelnice | planificat |
-| `utilizatori.creare_manuala` | Creare manuală de conturi | planificat |
-| `utilizatori.invitare` | Invitare utilizatori prin e-mail | planificat |
+| `utilizatori.creare_manuala` | Creare manuală de conturi | activ |
+| `utilizatori.invitare` | Invitare utilizatori prin e-mail | activ |
 | `privilegii.delegare_moderare` | Delegare funcții de moderare către enoriași | planificat |
 
 ## Note

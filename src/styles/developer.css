@@ -1,0 +1,71 @@
+/* Stiluri comune consolei developer (/admin/developer). */
+.dev-block {
+  padding: 1.25rem;
+}
+
+.dev-block h2 {
+  margin: 0 0 1rem;
+  font-size: 1.2rem;
+}
+
+.dev-block h3 {
+  margin: 0 0 0.75rem;
+  font-size: 1.05rem;
+}
+
+.dev-table-wrap {
+  overflow-x: auto;
+}
+
+.dev-table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 0.925rem;
+}
+
+.dev-table th,
+.dev-table td {
+  padding: 0.55rem 0.6rem;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.dev-table thead th {
+  background: var(--surface-2);
+  font-weight: 600;
+}
+
+.dev-table code {
+  display: block;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+}
+
+.dev-table .center {
+  text-align: center;
+}
+
+.dev-table input[type='checkbox'] {
+  width: 1.15rem;
+  height: 1.15rem;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.dev-table input[type='checkbox']:disabled {
+  cursor: not-allowed;
+}
+
+.dev-note {
+  font-size: 0.85rem;
+  margin: 0.75rem 0 0;
+}
+
+.dev-feedback {
+  margin: 0 0 1rem;
+}
+
+.alert-success {
+  color: var(--success);
+}

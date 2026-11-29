@@ -32,6 +32,9 @@ export default defineConfig({
       DEVELOPER_USERNAME: envField.string({ context: 'server', access: 'secret', optional: true }),
       DEVELOPER_PASSWORD: envField.string({ context: 'server', access: 'secret', optional: true }),
       DEVELOPER_BYPASS_LOGIN_GUARD: envField.boolean({ context: 'server', access: 'secret', default: false }),
+      BREVO_API_KEY: envField.string({ context: 'server', access: 'secret', optional: true }),
+      EMAIL_FROM_ADDRESS: envField.string({ context: 'server', access: 'secret', optional: true }),
+      EMAIL_FROM_NAME: envField.string({ context: 'server', access: 'secret', default: 'Parohia Sfântul Silvestru' }),
     },
   },
   // Nu se randează Markdown cu cod; Shiki ar necesita stiluri inline incompatibile cu CSP.
