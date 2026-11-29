@@ -1,0 +1,168 @@
+---
+import BaseLayout from './BaseLayout.astro';
+import ThemeToggle from '../components/ThemeToggle.astro';
+import ChurchLogo from '../components/ChurchLogo.astro';
+import { SECTIONS, normalizePath } from '../lib/permissions/routes';
+import { profileTitle } from '../lib/permissions/profile';
+import { GRANTABLE_KINDS, getFunction } from '../lib/permissions/catalog';
+
+interface Props {
+  title: string;
+}
+
+const { title } = Astro.props;
+const { profile, functions, readOnly } = Astro.locals;
+const current = normalizePath(Astro.url.pathname);
+const nav = SECTIONS.filter((s) => !s.hidden && functions.has(s.requires));
+const showDeveloper = functions.has('dezvoltator.panou');
+const grantedCount = [...functions].filter((key) => {
+  const kind = getFunction(key)?.kind;
+  return kind !== undefined && GRANTABLE_KINDS.includes(kind);
+}).length;
+---
+
+<BaseLayout title={title}>
+  <header class="app-header">
+    <a class="brand" href="/avizier">
+      <ChurchLogo size="sm" />
+      <span class="serif">Sfântul Silvestru</span>
+    </a>
+
+    <nav aria-label="Secțiuni">
+      <ul>
+        {
+          nav.map((s) => (
+            <li>
+              <a href={s.href} aria-current={current === s.href ? 'page' : undefined}>
+                {s.label}
+              </a>
+            </li>
+          ))
+        }
+        {
+          showDeveloper && (
+            <li>
+              <a href="/admin/developer" aria-current={current === '/admin/developer' ? 'page' : undefined}>
+                Developer
+              </a>
+            </li>
+          )
+        }
+      </ul>
+    </nav>
+
+    <div class="user">
+      {
+        profile && (
+          <span class="who">
+            <span class="name">{profile.display_name}</span>
+            <span class="role muted">
+              {readOnly
+                ? 'Developer · mod doar citire'
+                : `${profile.is_developer ? 'Developer · ' : ''}${profileTitle(profile, grantedCount)} · ID ${profile.account_id}`}
+            </span>
+          </span>
+        )
+      }
+      <ThemeToggle />
+      <form method="post" action="/api/auth/logout">
+        <button type="submit" class="btn">Ieșire</button>
+      </form>
+    </div>
+  </header>
+
+  <main id="continut" class="app-main">
+    {
+      readOnly && (
+        <p class="alert readonly" role="status">
+          Mod doar citire: baza de date nu a răspuns la autentificare. Modificările sunt dezactivate; ieșiți și
+          autentificați-vă din nou după restabilirea conexiunii pentru acces complet.
+        </p>
+      )
+    }
+    <slot />
+  </main>
+</BaseLayout>
+
+<style>
+  .app-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem 1.5rem;
+    padding: 0.75rem 1.25rem;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+  }
+
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.6rem;
+    color: var(--accent-strong);
+    text-decoration: none;
+    font-size: 1.2rem;
+  }
+
+  nav {
+    flex: 1 1 auto;
+  }
+
+  nav ul {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  nav a {
+    display: inline-block;
+    padding: 0.45rem 0.75rem;
+    border-radius: 0.5rem;
+    color: var(--text);
+    text-decoration: none;
+  }
+
+  nav a:hover {
+    background: var(--surface-2);
+  }
+
+  nav a[aria-current='page'] {
+    background: var(--surface-2);
+    color: var(--accent-strong);
+    box-shadow: inset 0 -2px 0 var(--accent);
+  }
+
+  .user {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+  }
+
+  .who {
+    display: grid;
+    line-height: 1.2;
+    text-align: right;
+  }
+
+  .role {
+    font-size: 0.8rem;
+  }
+
+  .user form {
+    margin: 0;
+  }
+
+  .readonly {
+    margin: 0 0 1.25rem;
+    color: var(--accent-strong);
+  }
+
+  .app-main {
+    width: min(100%, 80rem);
+    margin: 0 auto;
+    padding: 1.5rem 1.25rem 3rem;
+  }
+</style>

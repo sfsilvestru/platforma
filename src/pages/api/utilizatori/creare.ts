@@ -1,0 +1,44 @@
+import type { APIRoute } from 'astro';
+import { AccountError } from '../../../lib/auth/provider';
+import { isSameOrigin, jsonResponse, rpcErrorResponse } from '../../../lib/http';
+import { createSupabaseAdminClient } from '../../../lib/supabase/server';
+import { parseNewUser } from '../../../lib/users/validation';
+
+/** Creează manual un cont: profil (reguli în `public.create_profile`) + cont tehnic cu parola inițială. */
+export const POST: APIRoute = async ({ request, url, locals }) => {
+  if (!isSameOrigin(request, url)) return jsonResponse({ error: 'Origine invalidă.' }, 403);
+
+  const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+  const input = parseNewUser(body ?? {});
+  if (!input.ok) return jsonResponse({ error: input.error }, 400);
+  const { displayName, email, phone, role, password } = input.value;
+
+  const { data, error } = await locals.supabase.rpc('create_profile', {
+    p_display_name: displayName,
+    p_email: email,
+    p_phone: phone,
+    p_role: role,
+  });
+  if (error) return rpcErrorResponse(error);
+  const created = (data as { profile_id: string; account_id: number }[] | null)?.[0];
+  if (!created) return rpcErrorResponse(null);
+
+  try {
+    await locals.auth.ensureAccount(created.profile_id, password, null);
+  } catch (accountError) {
+    await createSupabaseAdminClient()
+      .rpc('discard_unlinked_profile', { p_profile: created.profile_id })
+      .then(({ error: discardError }) => {
+        if (discardError) console.error('Profil neeliminat după eșec', { code: discardError.code });
+      });
+    if (accountError instanceof AccountError && accountError.code === 'weak_password') {
+      return jsonResponse({ error: 'Parola nu respectă politica de securitate a platformei.' }, 400);
+    }
+    console.error('Crearea contului tehnic a eșuat', {
+      message: accountError instanceof Error ? accountError.message : 'necunoscut',
+    });
+    return jsonResponse({ error: 'Contul nu a putut fi creat. Încercați din nou.' }, 502);
+  }
+
+  return jsonResponse({ ok: true, accountId: created.account_id, displayName });
+};

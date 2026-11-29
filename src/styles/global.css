@@ -1,0 +1,200 @@
+/* Paleta pornește de la site-ul parohiei (brun-vișiniu #6e2809, auriu #fef292, crem #fcfac6), într-o variantă mai închisă. */
+:root,
+[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #140e0b;
+  --bg-ornament: #1c140f;
+  --surface: #211812;
+  --surface-2: #2b1f17;
+  --border: #45311f;
+  --text: #f1e8da;
+  --text-muted: #bba88f;
+  --accent: #d8b25a;
+  --accent-strong: #f0cf7a;
+  --accent-contrast: #1a120c;
+  --logo: #d8b25a;
+  --liturgic: #e07a6a;
+  --danger: #ff8f80;
+  --success: #8fd19e;
+  --focus: #f0cf7a;
+  --board: #2a1d14;
+  --pin: #c9483a;
+  --shadow: 0 10px 30px rgb(0 0 0 / 0.45);
+}
+
+[data-theme='light'] {
+  color-scheme: light;
+  --bg: #f7f1e1;
+  --bg-ornament: #efe5cb;
+  --surface: #fffcf3;
+  --surface-2: #f6edd6;
+  --border: #dcc9a0;
+  --text: #2a170d;
+  --text-muted: #6b5440;
+  --accent: #6e2809;
+  --accent-strong: #8a3410;
+  --accent-contrast: #fffcf3;
+  --logo: #9a6f1a;
+  --liturgic: #a3263b;
+  --danger: #a3261b;
+  --success: #2f6b3a;
+  --focus: #8a3410;
+  --board: #ead9b4;
+  --pin: #a3261b;
+  --shadow: 0 10px 30px rgb(80 50 20 / 0.15);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  font-size: 100%;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background:
+    radial-gradient(circle at 50% -20%, var(--bg-ornament), transparent 60%),
+    var(--bg);
+  color: var(--text);
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', sans-serif;
+  line-height: 1.55;
+}
+
+h1,
+h2,
+h3,
+.serif {
+  font-family: 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, 'Times New Roman', serif;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: 0.01em;
+}
+
+a {
+  color: var(--accent-strong);
+}
+
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.skip-link {
+  position: absolute;
+  left: 1rem;
+  top: -3rem;
+  padding: 0.5rem 1rem;
+  background: var(--accent);
+  color: var(--accent-contrast);
+  border-radius: 0.5rem;
+  z-index: 10;
+}
+
+.skip-link:focus {
+  top: 1rem;
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  box-shadow: var(--shadow);
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 2.75rem;
+  padding: 0.6rem 1.1rem;
+  border-radius: 0.6rem;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.btn:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.btn-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--accent-strong);
+}
+
+.field {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.field label {
+  font-weight: 600;
+}
+
+.field .hint {
+  color: var(--text-muted);
+  font-size: 0.875rem;
+}
+
+.input,
+select.input {
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.6rem 0.8rem;
+  border-radius: 0.6rem;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+
+.input:focus {
+  border-color: var(--accent);
+}
+
+.alert {
+  padding: 0.75rem 1rem;
+  border-radius: 0.6rem;
+  border: 1px solid currentColor;
+}
+
+.alert-error {
+  color: var(--danger);
+}
+
+.muted {
+  color: var(--text-muted);
+}

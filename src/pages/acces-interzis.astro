@@ -1,0 +1,24 @@
+---
+import AppLayout from '../layouts/AppLayout.astro';
+
+Astro.response.status = 403;
+---
+
+<AppLayout title="Acces restricționat">
+  <section class="card notice">
+    <h1>Acces restricționat</h1>
+    <p class="muted">Contul dumneavoastră nu are acces la această secțiune sau secțiunea este dezactivată temporar.</p>
+  </section>
+</AppLayout>
+
+<style>
+  .notice {
+    padding: 2rem;
+    max-width: 40rem;
+  }
+
+  h1 {
+    margin-top: 0;
+    color: var(--accent-strong);
+  }
+</style>

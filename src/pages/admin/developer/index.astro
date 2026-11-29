@@ -1,0 +1,99 @@
+---
+import AppLayout from '../../../layouts/AppLayout.astro';
+import PrivilegesPanel from '../../../components/developer/PrivilegesPanel.astro';
+import CreateUsersPanel from '../../../components/developer/CreateUsersPanel.astro';
+import FunctionsPanel from '../../../components/developer/FunctionsPanel.astro';
+import { DEVELOPER_TABS, developerTab } from '../../../lib/developer/tabs';
+import '../../../styles/developer.css';
+
+// Accesul este verificat în middleware (`dezvoltator.panou`); datele sunt citite cu sesiunea utilizatorului (RLS).
+const active = developerTab(Astro.url.searchParams.get('tab'));
+const { readOnly } = Astro.locals;
+---
+
+<AppLayout title="Developer">
+  <div class="dev">
+    <header>
+      <h1>Consola developer</h1>
+      <p class="muted">
+        Modificările se salvează imediat. Regulile de acces sunt aplicate în baza de date; consola doar le afișează.
+      </p>
+    </header>
+
+    <nav class="tabs" aria-label="Instrumente developer">
+      <ul>
+        {
+          DEVELOPER_TABS.map((tab) => (
+            <li>
+              <a href={`?tab=${tab.id}`} aria-current={tab.id === active ? 'page' : undefined}>
+                {tab.label}
+              </a>
+            </li>
+          ))
+        }
+      </ul>
+    </nav>
+
+    {
+      readOnly && (
+        <p class="muted">
+          În modul doar citire datele din baza de date nu sunt încărcate, iar comenzile sunt dezactivate.
+        </p>
+      )
+    }
+
+    {active === 'privilegii' && <PrivilegesPanel />}
+    {active === 'creare' && <CreateUsersPanel />}
+    {active === 'functii' && <FunctionsPanel />}
+  </div>
+</AppLayout>
+
+<style>
+  .dev {
+    display: grid;
+    gap: 1.25rem;
+  }
+
+  h1 {
+    margin: 0 0 0.25rem;
+    color: var(--accent-strong);
+  }
+
+  header p {
+    margin: 0;
+  }
+
+  .tabs ul {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .tabs a {
+    display: inline-block;
+    padding: 0.6rem 1rem;
+    border: 1px solid transparent;
+    border-bottom: 0;
+    border-radius: 0.6rem 0.6rem 0 0;
+    color: var(--text-muted);
+    text-decoration: none;
+    font-weight: 600;
+  }
+
+  .tabs a:hover {
+    color: var(--text);
+    background: var(--surface-2);
+  }
+
+  .tabs a[aria-current='page'] {
+    color: var(--accent-strong);
+    background: var(--surface);
+    border-color: var(--border);
+    box-shadow: inset 0 2px 0 var(--accent);
+    margin-bottom: -1px;
+  }
+</style>

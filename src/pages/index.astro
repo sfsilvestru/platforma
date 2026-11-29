@@ -1,0 +1,207 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import ThemeToggle from '../components/ThemeToggle.astro';
+import ChurchLogo from '../components/ChurchLogo.astro';
+import { AUTH_PROVIDERS } from 'astro:env/server';
+
+const ERRORS: Record<string, string> = {
+  date: 'Datele de autentificare nu sunt corecte.',
+  serviciu:
+    'Platforma este momentan indisponibilă. Încercați mai târziu sau contactați Parohia Sf. Silvestru pentru a cere detalii și pentru a anunța disfuncționalitatea.',
+  blocat: 'Prea multe încercări eșuate. Autentificarea de pe această conexiune este blocată temporar; reîncercați peste 10 minute.',
+};
+const error = ERRORS[Astro.url.searchParams.get('eroare') ?? ''];
+
+const enabledProviders = new Set(
+  AUTH_PROVIDERS.split(',')
+    .map((p) => p.trim())
+    .filter(Boolean),
+);
+const providers = [
+  { id: 'google', label: 'Continuă cu Google' },
+  { id: 'facebook', label: 'Continuă cu Facebook' },
+];
+---
+
+<BaseLayout title="Autentificare">
+  <div class="top">
+    <ThemeToggle />
+  </div>
+
+  <main id="continut" class="login-page">
+    <header class="brand">
+      <ChurchLogo size="lg" />
+      <p class="brand-kicker">Parohia</p>
+      <h1>Biserica Sfântul Silvestru</h1>
+      <p class="brand-place">București</p>
+    </header>
+
+    <section class="card login-card" aria-labelledby="titlu-autentificare">
+      <h2 id="titlu-autentificare">Intrare în platformă</h2>
+
+      {
+        error && (
+          <p class="alert alert-error" role="alert">
+            {error}
+          </p>
+        )
+      }
+
+      <form method="post" action="/api/auth/login" class="login-form" data-login-form>
+        <div class="field">
+          <label for="identificator">Utilizator</label>
+          <input
+            class="input"
+            id="identificator"
+            name="identificator"
+            autocomplete="username"
+            required
+            maxlength="254"
+            aria-describedby="identificator-hint"
+          />
+          <span class="hint" id="identificator-hint">ID cont, nume de utilizator, telefon sau e-mail</span>
+        </div>
+
+        <div class="field">
+          <label for="parola">Parolă</label>
+          <input
+            class="input"
+            id="parola"
+            name="parola"
+            type="password"
+            autocomplete="current-password"
+            required
+            maxlength="256"
+          />
+        </div>
+
+        <button type="submit" class="btn btn-primary">Intră în cont</button>
+      </form>
+
+      <div class="divider" role="separator"><span>sau</span></div>
+
+      <ul class="providers">
+        {
+          providers.map((p) => (
+            <li>
+              <button
+                type="button"
+                class="btn provider"
+                disabled={!enabledProviders.has(p.id)}
+                title={enabledProviders.has(p.id) ? undefined : 'Disponibil după configurare'}
+              >
+                {p.label}
+              </button>
+            </li>
+          ))
+        }
+      </ul>
+
+      <p class="note muted">Accesul se face doar pe bază de invitație. Dacă nu aveți cont, adresați-vă parohiei.</p>
+    </section>
+  </main>
+</BaseLayout>
+
+<style>
+  .top {
+    display: flex;
+    justify-content: flex-end;
+    padding: 1rem;
+  }
+
+  .login-page {
+    display: grid;
+    justify-items: center;
+    align-content: center;
+    gap: 1.75rem;
+    min-height: calc(100vh - 5rem);
+    padding: 0 1rem 3rem;
+  }
+
+  .brand {
+    display: grid;
+    justify-items: center;
+    text-align: center;
+    gap: 0.25rem;
+  }
+
+  .brand h1 {
+    margin: 0;
+    font-size: clamp(1.75rem, 5vw, 2.6rem);
+    color: var(--accent-strong);
+  }
+
+  .brand-kicker,
+  .brand-place {
+    margin: 0;
+    color: var(--text-muted);
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    font-size: 0.8rem;
+  }
+
+  .login-card {
+    width: min(100%, 26rem);
+    padding: 1.75rem;
+    display: grid;
+    gap: 1.1rem;
+    border-top: 3px solid var(--accent);
+  }
+
+  .login-card h2 {
+    margin: 0;
+    font-size: 1.35rem;
+    text-align: center;
+  }
+
+  .login-form {
+    display: grid;
+    gap: 1rem;
+  }
+
+  .divider {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    color: var(--text-muted);
+    font-size: 0.875rem;
+  }
+
+  .divider::before,
+  .divider::after {
+    content: '';
+    flex: 1;
+    border-top: 1px solid var(--border);
+  }
+
+  .providers {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 0.6rem;
+  }
+
+  .provider {
+    width: 100%;
+    font-weight: 500;
+  }
+
+  .note {
+    margin: 0;
+    font-size: 0.875rem;
+    text-align: center;
+  }
+</style>
+
+<script>
+  // Previne trimiterile repetate; formularul funcționează și fără JavaScript.
+  const form = document.querySelector<HTMLFormElement>('[data-login-form]');
+  form?.addEventListener('submit', () => {
+    const button = form.querySelector<HTMLButtonElement>('button[type="submit"]');
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Se verifică…';
+    }
+  });
+</script>

@@ -1,0 +1,196 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import ThemeToggle from '../components/ThemeToggle.astro';
+import ChurchLogo from '../components/ChurchLogo.astro';
+import { createSupabaseAdminClient } from '../lib/supabase/server';
+import { hashInvitationToken, isInvitationToken } from '../lib/users/invitation';
+import { MIN_PASSWORD_LENGTH } from '../lib/users/validation';
+
+const ERRORS: Record<string, string> = {
+  nume: 'Numele vizual trebuie să aibă 2–80 de caractere și să conțină litere.',
+  telefon: 'Numărul de telefon nu este valid.',
+  parola: `Parola trebuie să aibă cel puțin ${MIN_PASSWORD_LENGTH} caractere și să conțină litere și cifre.`,
+  confirmare: 'Parolele introduse nu coincid.',
+  duplicat: 'Numele vizual sau telefonul este deja folosit de alt cont. Alegeți altul.',
+  serviciu:
+    'Platforma este momentan indisponibilă. Încercați mai târziu sau contactați Parohia Sf. Silvestru pentru a cere detalii și pentru a anunța disfuncționalitatea.',
+};
+
+const token = Astro.url.searchParams.get('token');
+const errorCode = Astro.url.searchParams.get('eroare') ?? '';
+let invitation: { email: string; expires_at: string } | null = null;
+let unavailable = false;
+
+if (isInvitationToken(token)) {
+  const { data, error } = await createSupabaseAdminClient().rpc('invitation_status', {
+    p_token_hash: await hashInvitationToken(token),
+  });
+  if (error) {
+    console.error('Verificarea invitației a eșuat', { code: error.code });
+    unavailable = true;
+  } else {
+    invitation = (data as { email: string; expires_at: string }[] | null)?.[0] ?? null;
+  }
+}
+
+const error = ERRORS[errorCode];
+---
+
+<BaseLayout title="Invitație">
+  <div class="top">
+    <ThemeToggle />
+  </div>
+
+  <main id="continut" class="invite-page">
+    <header class="brand">
+      <ChurchLogo size="md" />
+      <h1>Biserica Sfântul Silvestru</h1>
+    </header>
+
+    <section class="card invite-card" aria-labelledby="titlu-invitatie">
+      <h2 id="titlu-invitatie">Creare cont</h2>
+
+      {
+        unavailable && (
+          <p class="alert alert-error" role="alert">
+            {ERRORS.serviciu}
+          </p>
+        )
+      }
+
+      {
+        !unavailable && !invitation && (
+          <p class="alert alert-error" role="alert">
+            Invitația nu mai este valabilă (a expirat, a fost folosită sau anulată). Cereți parohiei o invitație nouă.
+          </p>
+        )
+      }
+
+      {
+        invitation && (
+          <>
+            <p class="muted">
+              Invitație pentru <strong>{invitation.email}</strong>. Alegeți numele cu care veți apărea pe platformă și o parolă.
+            </p>
+            {error && (
+              <p class="alert alert-error" role="alert">
+                {error}
+              </p>
+            )}
+            <form method="post" action="/api/invitatie/accepta" class="invite-form" data-invite-form>
+              <input type="hidden" name="token" value={token} />
+              <div class="field">
+                <label for="nume">Nume vizual</label>
+                <input class="input" id="nume" name="nume" required minlength="2" maxlength="80" autocomplete="nickname" aria-describedby="nume-hint" />
+                <span class="hint" id="nume-hint">Îl puteți folosi și la autentificare. Ex.: Maria P.</span>
+              </div>
+              <div class="field">
+                <label for="telefon">Telefon (opțional)</label>
+                <input class="input" id="telefon" name="telefon" type="tel" maxlength="20" autocomplete="tel" />
+              </div>
+              <div class="field">
+                <label for="parola">Parolă</label>
+                <input
+                  class="input"
+                  id="parola"
+                  name="parola"
+                  type="password"
+                  required
+                  minlength={MIN_PASSWORD_LENGTH}
+                  maxlength="256"
+                  autocomplete="new-password"
+                  aria-describedby="parola-hint"
+                />
+                <span class="hint" id="parola-hint">Cel puțin {MIN_PASSWORD_LENGTH} caractere, cu litere și cifre.</span>
+              </div>
+              <div class="field">
+                <label for="confirmare">Confirmați parola</label>
+                <input
+                  class="input"
+                  id="confirmare"
+                  name="confirmare"
+                  type="password"
+                  required
+                  minlength={MIN_PASSWORD_LENGTH}
+                  maxlength="256"
+                  autocomplete="new-password"
+                />
+              </div>
+              <button type="submit" class="btn btn-primary">Creează contul</button>
+            </form>
+          </>
+        )
+      }
+
+      <p class="note muted"><a href="/">Înapoi la autentificare</a></p>
+    </section>
+  </main>
+</BaseLayout>
+
+<style>
+  .top {
+    display: flex;
+    justify-content: flex-end;
+    padding: 1rem;
+  }
+
+  .invite-page {
+    display: grid;
+    justify-items: center;
+    align-content: center;
+    gap: 1.5rem;
+    min-height: calc(100vh - 5rem);
+    padding: 0 1rem 3rem;
+  }
+
+  .brand {
+    display: grid;
+    justify-items: center;
+    text-align: center;
+    gap: 0.25rem;
+  }
+
+  .brand h1 {
+    margin: 0;
+    font-size: clamp(1.5rem, 4vw, 2.2rem);
+    color: var(--accent-strong);
+  }
+
+  .invite-card {
+    width: min(100%, 28rem);
+    padding: 1.75rem;
+    display: grid;
+    gap: 1rem;
+    border-top: 3px solid var(--accent);
+  }
+
+  .invite-card h2 {
+    margin: 0;
+    text-align: center;
+  }
+
+  .invite-card p {
+    margin: 0;
+  }
+
+  .invite-form {
+    display: grid;
+    gap: 1rem;
+  }
+
+  .note {
+    text-align: center;
+    font-size: 0.875rem;
+  }
+</style>
+
+<script>
+  const form = document.querySelector<HTMLFormElement>('[data-invite-form]');
+  form?.addEventListener('submit', () => {
+    const button = form.querySelector<HTMLButtonElement>('button[type="submit"]');
+    if (button) {
+      button.disabled = true;
+      button.textContent = 'Se creează contul…';
+    }
+  });
+</script>

@@ -1,0 +1,27 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // Fără CLOUDFLARE_ENV (dev local, build simplu) se folosește numele de staging, niciodată producția.
+  "name": "platforma-staging",
+  "main": "@astrojs/cloudflare/entrypoints/server",
+  "compatibility_date": "2026-11-20",
+  "assets": {
+    "binding": "ASSETS",
+    "directory": "./dist/client"
+  },
+  "observability": {
+    "enabled": true
+  },
+  // Variabilele și secretele se gestionează doar din consola Cloudflare (Worker → Settings → Variables and Secrets);
+  // fișierul nu definește `vars`, iar `keep_vars` împiedică ștergerea lor la deploy.
+  // Mediul se alege la build: CLOUDFLARE_ENV=staging|production (vezi npm run build:staging / build:production).
+  // Bindingurile pentru R2, Workers AI etc. se adaugă doar când funcționalitatea care le folosește este implementată.
+  "keep_vars": true,
+  "env": {
+    "staging": {
+      "name": "platforma-staging"
+    },
+    "production": {
+      "name": "platforma-production"
+    }
+  }
+}

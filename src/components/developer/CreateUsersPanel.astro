@@ -1,0 +1,290 @@
+---
+import { BREVO_API_KEY, EMAIL_FROM_ADDRESS } from 'astro:env/server';
+import { ROLE_LABELS } from '../../lib/permissions/profile';
+import { INVITATION_VALID_DAYS } from '../../lib/users/invitation';
+import { MIN_PASSWORD_LENGTH } from '../../lib/users/validation';
+
+const { supabase, readOnly, functions, profile } = Astro.locals;
+const canCreate = !readOnly && functions.has('utilizatori.creare_manuala');
+const canInvite = !readOnly && functions.has('utilizatori.invitare');
+const canChooseRole = Boolean(profile?.is_developer);
+const emailConfigured = Boolean(BREVO_API_KEY && EMAIL_FROM_ADDRESS);
+
+interface PendingInvitation {
+  id: string;
+  email: string;
+  role: keyof typeof ROLE_LABELS;
+  created_at: string;
+  expires_at: string;
+}
+
+const pendingResult = canInvite
+  ? await supabase
+      .from('invitations')
+      .select('id, email, role, created_at, expires_at')
+      .is('accepted_at', null)
+      .is('revoked_at', null)
+      .gt('expires_at', new Date().toISOString())
+      .order('created_at', { ascending: false })
+      .limit(50)
+      .overrideTypes<PendingInvitation[], { merge: false }>()
+  : null;
+if (pendingResult?.error) console.error('Invitațiile nu au putut fi încărcate', { code: pendingResult.error.code });
+const pending = pendingResult?.data ?? [];
+
+const dateFormat = new Intl.DateTimeFormat('ro-RO', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Bucharest' });
+---
+
+<div class="create-grid" data-create-users>
+  <section class="card dev-block" aria-labelledby="titlu-manual">
+    <h2 id="titlu-manual">Cont creat manual</h2>
+    <p class="muted intro">
+      Completați datele cunoscute. Numele vizual și parola inițială sunt obligatorii; e-mailul și telefonul sunt opționale.
+      Comunicați personal utilizatorului ID-ul contului și parola.
+    </p>
+    <p class="alert dev-feedback" role="status" aria-live="polite" hidden data-feedback="manual"></p>
+
+    <form class="stack" data-form="manual" novalidate>
+      <fieldset disabled={!canCreate}>
+        <div class="field">
+          <label for="manual-nume">Nume vizual *</label>
+          <input class="input" id="manual-nume" name="displayName" required minlength="2" maxlength="80" autocomplete="off" />
+        </div>
+        <div class="row">
+          <div class="field">
+            <label for="manual-email">E-mail</label>
+            <input class="input" id="manual-email" name="email" type="email" maxlength="254" autocomplete="off" />
+          </div>
+          <div class="field">
+            <label for="manual-telefon">Telefon</label>
+            <input class="input" id="manual-telefon" name="phone" type="tel" maxlength="20" autocomplete="off" />
+          </div>
+        </div>
+        <div class="row">
+          <div class="field">
+            <label for="manual-rol">Rol de bază</label>
+            <select class="input" id="manual-rol" name="role" disabled={!canChooseRole}>
+              {Object.entries(ROLE_LABELS).map(([value, label]) => <option value={value}>{label}</option>)}
+            </select>
+          </div>
+          <div class="field">
+            <label for="manual-parola">Parolă inițială *</label>
+            <input
+              class="input"
+              id="manual-parola"
+              name="password"
+              type="text"
+              required
+              minlength={MIN_PASSWORD_LENGTH}
+              maxlength="256"
+              autocomplete="off"
+              spellcheck="false"
+              aria-describedby="manual-parola-hint"
+            />
+            <span class="hint" id="manual-parola-hint">Minim {MIN_PASSWORD_LENGTH} caractere, cu litere și cifre.</span>
+          </div>
+        </div>
+        <div class="actions">
+          <button type="button" class="btn" data-generate-password>Generează parolă</button>
+          <button type="submit" class="btn btn-primary">Creează contul</button>
+        </div>
+      </fieldset>
+    </form>
+  </section>
+
+  <section class="card dev-block" aria-labelledby="titlu-invitatie">
+    <h2 id="titlu-invitatie">Invitație prin e-mail</h2>
+    <p class="muted intro">
+      Introduceți doar adresa de e-mail. Persoana primește un link valabil {INVITATION_VALID_DAYS} zile, prin care își
+      alege numele vizual și parola.
+    </p>
+    {
+      !emailConfigured && (
+        <p class="alert alert-error dev-feedback" role="alert">
+          Trimiterea e-mailurilor nu este configurată: setați BREVO_API_KEY și EMAIL_FROM_ADDRESS în variabilele Workerului.
+        </p>
+      )
+    }
+    <p class="alert dev-feedback" role="status" aria-live="polite" hidden data-feedback="invite"></p>
+
+    <form class="stack" data-form="invite" novalidate>
+      <fieldset disabled={!canInvite || !emailConfigured}>
+        <div class="field">
+          <label for="invitatie-email">E-mail *</label>
+          <input class="input" id="invitatie-email" name="email" type="email" required maxlength="254" autocomplete="off" />
+        </div>
+        <div class="field">
+          <label for="invitatie-rol">Rol de bază</label>
+          <select class="input" id="invitatie-rol" name="role" disabled={!canChooseRole}>
+            {Object.entries(ROLE_LABELS).map(([value, label]) => <option value={value}>{label}</option>)}
+          </select>
+        </div>
+        <div class="actions">
+          <button type="submit" class="btn btn-primary">Trimite invitația</button>
+        </div>
+      </fieldset>
+    </form>
+
+    <h3>Invitații în așteptare</h3>
+    {
+      pendingResult?.error && (
+        <p class="alert alert-error dev-feedback" role="alert">
+          Lista nu a putut fi încărcată.
+        </p>
+      )
+    }
+    {
+      pending.length === 0 ? (
+        <p class="muted">{readOnly ? 'Indisponibil în modul doar citire.' : 'Nu există invitații în așteptare.'}</p>
+      ) : (
+        <div class="dev-table-wrap">
+          <table class="dev-table">
+            <thead>
+              <tr>
+                <th scope="col">E-mail</th>
+                <th scope="col">Rol</th>
+                <th scope="col">Expiră</th>
+                <th scope="col">
+                  <span class="sr-only">Acțiuni</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {pending.map((i) => (
+                <tr>
+                  <td>{i.email}</td>
+                  <td>{ROLE_LABELS[i.role]}</td>
+                  <td>{dateFormat.format(new Date(i.expires_at))}</td>
+                  <td class="center">
+                    <button type="button" class="btn small-btn" data-revoke={i.id} aria-label={`Anulează invitația pentru ${i.email}`}>
+                      Anulează
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )
+    }
+  </section>
+</div>
+
+<style>
+  .create-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr));
+    gap: 1.5rem;
+    align-items: start;
+  }
+
+  .intro {
+    margin: 0 0 1rem;
+  }
+
+  fieldset {
+    border: 0;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 1rem;
+    min-width: 0;
+  }
+
+  .row {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+    gap: 1rem;
+  }
+
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.6rem;
+  }
+
+  h3 {
+    margin-top: 1.5rem;
+  }
+
+  .small-btn {
+    min-height: 2.25rem;
+    padding: 0.3rem 0.75rem;
+    font-weight: 500;
+  }
+</style>
+
+<script>
+  import { postJson } from '../../lib/client/post-json';
+
+  const root = document.querySelector<HTMLElement>('[data-create-users]');
+
+  function feedback(name: string, message: string, ok: boolean) {
+    const box = root?.querySelector<HTMLElement>(`[data-feedback="${name}"]`);
+    if (!box) return;
+    box.textContent = message;
+    box.classList.toggle('alert-error', !ok);
+    box.classList.toggle('alert-success', ok);
+    box.hidden = false;
+  }
+
+  function fields(form: HTMLFormElement) {
+    return Object.fromEntries([...new FormData(form).entries()].map(([k, v]) => [k, String(v).trim()]));
+  }
+
+  async function submit(form: HTMLFormElement, name: string, path: string, success: (data: Record<string, unknown>) => string) {
+    const fieldset = form.querySelector('fieldset');
+    const role = form.querySelector<HTMLSelectElement>('select[name="role"]');
+    const body = { ...fields(form), role: role?.value ?? 'enorias' };
+    if (fieldset) fieldset.disabled = true;
+    const result = await postJson(path, body);
+    if (fieldset) fieldset.disabled = false;
+    if (result.ok) {
+      form.reset();
+      feedback(name, success(result.data), true);
+      return true;
+    }
+    feedback(name, result.error, false);
+    return false;
+  }
+
+  root?.querySelector<HTMLButtonElement>('[data-generate-password]')?.addEventListener('click', () => {
+    const alphabet = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    const bytes = crypto.getRandomValues(new Uint8Array(14));
+    let password = [...bytes].map((b) => alphabet[b % alphabet.length]).join('');
+    if (!/\d/.test(password)) password = `${password.slice(0, -1)}7`;
+    if (!/[a-zA-Z]/.test(password)) password = `k${password.slice(1)}`;
+    const input = root.querySelector<HTMLInputElement>('#manual-parola');
+    if (input) input.value = password;
+  });
+
+  root?.querySelector<HTMLFormElement>('[data-form="manual"]')?.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const form = event.currentTarget as HTMLFormElement;
+    const password = form.querySelector<HTMLInputElement>('#manual-parola')?.value ?? '';
+    void submit(form, 'manual', '/api/utilizatori/creare', (data) =>
+      `Cont creat: ${String(data.displayName)}, ID ${String(data.accountId)}. Parola inițială: ${password} — notați-o acum, nu va mai fi afișată.`,
+    );
+  });
+
+  root?.querySelector<HTMLFormElement>('[data-form="invite"]')?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget as HTMLFormElement;
+    const ok = await submit(form, 'invite', '/api/utilizatori/invitatie', (data) => `Invitație trimisă către ${String(data.email)}.`);
+    if (ok) setTimeout(() => window.location.reload(), 1500);
+  });
+
+  for (const button of root?.querySelectorAll<HTMLButtonElement>('[data-revoke]') ?? []) {
+    button.addEventListener('click', async () => {
+      if (!window.confirm('Anulați această invitație? Linkul trimis nu va mai funcționa.')) return;
+      button.disabled = true;
+      const result = await postJson('/api/utilizatori/invitatie-revocare', { invitationId: button.dataset.revoke });
+      if (result.ok) window.location.reload();
+      else {
+        feedback('invite', result.error, false);
+        button.disabled = false;
+      }
+    });
+  }
+</script>
