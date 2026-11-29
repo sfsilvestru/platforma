@@ -10,6 +10,10 @@
   "scripts": {
     "dev": "astro dev",
     "build": "astro build",
+    "build:staging": "CLOUDFLARE_ENV=staging astro build",
+    "build:production": "CLOUDFLARE_ENV=production astro build",
+    "deploy:staging": "npm run build:staging && wrangler deploy",
+    "deploy:production": "npm run build:production && wrangler deploy",
     "preview": "astro build && wrangler dev",
     "check": "astro check",
     "test": "vitest run",

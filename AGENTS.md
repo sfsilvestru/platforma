@@ -42,7 +42,7 @@ Orice funcționalitate nouă care trebuie restricționată **trebuie** să aibă
 | Server de dezvoltare (Astro în workerd) | `npm run dev` → http://localhost:4321 |
 | Verificare tipuri | `npm run check` |
 | Teste (unitare + migrări pe PGlite) | `npm test` |
-| Build | `npm run build` |
+| Build | `npm run build` (local); `npm run build:staging` / `npm run build:production` pentru deploy |
 | Preview Worker din build | `npm run preview` → http://localhost:8787 |
 | Toate verificările | `npm run verify` |
 | Migrări (manual, interactiv) | `npm run db:push:staging -- --dry-run`, apoi fără `--dry-run` |

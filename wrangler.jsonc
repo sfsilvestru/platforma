@@ -1,6 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "platforma-sfantul-silvestru",
+  // Fără CLOUDFLARE_ENV (dev local, build simplu) se folosește numele de staging, niciodată producția.
+  "name": "platforma-staging",
   "main": "@astrojs/cloudflare/entrypoints/server",
   "compatibility_date": "2026-11-20",
   "assets": {
@@ -10,24 +11,19 @@
   "observability": {
     "enabled": true
   },
-  // Secrete per mediu (`wrangler secret put <NUME> --env <mediu>`): SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY,
-  // SUPABASE_SECRET_KEY, DEVELOPER_USERNAME, DEVELOPER_PASSWORD și, temporar, DEVELOPER_BYPASS_LOGIN_GUARD=true.
+  // Variabilele și secretele se gestionează doar din consola Cloudflare (Worker → Settings → Variables and Secrets);
+  // fișierul nu definește `vars`, iar `keep_vars` împiedică ștergerea lor la deploy.
+  // Mediul se alege la build: CLOUDFLARE_ENV=staging|production (vezi npm run build:staging / build:production).
   // Bindingurile pentru R2, Workers AI etc. se adaugă doar când funcționalitatea care le folosește este implementată.
-  "vars": {
-    "AUTH_PROVIDERS": ""
-  },
+  "keep_vars": true,
   "env": {
     "staging": {
-      "name": "platforma-sfantul-silvestru-staging",
-      "vars": {
-        "AUTH_PROVIDERS": ""
-      }
+      "name": "platforma-staging",
+      "keep_vars": true
     },
     "production": {
-      "name": "platforma-sfantul-silvestru",
-      "vars": {
-        "AUTH_PROVIDERS": ""
-      }
+      "name": "platforma-production",
+      "keep_vars": true
     }
   }
 }

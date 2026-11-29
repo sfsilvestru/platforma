@@ -142,21 +142,22 @@ Testele de bază de date rulează migrările reale pe PGlite (PostgreSQL în WAS
 
 ## Deploy
 
-Nu se face deploy fără aprobare. Pași pentru un mediu:
+Nu se face deploy fără aprobare. Există două Workere, câte unul pe mediu; mediul se alege **la build** prin `CLOUDFLARE_ENV`, nu la deploy:
 
-```sh
-npx wrangler secret put SUPABASE_URL --env staging
-npx wrangler secret put SUPABASE_PUBLISHABLE_KEY --env staging
-npx wrangler secret put SUPABASE_SECRET_KEY --env staging
-npx wrangler secret put DEVELOPER_USERNAME --env staging
-npx wrangler secret put DEVELOPER_PASSWORD --env staging
-npm run verify
-npx wrangler deploy --env staging
-```
+| Worker | Build command | Deploy command |
+| --- | --- | --- |
+| `platforma-staging` | `npm run build:staging` | `npx wrangler deploy` |
+| `platforma-production` | `npm run build:production` | `npx wrangler deploy` |
 
-Valorile se introduc la promptul ascuns al comenzii. Deblocarea developerului: `npx wrangler secret put DEVELOPER_BYPASS_LOGIN_GUARD --env <mediu>` cu valoarea `true`, apoi, după autentificare, `npx wrangler secret delete DEVELOPER_BYPASS_LOGIN_GUARD --env <mediu>` (sau valoarea `false`). Secretele se păstrează la deploy, spre deosebire de variabilele editate în dashboard.
+Numele Workerului din Cloudflare trebuie să fie identic cu cel din [wrangler.jsonc](wrangler.jsonc) pentru mediul respectiv: `wrangler deploy` publică în Workerul cu numele din configurație, iar Workers Builds respinge build-ul dacă numele nu se potrivește. `wrangler deploy` fără build-ul anterior eșuează cu „The entry-point file at "@astrojs/cloudflare/entrypoints/server" was not found”, deoarece configurația finală este generată de build în `dist/server/wrangler.json`.
 
-Migrările se aplică separat, înainte de deploy, dacă versiunea nouă depinde de ele. Domeniile și rutele Workerului se configurează pentru fiecare mediu când sunt stabilite. Revenire: `npx wrangler rollback --env <mediu>` (migrările nu se anulează automat).
+Variabilele și secretele se setează doar din consola Cloudflare (Worker → Settings → Variables and Secrets), separat pentru fiecare Worker; tipul **Secret** pentru chei și parole. Codul nu definește `vars`, iar `keep_vars: true` păstrează la deploy variabilele din consolă. Build-ul nu are nevoie de ele: sunt citite la rulare.
+
+Din terminal (alternativ): `npm run deploy:staging` sau `npm run deploy:production`, după `npm run verify`.
+
+Deblocarea developerului: în consola Workerului setați `DEVELOPER_BYPASS_LOGIN_GUARD` = `true`, autentificați-vă, apoi ștergeți variabila sau puneți `false`.
+
+Migrările se aplică separat, înainte de deploy, dacă versiunea nouă depinde de ele. Domeniile și rutele Workerului se configurează pentru fiecare mediu când sunt stabilite. Revenire: din consola Workerului (Deployments → Rollback) (migrările nu se anulează automat).
 
 ## Decizii deschise
 
