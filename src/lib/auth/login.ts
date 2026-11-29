@@ -33,39 +33,32 @@ export interface LoginDeps {
 
 export type LoginOutcome =
   | { status: 'ok' }
+  /** Developer autentificat fără baza de date: sesiune de urgență, doar citire. */
+  | { status: 'developer_readonly' }
   | { status: 'invalid' }
   | { status: 'blocked'; until: Date }
   | { status: 'unavailable' };
 
 export async function login(deps: LoginDeps, clientKey: string, rawIdentifier: string, password: string): Promise<LoginOutcome> {
-  const { guard, directory, provider, developer } = deps;
-  const isDeveloper = developer !== null && (await safeEqual(rawIdentifier.trim(), developer.username));
+  const { developer } = deps;
+  if (developer !== null && (await safeEqual(rawIdentifier.trim(), developer.username))) {
+    return developerLogin(deps, developer, clientKey, password);
+  }
+  return userLogin(deps, clientKey, rawIdentifier, password);
+}
+
+async function userLogin(deps: LoginDeps, clientKey: string, rawIdentifier: string, password: string): Promise<LoginOutcome> {
+  const { guard, directory, provider } = deps;
 
   const bannedUntil = await guard.status(clientKey);
-  if (bannedUntil && !(isDeveloper && developer.bypassGuard)) return { status: 'blocked', until: bannedUntil };
+  if (bannedUntil) return { status: 'blocked', until: bannedUntil };
 
   const failed = async (): Promise<LoginOutcome> => {
     const until = await guard.registerFailure(clientKey);
     return until ? { status: 'blocked', until } : { status: 'invalid' };
   };
-  const succeeded = async (): Promise<LoginOutcome> => {
-    await guard.reset(clientKey);
-    return { status: 'ok' };
-  };
 
   if (password.length === 0 || password.length > MAX_PASSWORD_LENGTH) return failed();
-
-  if (isDeveloper) {
-    if (!(await safeEqual(password, developer.password))) return failed();
-    const account = await directory.ensureEnvDeveloper(developer.username);
-    let result = await provider.signIn(account.profileId, password);
-    if (result === 'invalid') {
-      // Prima autentificare sau parolă schimbată în variabilele Workerului.
-      await provider.ensureAccount(account.profileId, password, account.authUserId);
-      result = await provider.signIn(account.profileId, password);
-    }
-    return result === 'ok' ? succeeded() : { status: 'unavailable' };
-  }
 
   const identifier = parseLoginIdentifier(rawIdentifier);
   if (!identifier) return failed();
@@ -75,7 +68,62 @@ export async function login(deps: LoginDeps, clientKey: string, rawIdentifier: s
   const result = await provider.signIn(profileId, password);
   if (result === 'invalid') return failed();
   if (result === 'unavailable') return { status: 'unavailable' };
-  return succeeded();
+  await guard.reset(clientKey);
+  return { status: 'ok' };
+}
+
+/**
+ * Developerul este verificat doar cu variabilele Workerului, fără baza de date. Dacă baza de date sau
+ * Supabase Auth nu răspund, primește o sesiune de urgență în mod doar citire în loc de eroare.
+ */
+async function developerLogin(
+  deps: LoginDeps,
+  developer: DeveloperCredentials,
+  clientKey: string,
+  password: string,
+): Promise<LoginOutcome> {
+  const { guard, directory, provider } = deps;
+
+  let databaseAvailable = true;
+  let bannedUntil: Date | null = null;
+  try {
+    bannedUntil = await guard.status(clientKey);
+  } catch {
+    databaseAvailable = false;
+  }
+  if (bannedUntil && !developer.bypassGuard) return { status: 'blocked', until: bannedUntil };
+
+  if (!(await safeEqual(password, developer.password))) {
+    if (!databaseAvailable) return { status: 'invalid' };
+    try {
+      const until = await guard.registerFailure(clientKey);
+      return until ? { status: 'blocked', until } : { status: 'invalid' };
+    } catch {
+      return { status: 'invalid' };
+    }
+  }
+
+  if (databaseAvailable) {
+    try {
+      const account = await directory.ensureEnvDeveloper(developer.username);
+      let result = await provider.signIn(account.profileId, password);
+      if (result === 'invalid') {
+        // Prima autentificare sau parolă schimbată în variabilele Workerului.
+        await provider.ensureAccount(account.profileId, password, account.authUserId);
+        result = await provider.signIn(account.profileId, password);
+      }
+      if (result === 'ok') {
+        await guard.reset(clientKey).catch(() => undefined);
+        return { status: 'ok' };
+      }
+    } catch (error) {
+      console.error('Autentificarea completă a developerului a eșuat; se folosește modul doar citire', {
+        message: error instanceof Error ? error.message : 'necunoscut',
+      });
+    }
+  }
+
+  return { status: 'developer_readonly' };
 }
 
 /** Citește configurația developerului din variabilele Workerului; null dacă lipsește sau este invalidă. */

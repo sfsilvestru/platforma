@@ -22,18 +22,18 @@ function check<T>(result: { data: T; error: { code?: string } | null }, operatio
   return result.data;
 }
 
-export function createDbAccountDirectory(admin: SupabaseClient): AccountDirectory {
+export function createDbAccountDirectory(admin: () => SupabaseClient): AccountDirectory {
   return {
     async resolve(identifier) {
       const data = check(
-        await admin.rpc('resolve_login', { p_kind: identifier.kind, p_value: identifierValue(identifier) }),
+        await admin().rpc('resolve_login', { p_kind: identifier.kind, p_value: identifierValue(identifier) }),
         'Rezolvarea contului',
       );
       return (data as string | null) ?? null;
     },
     async ensureEnvDeveloper(displayName) {
       const rows = check(
-        await admin.rpc('ensure_env_developer', { p_display_name: displayName }),
+        await admin().rpc('ensure_env_developer', { p_display_name: displayName }),
         'Pregătirea contului developer',
       ) as { profile_id: string; auth_user_id: string | null }[];
       const row = rows[0];
@@ -43,15 +43,15 @@ export function createDbAccountDirectory(admin: SupabaseClient): AccountDirector
   };
 }
 
-export function createDbLoginGuard(admin: SupabaseClient): LoginGuard {
+export function createDbLoginGuard(admin: () => SupabaseClient): LoginGuard {
   const toDate = (value: unknown) => (typeof value === 'string' ? new Date(value) : null);
   return {
     async status(key) {
-      return toDate(check(await admin.rpc('login_guard_status', { p_key: key }), 'Verificarea blocării'));
+      return toDate(check(await admin().rpc('login_guard_status', { p_key: key }), 'Verificarea blocării'));
     },
     async registerFailure(key) {
       const data = check(
-        await admin.rpc('login_guard_register_failure', {
+        await admin().rpc('login_guard_register_failure', {
           p_key: key,
           p_max_failures: LOGIN_GUARD.maxFailures,
           p_window_seconds: LOGIN_GUARD.windowSeconds,
@@ -62,7 +62,7 @@ export function createDbLoginGuard(admin: SupabaseClient): LoginGuard {
       return toDate(data);
     },
     async reset(key) {
-      check(await admin.rpc('login_guard_reset', { p_key: key }), 'Resetarea blocării');
+      check(await admin().rpc('login_guard_reset', { p_key: key }), 'Resetarea blocării');
     },
   };
 }

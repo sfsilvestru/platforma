@@ -4,30 +4,33 @@ import { APP_FUNCTIONS, FUNCTION_KINDS, GRANTABLE_KINDS } from '../../../lib/per
 import { profileTitle, ROLE_LABELS, type Profile } from '../../../lib/permissions/profile';
 
 // Accesul este verificat în middleware (`dezvoltator.panou`); datele sunt citite cu sesiunea utilizatorului (RLS).
-const { supabase } = Astro.locals;
+const { supabase, readOnly } = Astro.locals;
 
-const [profilesResult, grantsResult, functionsResult] = await Promise.all([
-  supabase
-    .from('profiles')
-    .select('id, account_id, display_name, role, is_admin, is_developer, is_active')
-    .order('display_name')
-    .overrideTypes<Profile[], { merge: false }>(),
-  supabase
-    .from('user_functions')
-    .select('user_id, function_key')
-    .overrideTypes<{ user_id: string; function_key: string }[], { merge: false }>(),
-  supabase
-    .from('app_functions')
-    .select('key, enabled')
-    .overrideTypes<{ key: string; enabled: boolean }[], { merge: false }>(),
-]);
+const results = readOnly
+  ? null
+  : await Promise.all([
+      supabase
+        .from('profiles')
+        .select('id, account_id, display_name, role, is_admin, is_developer, is_active')
+        .order('display_name')
+        .overrideTypes<Profile[], { merge: false }>(),
+      supabase
+        .from('user_functions')
+        .select('user_id, function_key')
+        .overrideTypes<{ user_id: string; function_key: string }[], { merge: false }>(),
+      supabase
+        .from('app_functions')
+        .select('key, enabled')
+        .overrideTypes<{ key: string; enabled: boolean }[], { merge: false }>(),
+    ]);
+const [profilesResult, grantsResult, functionsResult] = results ?? [null, null, null];
 
-const loadError = profilesResult.error || grantsResult.error || functionsResult.error;
+const loadError = profilesResult?.error || grantsResult?.error || functionsResult?.error;
 if (loadError) console.error('Panou developer: încărcare eșuată', { code: loadError.code });
 
-const profiles = profilesResult.data ?? [];
-const grants = new Set((grantsResult.data ?? []).map((g) => `${g.user_id}:${g.function_key}`));
-const enabled = new Map((functionsResult.data ?? []).map((f) => [f.key, f.enabled]));
+const profiles = profilesResult?.data ?? [];
+const grants = new Set((grantsResult?.data ?? []).map((g) => `${g.user_id}:${g.function_key}`));
+const enabled = new Map((functionsResult?.data ?? []).map((f) => [f.key, f.enabled]));
 const grantable = APP_FUNCTIONS.filter((f) => GRANTABLE_KINDS.includes(f.kind));
 
 function grantCount(userId: string) {
@@ -51,6 +54,15 @@ function implicitReason(p: Profile, kind: string): string | null {
       <p class="alert alert-error" role="alert" hidden data-dev-error></p>
       <p class="sr-only" role="status" aria-live="polite" data-dev-status></p>
     </header>
+
+    {
+      readOnly && (
+        <p class="muted">
+          În modul doar citire datele utilizatorilor nu sunt încărcate, iar comenzile sunt dezactivate. Mai jos este
+          catalogul funcțiilor din cod.
+        </p>
+      )
+    }
 
     {
       loadError && (
@@ -105,7 +117,7 @@ function implicitReason(p: Profile, kind: string): string | null {
                     <label class="sr-only" for={`rol-${p.id}`}>
                       Rol de bază pentru {p.display_name}
                     </label>
-                    <select class="input compact" id={`rol-${p.id}`} data-role>
+                    <select class="input compact" id={`rol-${p.id}`} data-role disabled={readOnly}>
                       {Object.entries(ROLE_LABELS).map(([value, label]) => (
                         <option value={value} selected={p.role === value}>
                           {label}
@@ -118,7 +130,7 @@ function implicitReason(p: Profile, kind: string): string | null {
                       type="checkbox"
                       data-admin
                       checked={p.is_admin}
-                      disabled={p.role !== 'preot'}
+                      disabled={readOnly || p.role !== 'preot'}
                       aria-label={`Administrator: ${p.display_name}`}
                       title={p.role !== 'preot' ? 'Doar preoții pot fi administratori' : undefined}
                     />
@@ -131,7 +143,7 @@ function implicitReason(p: Profile, kind: string): string | null {
                           type="checkbox"
                           data-function={f.key}
                           checked={implicit !== null || grants.has(`${p.id}:${f.key}`)}
-                          disabled={implicit !== null}
+                          disabled={readOnly || implicit !== null}
                           title={implicit ?? undefined}
                           aria-label={`${f.title}: ${p.display_name}`}
                         />
@@ -177,8 +189,14 @@ function implicitReason(p: Profile, kind: string): string | null {
                       type="checkbox"
                       data-toggle-function={f.key}
                       checked={enabled.get(f.key) ?? false}
-                      disabled={!enabled.has(f.key)}
-                      title={enabled.has(f.key) ? undefined : 'Funcția lipsește din baza de date (migrare neaplicată)'}
+                      disabled={readOnly || !enabled.has(f.key)}
+                      title={
+                        readOnly
+                          ? 'Indisponibil în modul doar citire'
+                          : enabled.has(f.key)
+                            ? undefined
+                            : 'Funcția lipsește din baza de date (migrare neaplicată)'
+                      }
                       aria-label={`Funcție activă: ${f.title}`}
                     />
                   </td>

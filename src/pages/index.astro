@@ -6,7 +6,8 @@ import { AUTH_PROVIDERS } from 'astro:env/server';
 
 const ERRORS: Record<string, string> = {
   date: 'Datele de autentificare nu sunt corecte.',
-  serviciu: 'Autentificarea este momentan indisponibilă. Încercați din nou peste câteva minute.',
+  serviciu:
+    'Platforma este momentan indisponibilă. Încercați mai târziu sau contactați Parohia Sf. Silvestru pentru a cere detalii și pentru a anunța disfuncționalitatea.',
   blocat: 'Prea multe încercări eșuate. Autentificarea de pe această conexiune este blocată temporar; reîncercați peste 10 minute.',
 };
 const error = ERRORS[Astro.url.searchParams.get('eroare') ?? ''];

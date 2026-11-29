@@ -8,9 +8,16 @@ interface RequestContext {
   cookies: AstroCookies;
 }
 
+const SUPABASE_TIMEOUT_MS = 8000;
+
+// O bază de date care nu răspunde nu trebuie să blocheze cererea până la limita Workerului.
+const fetchWithTimeout: typeof fetch = (input, init) =>
+  fetch(input, { ...init, signal: init?.signal ?? AbortSignal.timeout(SUPABASE_TIMEOUT_MS) });
+
 /** Client Supabase cu sesiunea utilizatorului (cookie-uri); RLS se aplică normal. */
 export function createSupabaseServerClient(context: RequestContext, responseHeaders: Headers) {
   return createServerClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
+    global: { fetch: fetchWithTimeout },
     cookies: {
       getAll() {
         return parseCookieHeader(context.request.headers.get('Cookie') ?? '').map(({ name, value }) => ({
@@ -34,6 +41,7 @@ export function createSupabaseServerClient(context: RequestContext, responseHead
  */
 export function createSupabaseAdminClient() {
   return createClient(SUPABASE_URL, SUPABASE_SECRET_KEY, {
+    global: { fetch: fetchWithTimeout },
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
   });
 }

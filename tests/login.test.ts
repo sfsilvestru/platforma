@@ -140,6 +140,45 @@ describe('autentificare developer din variabile', () => {
   });
 });
 
+describe('developer când baza de date nu răspunde', () => {
+  const down = async (): Promise<never> => {
+    throw new Error('conexiune refuzată');
+  };
+
+  it('primește sesiunea doar citire în loc de eroare', async () => {
+    f.deps.guard.status = down;
+    f.deps.directory.ensureEnvDeveloper = down;
+    expect(await login(f.deps, KEY, 'dev-test', DEV.password)).toEqual({ status: 'developer_readonly' });
+  });
+
+  it('primește sesiunea doar citire când Supabase Auth este indisponibil', async () => {
+    f.deps.provider.signIn = async () => 'unavailable';
+    expect(await login(f.deps, KEY, 'dev-test', DEV.password)).toEqual({ status: 'developer_readonly' });
+  });
+
+  it('primește sesiunea doar citire când crearea contului tehnic eșuează', async () => {
+    f.deps.provider.ensureAccount = down;
+    expect(await login(f.deps, KEY, 'dev-test', DEV.password)).toEqual({ status: 'developer_readonly' });
+  });
+
+  it('parola greșită rămâne refuzată, fără eroare de serviciu', async () => {
+    f.deps.guard.status = down;
+    f.deps.guard.registerFailure = down;
+    expect(await login(f.deps, KEY, 'dev-test', 'gresit')).toEqual({ status: 'invalid' });
+  });
+
+  it('blocarea activă se respectă chiar dacă restul bazei de date nu răspunde', async () => {
+    f.banned = new Date(Date.now() + 600_000);
+    f.deps.directory.ensureEnvDeveloper = down;
+    expect((await login(f.deps, KEY, 'dev-test', DEV.password)).status).toBe('blocked');
+  });
+
+  it('utilizatorii obișnuiți nu primesc acces fără baza de date', async () => {
+    f.deps.guard.status = down;
+    await expect(login(f.deps, KEY, 'Enoriaș Test', 'parola-buna-1')).rejects.toThrow();
+  });
+});
+
 describe('developerFromEnv', () => {
   it('validează variabilele', () => {
     expect(developerFromEnv(undefined, undefined, false)).toBeNull();

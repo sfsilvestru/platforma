@@ -11,7 +11,7 @@ interface Props {
 }
 
 const { title } = Astro.props;
-const { profile, functions } = Astro.locals;
+const { profile, functions, readOnly } = Astro.locals;
 const current = normalizePath(Astro.url.pathname);
 const nav = SECTIONS.filter((s) => !s.hidden && functions.has(s.requires));
 const showDeveloper = functions.has('dezvoltator.panou');
@@ -57,7 +57,9 @@ const grantedCount = [...functions].filter((key) => {
           <span class="who">
             <span class="name">{profile.display_name}</span>
             <span class="role muted">
-              {profileTitle(profile, grantedCount)} · ID {profile.account_id}
+              {readOnly
+                ? 'Developer · mod doar citire'
+                : `${profile.is_developer ? 'Developer · ' : ''}${profileTitle(profile, grantedCount)} · ID ${profile.account_id}`}
             </span>
           </span>
         )
@@ -70,6 +72,14 @@ const grantedCount = [...functions].filter((key) => {
   </header>
 
   <main id="continut" class="app-main">
+    {
+      readOnly && (
+        <p class="alert readonly" role="status">
+          Mod doar citire: baza de date nu a răspuns la autentificare. Modificările sunt dezactivate; ieșiți și
+          autentificați-vă din nou după restabilirea conexiunii pentru acces complet.
+        </p>
+      )
+    }
     <slot />
   </main>
 </BaseLayout>
@@ -148,6 +158,11 @@ const grantedCount = [...functions].filter((key) => {
 
   .user form {
     margin: 0;
+  }
+
+  .readonly {
+    margin: 0 0 1.25rem;
+    color: var(--accent-strong);
   }
 
   .app-main {

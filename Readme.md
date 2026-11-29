@@ -55,6 +55,15 @@ Developerul principal se autentifică doar cu `DEVELOPER_USERNAME` și `DEVELOPE
 
 Dacă developerul a fost blocat după încercări eșuate, setați `DEVELOPER_BYPASS_LOGIN_GUARD=true`: developerul se poate autentifica oricum (cu datele corecte), iar autentificarea reușită resetează blocarea. Readuceți valoarea la `false` imediat după: cât timp este `true`, numele developerului nu mai este protejat de blocare.
 
+**Mod doar citire.** Datele developerului sunt verificate doar cu variabilele Workerului, fără baza de date. Dacă baza de date sau Supabase Auth nu răspund (timeout 8 secunde), developerul primește în loc de eroare o sesiune de urgență: cookie `httpOnly` semnat HMAC de Worker cu o cheie derivată din `DEVELOPER_USERNAME`/`DEVELOPER_PASSWORD`, valabil 4 ore. În acest mod:
+
+- se deschide `/admin/developer` cu un avertisment, fără date din baza de date;
+- orice cerere care nu este de citire (`POST`, `PUT`, `DELETE`…), cu excepția ieșirii din cont, primește `503`, iar controalele sunt dezactivate;
+- nu există sesiune Supabase, deci baza de date nu poate fi modificată nici direct;
+- schimbarea variabilelor developerului invalidează imediat sesiunile de urgență.
+
+Pentru acces complet, după restabilirea conexiunii: ieșire din cont și autentificare din nou. Parola greșită este refuzată și în acest mod; dacă baza de date nu răspunde, încercările eșuate nu pot fi numărate.
+
 Alți developeri se pot adăuga doar prin SQL (`update public.profiles set is_developer = true where account_id = …`).
 
 ## Cerințe

@@ -22,6 +22,13 @@ export const SECTIONS: readonly Section[] = [
 export const PUBLIC_PATHS: readonly string[] = ['/', '/api/auth/login'];
 
 export const HOME_AFTER_LOGIN = '/avizier';
+export const DEVELOPER_HOME = '/admin/developer';
+
+/** În modul doar citire sunt permise numai cereri de citire și ieșirea din cont. */
+export function isAllowedWhenReadOnly(method: string, pathname: string): boolean {
+  const m = method.toUpperCase();
+  return m === 'GET' || m === 'HEAD' || normalizePath(pathname) === '/api/auth/logout';
+}
 
 function matches(pathname: string, prefix: string): boolean {
   return pathname === prefix || pathname.startsWith(`${prefix}/`);
