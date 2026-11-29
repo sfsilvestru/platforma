@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { parseDisplayName, parseNewUser, parseOptionalPhone, parseRequiredEmail, passwordProblem } from '../src/lib/users/validation';
 import { generateInvitationToken, hashInvitationToken, invitationEmail, invitationLink, isInvitationToken } from '../src/lib/users/invitation';
-import { emailConfigFromEnv, sendEmail } from '../src/lib/email/brevo';
+import { emailConfigFromValues, sendEmail } from '../src/lib/email/brevo';
 import { sectionFor } from '../src/lib/permissions/routes';
 
 describe('validarea utilizatorilor noi', () => {
@@ -73,9 +73,11 @@ describe('Brevo', () => {
     await expect(sendEmail(config, { to: 'x@example.test', subject: 'S', html: '', text: '' }, failing as unknown as typeof fetch)).rejects.toThrow(/401/);
   });
 
-  it('nu este configurat fără cheie sau expeditor', () => {
-    expect(emailConfigFromEnv(undefined, 'a@example.test', 'X')).toBeNull();
-    expect(emailConfigFromEnv('k', undefined, 'X')).toBeNull();
+  it('construiește configurarea din valorile integrării și refuză câmpurile obligatorii lipsă', () => {
+    expect(emailConfigFromValues(null)).toBeNull();
+    expect(emailConfigFromValues({ apiKey: 'k' })).toBeNull();
+    expect(emailConfigFromValues({ apiKey: 'k', fromAddress: 'a@example.test', fromName: '' }))
+      .toEqual({ apiKey: 'k', fromAddress: 'a@example.test', fromName: 'Parohia Sfântul Silvestru' });
   });
 });
 

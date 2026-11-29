@@ -2,6 +2,7 @@ export const DEVELOPER_TABS = [
   { id: 'privilegii', label: 'Utilizatori și privilegii' },
   { id: 'creare', label: 'Creare utilizatori' },
   { id: 'functii', label: 'Funcții platformă' },
+  { id: 'integrari', label: 'Integrări' },
 ] as const;
 
 export type DeveloperTab = (typeof DEVELOPER_TABS)[number]['id'];

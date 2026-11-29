@@ -1,7 +1,8 @@
 import type { APIRoute } from 'astro';
-import { BREVO_API_KEY, EMAIL_FROM_ADDRESS, EMAIL_FROM_NAME } from 'astro:env/server';
-import { emailConfigFromEnv, sendEmail } from '../../../lib/email/brevo';
+import { APP_CONFIG_ENCRYPTION_KEY } from 'astro:env/server';
+import { emailConfigFromValues, sendEmail } from '../../../lib/email/brevo';
 import { isSameOrigin, jsonResponse, rpcErrorResponse } from '../../../lib/http';
+import { integrationIsComplete, loadIntegrationConfig } from '../../../lib/integrations/config';
 import {
   generateInvitationToken,
   hashInvitationToken,
@@ -15,9 +16,14 @@ import { parseRequiredEmail, parseRole } from '../../../lib/users/validation';
 export const POST: APIRoute = async ({ request, url, locals }) => {
   if (!isSameOrigin(request, url)) return jsonResponse({ error: 'Origine invalidă.' }, 403);
 
-  const emailConfig = emailConfigFromEnv(BREVO_API_KEY, EMAIL_FROM_ADDRESS, EMAIL_FROM_NAME);
-  if (!emailConfig) {
-    return jsonResponse({ error: 'Trimiterea e-mailurilor nu este configurată (BREVO_API_KEY, EMAIL_FROM_ADDRESS).' }, 503);
+  const emailValues = await loadIntegrationConfig(locals.supabase, 'email.brevo', APP_CONFIG_ENCRYPTION_KEY)
+    .catch((error: unknown) => {
+      console.error('Configurarea Brevo nu este disponibilă', { message: error instanceof Error ? error.message : 'necunoscut' });
+      return null;
+    });
+  const emailConfig = emailConfigFromValues(emailValues);
+  if (!emailConfig || !integrationIsComplete('email.brevo', emailValues ?? {})) {
+    return jsonResponse({ error: 'Trimiterea e-mailurilor nu este configurată sau este dezactivată în consola developer.' }, 503);
   }
 
   const body = ((await request.json().catch(() => null)) ?? {}) as Record<string, unknown>;

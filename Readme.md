@@ -13,12 +13,13 @@ Platformă web privată pentru comunitatea Parohiei Sfântul Silvestru din Bucur
 | Blocare după încercări eșuate (5 în 10 minute → 10 minute) | gata, testat pe PGlite |
 | Cont developer din variabilele Workerului | gata, netestat pe un proiect Supabase real |
 | Roluri, titluri și funcții în baza de date (RLS + RPC) | gata, testat pe PGlite |
-| Consola ascunsă `/admin/developer`, pe taburi: privilegii, creare utilizatori, funcții | gata |
+| Consola ascunsă `/admin/developer`, pe taburi: privilegii, creare utilizatori, funcții, integrări | gata |
 | Creare manuală de conturi și invitații prin e-mail (Brevo) | gata, netestată cu Brevo real |
+| Configurări OAuth, Brevo, Cloudinary și R2 în panoul developer, secrete criptate în DB | gata; necesită cheia master Worker; conexiunile OAuth și foto rămân de integrat |
 | Avizier (structura paginii: anunțuri stânga, program liturgic dreapta) | doar structura |
 | Programator spovedanie: rezervări și editor pe preot, locuri cu identitate privată, delegare limitată | gata; blocajele liturgice se introduc manual până la integrarea programului liturgic |
 | Cateheza copii/adulți, Formulare pomelnic | pagini de așteptare |
-| Google/Facebook | planificat |
+| Autentificare Google/Facebook | provider-ele se configurează și se afișează din DB; fluxul OAuth este planificat |
 | Editor program liturgic (calendar ortodox, import din fotografie) | planificat |
 
 Programul titularului se asociază cu profilul activ de preot al cărui nume vizual corespunde numelui afișat (prefixul „Pr.” este opțional). Până la implementarea programului liturgic, blocajele de slujbă se introduc manual în fiecare calendar de spovedanie; nu există încă o sursă comună din care să fie sincronizate.
@@ -32,7 +33,7 @@ Lista completă a funcțiilor și a stării lor: [docs/permisiuni/functii.md](do
 - **Strat de autentificare** ([src/lib/auth/](src/lib/auth/provider.ts)): aplicația folosește doar interfața `AuthProvider`; implementarea curentă este [supabase-provider.ts](src/lib/auth/supabase-provider.ts). Pentru migrarea pe alt furnizor se înlocuiesc adaptorul și funcția SQL `public.current_profile_id()`.
 - **Middleware** ([src/middleware.ts](src/middleware.ts)): validează sesiunea, încarcă profilul (`my_profile()`) și funcțiile utilizatorului (`my_functions()`), protejează rutele și adaugă antete de securitate. Orice rută este privată, cu excepția `/` (autentificare) și `/api/auth/login`.
 - **Securitate**: CSP generat de Astro (hash-uri pentru scripturi/stiluri), verificare de origine pentru formulare și endpointuri, `X-Frame-Options: DENY`, `noindex` în toate mediile.
-- **Servicii planificate**: Cloudinary (imagini), Cloudflare R2 (fișiere), Workers AI (extragerea programului din fotografie), Brevo (e-mail tranzacțional, inclusiv invitațiile trimise de platformă). Se configurează doar când funcționalitatea care le folosește este implementată.
+- **Integrări**: configurațiile OAuth, Brevo, Cloudinary și R2 sunt gestionate în consola developer, criptate AES-GCM în Supabase. `APP_CONFIG_ENCRYPTION_KEY` rămâne un secret Cloudflare separat pentru fiecare mediu. OAuth-ul și adaptorul de upload foto nu sunt încă implementate; configurarea lor nu activează singură aceste fluxuri.
 
 ### Roluri, titluri și funcții
 
@@ -102,15 +103,12 @@ Variabile ale Workerului (toate citite la rulare, nu incluse în build; aceleaș
 | `SUPABASE_URL` | da | Supabase → Project Settings → Data API (`https://<ref>.supabase.co`) | URL-ul API al proiectului |
 | `SUPABASE_PUBLISHABLE_KEY` | da | Supabase → Project Settings → API Keys (`sb_publishable_…`) | cheia folosită cu sesiunea utilizatorului (RLS) |
 | `SUPABASE_SECRET_KEY` | da | Supabase → Project Settings → API Keys → Secret keys (`sb_secret_…`) | doar pe server, pentru fluxul de autentificare |
+| `APP_CONFIG_ENCRYPTION_KEY` | da pentru integrări | generată cu `openssl rand -base64 32`; Cloudflare → Worker → Settings → Variables and Secrets (**Secret**) | cheie master AES-GCM pentru configurări OAuth, Brevo și stocare, salvate criptat în Supabase; folosiți valori diferite pentru fiecare mediu |
 | `DEVELOPER_USERNAME` | da, pentru acces developer | ales de voi | numele de autentificare și numele vizual al developerului |
 | `DEVELOPER_PASSWORD` | da, pentru acces developer | alesă de voi (≥ 12 caractere, litere și cifre) | parola developerului |
 | `DEVELOPER_BYPASS_LOGIN_GUARD` | nu (implicit `false`) | — | `true` doar temporar, pentru deblocarea developerului |
-| `AUTH_PROVIDERS` | nu (implicit gol) | — | furnizori OAuth activați (`google,facebook`), când vor fi implementați |
-| `BREVO_API_KEY` | da, pentru invitații | Brevo → SMTP & API → API Keys (tip **Secret**) | trimiterea e-mailurilor de invitație |
-| `EMAIL_FROM_ADDRESS` | da, pentru invitații | o adresă validată în Brevo → Senders, Domains & Dedicated IPs | expeditorul invitațiilor |
-| `EMAIL_FROM_NAME` | nu (implicit „Parohia Sfântul Silvestru”) | — | numele afișat al expeditorului |
 
-Cloudinary, R2 și Workers AI nu au încă variabile sau bindinguri; se adaugă odată cu funcționalitățile care le folosesc.
+Credențialele serviciilor se introduc în consola developer → **Integrări** și se stochează criptat cu AES-GCM în Supabase. Secretele salvate nu pot fi citite înapoi din interfață; se pot înlocui sau șterge. Păstrați cheia master stabilă și faceți-i backup securizat separat; schimbarea ei fără recriptarea valorilor existente face acele configurări imposibil de decriptat. Fără cheia master, integrarea se oprește în siguranță. OAuth, Cloudinary și R2 au configurări pregătite în panou, dar fluxul OAuth și upload-ul foto trebuie implementate separat înainte de activare operațională.
 
 `.dev.vars` și `.env.*` sunt ignorate de Git; se versionează doar fișierele `*.example`. Atenție: local se lucrează pe staging, deci orice scriere modifică date reale de test.
 

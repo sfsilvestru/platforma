@@ -31,11 +31,11 @@ export async function sendEmail(config: EmailConfig, message: EmailMessage, fetc
   if (!response.ok) throw new Error(`Brevo a respins mesajul (HTTP ${response.status})`);
 }
 
-export function emailConfigFromEnv(
-  apiKey: string | undefined,
-  fromAddress: string | undefined,
-  fromName: string,
-): EmailConfig | null {
-  if (!apiKey || !fromAddress) return null;
-  return { apiKey, fromAddress, fromName };
+export function emailConfigFromValues(values: Record<string, string> | null): EmailConfig | null {
+  if (!values?.apiKey || !values.fromAddress) return null;
+  return {
+    apiKey: values.apiKey,
+    fromAddress: values.fromAddress,
+    fromName: values.fromName?.trim() || 'Parohia Sfântul Silvestru',
+  };
 }
