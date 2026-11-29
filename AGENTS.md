@@ -45,7 +45,7 @@ Orice funcționalitate nouă care trebuie restricționată **trebuie** să aibă
 | Build | `npm run build` (local); `npm run build:staging` / `npm run build:production` pentru deploy |
 | Preview Worker din build | `npm run preview` → http://localhost:8787 |
 | Toate verificările | `npm run verify` |
-| Migrări (manual, interactiv) | `npm run db:push:staging -- --dry-run`, apoi fără `--dry-run` |
+| Migrări (manual, interactiv) | `npm run db:preview:staging` (previzualizare), apoi `npm run db:push:staging` |
 
 Înainte de a raporta o modificare finalizată rulează cel puțin testele relevante și `npm run verify`; pentru modificări de documentație și `git diff --check`.
 

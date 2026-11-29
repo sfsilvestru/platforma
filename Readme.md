@@ -111,19 +111,24 @@ Operație manuală, separată de build și deploy. Fiecare mediu are fișierul s
 | Fișier | Variabilă | Unde o găsiți |
 | --- | --- | --- |
 | `.env.supabase.staging` / `.env.supabase.production` | `SUPABASE_PROJECT_REF` | Supabase → Project Settings → General → Project ID (20 de caractere) |
-| | `SUPABASE_DB_URL` | Supabase → **Connect** → Session pooler (port 5432) sau Direct connection; păstrați literal `[YOUR-PASSWORD]` |
+| | `SUPABASE_DB_URL` | Supabase → **Connect**, copiat exact (Direct connection sau Session pooler, port 5432), cu marcajul `[YOUR-DATABASE-PASSWORD]` (sau vechiul `[YOUR-PASSWORD]`) lăsat în locul parolei |
+| | `SUPABASE_DB_CA_CERT` (opțional) | doar dacă Supabase schimbă certificatul: calea către noul certificat SSL din Supabase → Database Settings → SSL Configuration. Implicit se folosește [scripts/certs/supabase-root-2021.crt](scripts/certs/supabase-root-2021.crt) |
 
 Parola bazei de date (Supabase → Project Settings → Database) nu se scrie nicăieri: scriptul o cere ascuns în terminal.
 
 ```sh
-cp .env.supabase.staging.example .env.supabase.staging   # referința + URL cu [YOUR-PASSWORD]
-npm run db:push:staging -- --dry-run
+cp .env.supabase.staging.example .env.supabase.staging   # referința + URL copiat din Dashboard -> Connect
+npm run db:preview:staging
 npm run db:push:staging
 ```
 
 Scriptul [scripts/db-push.mjs](scripts/db-push.mjs) validează mediul și ținta (conexiune directă sau Session pooler; Transaction pooler este refuzat), cere confirmarea numelui mediului, verifică accesibilitatea gazdei, cere parola PostgreSQL ascuns și o transmite către Supabase CLI doar prin `PGPASSWORD`. Pentru producție cere în plus referința proiectului și se rulează doar după verificarea pe staging, backup și aprobare.
 
-Dacă rețeaua nu are IPv6 și conexiunea directă eșuează, folosiți URL-ul **Session pooler** din Supabase Dashboard → Connect.
+Conexiunea directă `db.<ref>.supabase.co` are de obicei doar IPv6. Dacă nu are adresă IPv4, scriptul caută automat Session pooler-ul proiectului: contactează gazdele pooler Supabase din toate regiunile (maximum 6 simultan, timeout 6 s), cu TLS verificat complet (CA Supabase + nume gazdă), trimițând doar utilizatorul `postgres.<ref>`, fără parolă, și afișează gazda găsită înainte de confirmarea mediului. Este o euristică dependentă de Supabase, nu un API oficial; referința proiectului ajunge la gazdele contactate. Dacă nu găsește poolerul, puneți în `SUPABASE_DB_URL` URL-ul Session pooler din Dashboard → Connect.
+
+Certificatul [scripts/certs/supabase-root-2021.crt](scripts/certs/supabase-root-2021.crt) (Supabase Root 2021 CA, valabil până în aprilie 2031) este public; a fost descărcat din locația oficială Supabase și verificat ca identic cu rădăcina prezentată de pooler (SHA-256 `80:70:25:AD:…:CA:FA`).
+
+Previzualizarea (`supabase db push --dry-run`) se face cu `npm run db:preview:<mediu>`. Dacă se scrie totuși `npm run db:push:staging --dry-run`, opțiunea ajunge la npm, nu la script; scriptul detectează situația și face tot previzualizare.
 
 > Transmiterea parolei prin `PGPASSWORD` către `supabase db push --remote=<url>` (CLI 3.x) trebuie confirmată la prima rulare pe staging.
 

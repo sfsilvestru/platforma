@@ -21,7 +21,9 @@
     "verify": "npm run check && npm test && npm run build",
     "cf-typegen": "wrangler types",
     "db:push:staging": "node scripts/db-push.mjs staging",
-    "db:push:production": "node scripts/db-push.mjs production"
+    "db:push:production": "node scripts/db-push.mjs production",
+    "db:preview:staging": "node scripts/db-push.mjs staging --dry-run",
+    "db:preview:production": "node scripts/db-push.mjs production --dry-run"
   },
   "dependencies": {
     "@astrojs/cloudflare": "14.4.9",

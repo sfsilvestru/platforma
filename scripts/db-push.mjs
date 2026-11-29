@@ -1,21 +1,25 @@
 #!/usr/bin/env node
 // Aplică migrările din supabase/migrations pe mediul ales, cu confirmare și parolă cerută ascuns.
-// Utilizare: npm run db:push:<staging|production> [-- --dry-run]
+// Utilizare: npm run db:preview:<staging|production> (previzualizare) sau npm run db:push:<staging|production>
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { connect } from 'node:net';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
-import { parseArgs, parseEnvFile, validateTarget } from './lib/db-target.mjs';
+import { caCertPath, parseArgs, parseEnvFile, sessionPoolerTarget, validateTarget } from './lib/db-target.mjs';
+import { findSessionPooler, hasIpv4 } from './lib/pooler-discovery.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SUPABASE_BIN = join(ROOT, 'node_modules', '.bin', process.platform === 'win32' ? 'supabase.cmd' : 'supabase');
+// CA public Supabase (Supabase Root 2021 CA), verificat la adăugare cu două surse independente.
+const DEFAULT_CA_CERT = join(ROOT, 'scripts', 'certs', 'supabase-root-2021.crt');
 const TCP_TIMEOUT_MS = 5000;
 
-function fail(message) {
+// 2 = utilizare/configurare greșită (nimic nu a fost contactat), 1 = anulare sau eșec la rulare.
+function fail(message, code = 1) {
   console.error(`\n✖ ${message}`);
-  process.exit(1);
+  process.exit(code);
 }
 
 function checkTcp(host, port) {
@@ -77,24 +81,45 @@ function askHidden(question) {
 async function main() {
   let args;
   try {
-    args = parseArgs(process.argv.slice(2));
+    args = parseArgs(process.argv.slice(2), process.env);
   } catch (error) {
-    fail(error.message);
+    fail(`${error.message}\nUtilizare: npm run db:preview:<staging|production> sau npm run db:push:<staging|production>`, 2);
   }
-  const { environment, dryRun } = args;
+  const { environment, dryRun, viaNpmConfig } = args;
+  if (viaNpmConfig) {
+    console.log('Notă: „--dry-run” a fost primit de npm, nu de script; se face doar previzualizare.');
+    console.log(`Pentru previzualizare folosiți: npm run db:preview:${environment}`);
+  }
 
   const envFile = join(ROOT, `.env.supabase.${environment}`);
-  if (!existsSync(envFile)) fail(`Lipsește ${envFile}. Copiați .env.supabase.${environment}.example și completați-l.`);
+  if (!existsSync(envFile)) fail(`Lipsește ${envFile}. Copiați .env.supabase.${environment}.example și completați-l.`, 2);
 
   let target;
+  let ca;
   try {
-    target = validateTarget(parseEnvFile(readFileSync(envFile, 'utf8')));
+    const values = parseEnvFile(readFileSync(envFile, 'utf8'));
+    target = validateTarget(values);
+    const caPath = caCertPath(values);
+    const resolved = caPath ? (isAbsolute(caPath) ? caPath : join(ROOT, caPath)) : DEFAULT_CA_CERT;
+    if (!existsSync(resolved)) throw new Error(`Certificatul CA lipsește: ${resolved}`);
+    ca = readFileSync(resolved, 'utf8');
+    if (!ca.includes('BEGIN CERTIFICATE')) throw new Error(`${resolved} nu este un certificat PEM.`);
   } catch (error) {
-    fail(error.message);
+    fail(error.message, 2);
   }
 
-  if (!process.stdin.isTTY || !process.stdout.isTTY) fail('Este necesar un terminal interactiv.');
-  if (!existsSync(SUPABASE_BIN)) fail('Supabase CLI lipsește. Rulați npm ci.');
+  if (!process.stdin.isTTY || !process.stdout.isTTY) fail('Este necesar un terminal interactiv.', 2);
+  if (!existsSync(SUPABASE_BIN)) fail('Supabase CLI lipsește. Rulați npm ci.', 2);
+
+  if (target.mode === 'direct' && !(await hasIpv4(target.host))) {
+    // Conexiunea directă are doar IPv6; în rețele fără IPv6 trecem automat pe Session pooler (IPv4).
+    console.log('Gazda directă nu are IPv4; se caută Session pooler-ul proiectului (fără parolă, TLS verificat)...');
+    const poolerHost = await findSessionPooler(target.ref, { ca });
+    if (!poolerHost) {
+      fail('Session pooler-ul nu a fost găsit. Copiați URL-ul Session pooler din Supabase Dashboard -> Connect în SUPABASE_DB_URL.');
+    }
+    target = sessionPoolerTarget(target, poolerHost);
+  }
 
   console.log('\nȚintă migrări Supabase');
   console.log(`  Mediu:     ${environment}`);

@@ -1,18 +1,24 @@
 // Validări pure pentru scripts/db-push.mjs (testate în tests/db-target.test.ts).
 
 export const ENVIRONMENTS = ['staging', 'production'];
-export const PASSWORD_MARKER = '[YOUR-PASSWORD]';
+// Marcajele puse de Supabase Dashboard în locul parolei (varianta nouă și cea veche).
+export const PASSWORD_MARKERS = ['[YOUR-DATABASE-PASSWORD]', '[YOUR-PASSWORD]'];
 const PROJECT_REF_RE = /^[a-z0-9]{20}$/;
 const POOLER_HOST_RE = /^[a-z0-9-]+\.pooler\.supabase\.com$/;
 
-export function parseArgs(argv) {
+/**
+ * `npm run db:push:staging --dry-run` (fără `--`) nu transmite opțiunea scriptului, ci o setează ca
+ * npm_config_dry_run. O tratăm tot ca previzualizare, ca să nu se aplice migrări din greșeală.
+ */
+export function parseArgs(argv, env = {}) {
   const [environment, ...rest] = argv;
   if (!ENVIRONMENTS.includes(environment)) {
     throw new Error(`Mediu invalid. Valori permise: ${ENVIRONMENTS.join(', ')}.`);
   }
   const unknown = rest.filter((arg) => arg !== '--dry-run');
   if (unknown.length > 0) throw new Error(`Argumente necunoscute: ${unknown.join(' ')}`);
-  return { environment, dryRun: rest.includes('--dry-run') };
+  const viaNpmConfig = !rest.includes('--dry-run') && env.npm_config_dry_run === 'true';
+  return { environment, dryRun: rest.includes('--dry-run') || viaNpmConfig, viaNpmConfig };
 }
 
 /** Parser minimal KEY=VALUE; ignoră comentariile. Nu citește și nu modifică process.env. */
@@ -40,8 +46,12 @@ export function validateTarget(values) {
   const rawUrl = values.SUPABASE_DB_URL;
   if (!ref || !PROJECT_REF_RE.test(ref)) throw new Error('SUPABASE_PROJECT_REF lipsește sau are format invalid.');
   if (!rawUrl) throw new Error('SUPABASE_DB_URL lipsește.');
-  if (rawUrl.split(PASSWORD_MARKER).length !== 2) {
-    throw new Error(`SUPABASE_DB_URL trebuie să conțină exact o dată marcajul ${PASSWORD_MARKER} în locul parolei.`);
+  const markers = PASSWORD_MARKERS.filter((m) => rawUrl.includes(m));
+  const marker = markers[0];
+  if (markers.length !== 1 || rawUrl.split(marker).length !== 2) {
+    throw new Error(
+      `SUPABASE_DB_URL trebuie să conțină exact o dată marcajul ${PASSWORD_MARKERS[0]} în locul parolei (așa cum este copiat din Supabase).`,
+    );
   }
 
   let url;
@@ -53,8 +63,8 @@ export function validateTarget(values) {
   if (url.protocol !== 'postgresql:' && url.protocol !== 'postgres:') {
     throw new Error('SUPABASE_DB_URL trebuie să folosească protocolul postgresql://.');
   }
-  if (decodeURIComponent(url.password) !== PASSWORD_MARKER) {
-    throw new Error(`Marcajul ${PASSWORD_MARKER} trebuie să fie în poziția parolei.`);
+  if (decodeURIComponent(url.password) !== marker) {
+    throw new Error(`Marcajul ${marker} trebuie să fie în poziția parolei.`);
   }
   if (url.search || url.hash) throw new Error('SUPABASE_DB_URL nu trebuie să conțină parametri suplimentari.');
 
@@ -76,4 +86,20 @@ export function validateTarget(values) {
   const port = Number(url.port || '5432');
   url.password = '';
   return { ref, host, port, mode, urlWithoutPassword: url.toString() };
+}
+
+/** Țintă Session pooler (port 5432) pentru același proiect și aceeași bază de date. */
+export function sessionPoolerTarget(target, poolerHost) {
+  if (!POOLER_HOST_RE.test(poolerHost)) throw new Error('Gazdă pooler invalidă.');
+  const url = new URL(target.urlWithoutPassword);
+  url.hostname = poolerHost;
+  url.port = '5432';
+  url.username = encodeURIComponent(`postgres.${target.ref}`);
+  return { ...target, host: poolerHost, port: 5432, mode: 'session-pooler', urlWithoutPassword: url.toString() };
+}
+
+/** Calea opțională către certificatul CA Supabase, folosit pentru descoperirea poolerului. */
+export function caCertPath(values) {
+  const value = values.SUPABASE_DB_CA_CERT?.trim();
+  return value ? value : null;
 }

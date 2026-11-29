@@ -41,10 +41,10 @@ Proceduri pas cu pas pentru sarcinile recurente. Regulile generale sunt în [AGE
 
 ## 5. Aplicarea migrărilor (doar la cerere explicită)
 
-1. Utilizatorul copiază `.env.supabase.<mediu>.example` în `.env.supabase.<mediu>` și completează referința și URL-ul (cu marcajul `[YOUR-PASSWORD]`).
-2. `npm run db:push:staging -- --dry-run` → verifică lista migrărilor → `npm run db:push:staging`.
+1. Utilizatorul copiază `.env.supabase.<mediu>.example` în `.env.supabase.<mediu>` și completează referința și URL-ul copiat din Dashboard -> Connect (cu marcajul `[YOUR-DATABASE-PASSWORD]` lăsat în locul parolei).
+2. `npm run db:preview:staging` → verifică lista migrărilor → `npm run db:push:staging`.
 3. Testează aplicația pe staging.
-4. Producție: doar după backup, verificarea staging și aprobarea explicită a utilizatorului: `npm run db:push:production -- --dry-run`, apoi `npm run db:push:production`.
+4. Producție: doar după backup, verificarea staging și aprobarea explicită a utilizatorului: `npm run db:preview:production`, apoi `npm run db:push:production`.
 5. Parola se tastează de utilizator direct în terminal; agentul nu o cere și nu o vede.
 
 ## 6. Integrarea unui serviciu extern
