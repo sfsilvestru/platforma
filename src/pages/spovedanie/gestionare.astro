@@ -1,0 +1,315 @@
+---
+import AppLayout from '../../layouts/AppLayout.astro';
+
+interface PriestOption {
+  priest_key: string;
+  display_name: string;
+  can_manage: boolean;
+  can_delegate: boolean;
+}
+
+interface CalendarItem {
+  item_type: 'slot' | 'block';
+  item_id: string;
+  starts_at: string;
+  ends_at: string;
+  label: string | null;
+  seat_count: number | null;
+  seat_number: number | null;
+  occupied: boolean | null;
+  booking_id: string | null;
+  booked_by: string | null;
+}
+
+function localDate(): string {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Europe/Bucharest', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(new Date());
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+function plusDays(value: string, days: number): string {
+  const date = new Date(`${value}T12:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+function validDate(value: string | null): value is string {
+  if (value === null || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T12:00:00Z`);
+  return !Number.isNaN(parsed.valueOf()) && parsed.toISOString().slice(0, 10) === value;
+}
+
+function weekdayStart(value: string): string {
+  const date = new Date(`${value}T12:00:00Z`);
+  date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7));
+  return date.toISOString().slice(0, 10);
+}
+
+function dayName(value: string): string {
+  const date = new Date(`${value.slice(0, 10)}T12:00:00Z`);
+  const formatted = new Intl.DateTimeFormat('ro-RO', {
+    timeZone: 'Europe/Bucharest', weekday: 'long', day: 'numeric', month: 'long',
+  }).format(date);
+  return formatted.charAt(0).toLocaleUpperCase('ro-RO') + formatted.slice(1);
+}
+
+const optionsResult = await Astro.locals.supabase.rpc('confession_priest_options');
+const allOptions = (optionsResult.data ?? []) as PriestOption[];
+const manageable = allOptions.filter((option) => option.can_manage);
+const requestedPriest = Astro.url.searchParams.get('preot');
+const selected = manageable.find((option) => option.priest_key === requestedPriest) ?? manageable[0];
+const requestedDate = Astro.url.searchParams.get('de_la');
+const startDate = weekdayStart(validDate(requestedDate) ? requestedDate : localDate());
+const endDate = plusDays(startDate, 6);
+const feedback = Astro.url.searchParams.get('stare');
+
+if (!selected) Astro.response.status = 404;
+
+const calendarResult = selected
+  ? await Astro.locals.supabase.rpc('confession_calendar', {
+    p_priest_key: selected.priest_key, p_from: startDate, p_until: endDate,
+  })
+  : { data: [], error: null };
+const calendar = (calendarResult.data ?? []) as CalendarItem[];
+const slots = new Map<string, {
+  id: string;
+  starts_at: string;
+  ends_at: string;
+  seat_count: number;
+  booked: { id: string; seat: number; display_name: string }[];
+}>();
+const blocks: CalendarItem[] = [];
+for (const item of calendar) {
+  if (item.item_type === 'block') {
+    blocks.push(item);
+  } else {
+    const slot = slots.get(item.item_id) ?? {
+      id: item.item_id, starts_at: item.starts_at, ends_at: item.ends_at,
+      seat_count: item.seat_count ?? 0, booked: [],
+    };
+    if (item.occupied && item.booked_by && item.booking_id) {
+      slot.booked.push({ id: item.booking_id, seat: item.seat_number ?? 0, display_name: item.booked_by });
+    }
+    slots.set(item.item_id, slot);
+  }
+}
+const events = [
+  ...[...slots.values()].map((slot) => ({ ...slot, type: 'slot' as const })),
+  ...blocks.map((block) => ({ ...block, type: 'block' as const })),
+].sort((a, b) => a.starts_at.localeCompare(b.starts_at));
+const eventsByDay = new Map<string, typeof events>();
+for (const event of events) {
+  const day = event.starts_at.slice(0, 10);
+  eventsByDay.set(day, [...(eventsByDay.get(day) ?? []), event]);
+}
+
+const delegatesResult = selected?.can_manage && selected.can_delegate
+  ? await Astro.locals.supabase.rpc('confession_delegates_list', { p_priest_key: selected.priest_key })
+  : { data: [], error: null };
+const candidatesResult = selected?.can_delegate
+  ? await Astro.locals.supabase.rpc('confession_delegate_candidates', { p_priest_key: selected.priest_key })
+  : { data: [], error: null };
+const delegates = (delegatesResult.data ?? []) as { profile_id: string; display_name: string; account_id: number }[];
+const candidates = (candidatesResult.data ?? []) as { profile_id: string; display_name: string; account_id: number }[];
+
+const notices: Record<string, string> = {
+  salvat: 'Modificările au fost salvate.',
+  delegat: 'Accesul a fost actualizat.',
+  ocupat: 'Intervalul se suprapune cu un interval existent sau are deja programări.',
+  invalid: 'Datele introduse nu sunt valide.',
+  interzis: 'Nu aveți permisiunea pentru această acțiune.',
+  eroare: 'Operația nu a putut fi efectuată. Încercați din nou.',
+};
+---
+
+<AppLayout title="Gestionare program spovedanie">
+  {selected ? (
+    <section class="editor" aria-labelledby="editor-title">
+      <header class="editor-heading">
+        <div>
+          <p class="eyebrow">Administrare program</p>
+          <h1 id="editor-title">Spovedanie</h1>
+        </div>
+        <a class="btn" href={`/spovedanie?preot=${selected.priest_key}&de_la=${startDate}`}>← Înapoi la program</a>
+      </header>
+
+      {feedback && notices[feedback] && <p class={`alert ${feedback === 'salvat' || feedback === 'delegat' ? 'success' : 'alert-error'}`} role="status">{notices[feedback]}</p>}
+      {optionsResult.error && <p class="alert alert-error" role="alert">Programul nu este disponibil momentan.</p>}
+
+      {manageable.length > 1 && (
+        <form class="priest-select" method="get">
+          <label class="field">
+            <span>Preot</span>
+            <select class="input" name="preot">
+              {manageable.map((option) => <option value={option.priest_key} selected={selected.priest_key === option.priest_key}>{option.display_name}</option>)}
+            </select>
+          </label>
+          <input type="hidden" name="de_la" value={startDate} />
+          <button class="btn" type="submit">Deschide programul</button>
+        </form>
+      )}
+
+      <section class="editor-layout" aria-label="Configurare și programări">
+        <div class="forms-column">
+          <form class="editor-form" method="post" action="/api/spovedanie/gestionare">
+            <h2>Interval de spovedanie</h2>
+            <input type="hidden" name="actiune" value="interval" />
+            <input type="hidden" name="preot" value={selected.priest_key} />
+            <input type="hidden" name="de_la" value={startDate} />
+            <label class="field"><span>Începe</span><input class="input" type="datetime-local" name="incepe" required /></label>
+            <label class="field"><span>Se încheie</span><input class="input" type="datetime-local" name="se_incheie" required /></label>
+            <label class="field"><span>Număr de locuri</span><input class="input" type="number" name="locuri" min="1" max="50" required /></label>
+            <button class="btn btn-primary" type="submit">Adaugă interval</button>
+          </form>
+
+          <form class="editor-form" method="post" action="/api/spovedanie/gestionare">
+            <h2>Blocaj de slujbă</h2>
+            <input type="hidden" name="actiune" value="blocaj" />
+            <input type="hidden" name="preot" value={selected.priest_key} />
+            <input type="hidden" name="de_la" value={startDate} />
+            <label class="field"><span>Descriere</span><input class="input" type="text" name="descriere" maxlength="120" placeholder="Sfânta Liturghie" required /></label>
+            <label class="field"><span>Începe</span><input class="input" type="datetime-local" name="incepe" required /></label>
+            <label class="field"><span>Se încheie</span><input class="input" type="datetime-local" name="se_incheie" required /></label>
+            <button class="btn" type="submit">Adaugă blocaj</button>
+            <p class="muted form-note">Blocajele liturgice se introduc aici până la conectarea programului săptămânal.</p>
+          </form>
+
+          {selected.can_delegate && (
+            <section class="editor-form delegates" aria-labelledby="delegates-title">
+              <h2 id="delegates-title">Acces delegat</h2>
+              {delegates.length === 0 && <p class="muted">Nu există delegări active.</p>}
+              {delegates.map((delegate) => (
+                <div class="delegate-row">
+                  <span>{delegate.display_name} <small>ID {delegate.account_id}</small></span>
+                  <form method="post" action="/api/spovedanie/gestionare">
+                    <input type="hidden" name="actiune" value="retrage" />
+                    <input type="hidden" name="preot" value={selected.priest_key} />
+                    <input type="hidden" name="de_la" value={startDate} />
+                    <input type="hidden" name="profil" value={delegate.profile_id} />
+                    <button class="btn" type="submit">Retrage</button>
+                  </form>
+                </div>
+              ))}
+              {candidates.length > 0 && (
+                <form class="grant-form" method="post" action="/api/spovedanie/gestionare">
+                  <input type="hidden" name="actiune" value="acorda" />
+                  <input type="hidden" name="preot" value={selected.priest_key} />
+                  <input type="hidden" name="de_la" value={startDate} />
+                  <label class="field" for="profil-delegat"><span>Utilizator</span></label>
+                  <select class="input" id="profil-delegat" name="profil" required>
+                    <option value="">Alegeți un utilizator</option>
+                    {candidates.map((candidate) => <option value={candidate.profile_id}>{candidate.display_name} · ID {candidate.account_id}</option>)}
+                  </select>
+                  <button class="btn btn-primary" type="submit">Acordă acces</button>
+                </form>
+              )}
+              {candidatesResult.error && <p class="muted">Lista delegărilor nu este disponibilă.</p>}
+            </section>
+          )}
+        </div>
+
+        <section class="week" aria-labelledby="week-title">
+          <div class="week-heading">
+            <div><p class="eyebrow">Calendar</p><h2 id="week-title">{dayName(startDate)} – {dayName(endDate)}</h2></div>
+            <div class="week-buttons">
+              <a class="btn" href={`?preot=${selected.priest_key}&de_la=${plusDays(startDate, -7)}`} aria-label="Săptămâna precedentă">←</a>
+              <a class="btn" href={`?preot=${selected.priest_key}&de_la=${plusDays(startDate, 7)}`} aria-label="Săptămâna următoare">→</a>
+            </div>
+          </div>
+          {calendarResult.error && <p class="alert alert-error" role="alert">Calendarul nu a putut fi încărcat.</p>}
+          {events.length === 0 && !calendarResult.error && <p class="empty-state">Nu sunt intervale publicate pentru această săptămână.</p>}
+          {[...eventsByDay.entries()].map(([day, dayEvents]) => (
+            <section class="day" aria-label={dayName(day)}>
+              <h3>{dayName(day)}</h3>
+              {dayEvents.map((event) => event.type === 'block' ? (
+                <article class="calendar-row block-row">
+                  <time>{event.starts_at.slice(11, 16)}–{event.ends_at.slice(11, 16)}</time><strong>{event.label}</strong>
+                  <form method="post" action="/api/spovedanie/gestionare">
+                    <input type="hidden" name="actiune" value="sterge-blocaj" />
+                    <input type="hidden" name="preot" value={selected.priest_key} />
+                    <input type="hidden" name="de_la" value={startDate} />
+                    <input type="hidden" name="interval" value={event.item_id} />
+                    <button class="btn" type="submit">Șterge</button>
+                  </form>
+                </article>
+              ) : (
+                <article class="calendar-row">
+                  <div class="row-details">
+                    <time>{event.starts_at.slice(11, 16)}–{event.ends_at.slice(11, 16)}</time>
+                    <span>{event.seat_count} locuri</span>
+                    {event.booked.map((booking) => (
+                      <form class="booking-row" method="post" action="/api/spovedanie/rezervare">
+                        <input type="hidden" name="actiune" value="anulare" />
+                        <input type="hidden" name="programare" value={booking.id} />
+                        <input type="hidden" name="preot" value={selected.priest_key} />
+                        <input type="hidden" name="de_la" value={startDate} />
+                        <span>Locul {booking.seat} · {booking.display_name}</span>
+                        <button class="btn" type="submit">Anulează</button>
+                      </form>
+                    ))}
+                  </div>
+                  <form method="post" action="/api/spovedanie/gestionare">
+                    <input type="hidden" name="actiune" value="sterge" />
+                    <input type="hidden" name="preot" value={selected.priest_key} />
+                    <input type="hidden" name="de_la" value={startDate} />
+                    <input type="hidden" name="interval" value={event.id} />
+                    <button class="btn" type="submit" disabled={event.booked.length > 0}>Șterge</button>
+                  </form>
+                </article>
+              ))}
+            </section>
+          ))}
+        </section>
+      </section>
+    </section>
+  ) : (
+    <section class="not-found"><h1>Pagina nu a fost găsită</h1></section>
+  )}
+</AppLayout>
+
+<style>
+  .editor { display: grid; gap: 1.25rem; }
+  .editor-heading, .week-heading { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+  .editor-heading h1 { margin: 0; font-size: 1.9rem; color: var(--accent-strong); }
+  .eyebrow { margin: 0 0 0.2rem; color: var(--liturgic); font-size: 0.75rem; font-weight: 700; text-transform: uppercase; }
+  .priest-select { max-width: 28rem; display: flex; align-items: end; gap: 0.75rem; }
+  .editor-layout { display: grid; grid-template-columns: minmax(17rem, 0.8fr) minmax(0, 1.5fr); gap: 1.5rem; align-items: start; }
+  .forms-column { display: grid; gap: 1rem; }
+  .editor-form { display: grid; gap: 0.8rem; padding: 1rem; background: var(--surface); border: 1px solid var(--border); border-radius: 0.5rem; }
+  .editor-form h2, .week h2 { margin: 0; font-size: 1.15rem; }
+  .editor-form .btn { justify-self: start; }
+  .form-note { margin: 0; font-size: 0.85rem; }
+  .delegates { gap: 0.65rem; }
+  .delegate-row { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding-top: 0.55rem; border-top: 1px solid var(--border); }
+  .delegate-row small { display: block; color: var(--text-muted); }
+  .delegate-row form { margin: 0; }
+  .grant-form { display: grid; gap: 0.6rem; padding-top: 0.65rem; border-top: 1px solid var(--border); }
+  .grant-form .field { margin-bottom: -0.5rem; }
+  .week { display: grid; gap: 0.8rem; min-width: 0; }
+  .week-heading { padding-bottom: 0.6rem; border-bottom: 1px solid var(--border); }
+  .week-heading h2 { font-size: 1rem; }
+  .week-buttons { display: flex; gap: 0.4rem; }
+  .week-buttons .btn { min-width: 2.75rem; padding-inline: 0.65rem; }
+  .day { display: grid; gap: 0.45rem; }
+  .day h3 { margin: 0.45rem 0 0; font-size: 0.95rem; text-transform: capitalize; }
+  .calendar-row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.7rem; border: 1px solid var(--border); border-radius: 0.35rem; background: var(--surface); }
+  .calendar-row form { margin: 0; }
+  .row-details { display: grid; gap: 0.2rem; min-width: 0; }
+  .booking-row { display: flex; align-items: center; justify-content: space-between; gap: 0.65rem; flex-wrap: wrap; }
+  .booking-row span { overflow-wrap: anywhere; }
+  .row-details time, .calendar-row time { font-variant-numeric: tabular-nums; }
+  .row-details span, .row-details small { color: var(--text-muted); }
+  .block-row { justify-content: flex-start; color: var(--text-muted); background: color-mix(in srgb, var(--text-muted) 13%, var(--surface)); }
+  .empty-state { color: var(--text-muted); }
+  .success { color: var(--success); border-color: var(--success); }
+  .not-found { padding: 2rem 0; }
+  @media (max-width: 850px) { .editor-layout { grid-template-columns: 1fr; } }
+  @media (max-width: 560px) {
+    .editor-heading { align-items: start; flex-direction: column; }
+    .editor-heading .btn { align-self: stretch; }
+    .priest-select { align-items: stretch; flex-direction: column; }
+    .calendar-row { align-items: start; }
+  }
+</style>

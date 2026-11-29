@@ -24,14 +24,14 @@ export const FUNCTION_KINDS: Record<FunctionKind, string> = {
 
 export const APP_FUNCTIONS = [
   { key: 'avizier.vizualizare', title: 'Vizualizare avizier și program liturgic', section: 'Avizier', kind: 'baza', status: 'planificat' },
-  { key: 'spovedanie.programare', title: 'Programare la spovedanie', section: 'Programator spovedanie', kind: 'baza', status: 'planificat' },
+  { key: 'spovedanie.programare', title: 'Programare la spovedanie', section: 'Programator spovedanie', kind: 'baza', status: 'activ' },
   { key: 'cateheza_copii.vizualizare', title: 'Acces la Cateheza copii', section: 'Cateheza copii', kind: 'baza', status: 'planificat' },
   { key: 'cateheza_adulti.vizualizare', title: 'Acces la Cateheza adulți', section: 'Cateheza adulți', kind: 'baza', status: 'planificat' },
   { key: 'pomelnic.trimitere', title: 'Trimitere formular pomelnic', section: 'Formulare pomelnic', kind: 'baza', status: 'planificat' },
 
   { key: 'avizier.anunturi_gestionare', title: 'Publicare, editare și fixare anunțuri', section: 'Avizier', kind: 'moderare', status: 'planificat' },
   { key: 'program.editare', title: 'Editare program liturgic (manual, calendar, import foto)', section: 'Program liturgic', kind: 'moderare', status: 'planificat' },
-  { key: 'spovedanie.gestionare', title: 'Gestionare intervale de spovedanie', section: 'Programator spovedanie', kind: 'moderare', status: 'planificat' },
+  { key: 'spovedanie.gestionare', title: 'Gestionare intervale de spovedanie', section: 'Programator spovedanie', kind: 'moderare', status: 'activ' },
   { key: 'cateheza.gestionare', title: 'Gestionare conținut cateheze', section: 'Cateheze', kind: 'moderare', status: 'planificat' },
   { key: 'pomelnic.gestionare', title: 'Vizualizare și procesare pomelnice', section: 'Formulare pomelnic', kind: 'moderare', status: 'planificat' },
   { key: 'utilizatori.creare_manuala', title: 'Creare manuală de conturi', section: 'Utilizatori', kind: 'moderare', status: 'activ' },

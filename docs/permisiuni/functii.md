@@ -33,7 +33,7 @@ Stare: **activ** = implementată; **planificat** = definită în catalog și în
 | Cheie | Funcție | Secțiune | Stare | Descriere |
 | --- | --- | --- | --- | --- |
 | `avizier.vizualizare` | Vizualizare avizier și program liturgic | Avizier | planificat | Pagina de după autentificare: anunțuri fixate (stânga) și programul liturgic al săptămânii (dreapta). Structura paginii există; conținutul nu. |
-| `spovedanie.programare` | Programare la spovedanie | Programator spovedanie | planificat | Alegerea unuia dintre preoții care spovedesc și rezervarea unui loc într-un interval liber, care nu se suprapune cu slujbele. |
+| `spovedanie.programare` | Programare la spovedanie | Programator spovedanie | activ | Alegerea unuia dintre cei trei preoți și rezervarea/anularea propriului loc într-un interval liber. Identitatea enoriașilor programați este ascunsă celorlalți enoriași. |
 | `cateheza_copii.vizualizare` | Acces la Cateheza copii | Cateheza copii | planificat | Consultarea întâlnirilor și materialelor de cateheză pentru copii. |
 | `cateheza_adulti.vizualizare` | Acces la Cateheza adulți | Cateheza adulți | planificat | Consultarea întâlnirilor și materialelor de cateheză pentru adulți. |
 | `pomelnic.trimitere` | Trimitere formular pomelnic | Formulare pomelnic | planificat | Completarea și trimiterea unui pomelnic pentru vii sau adormiți. |
@@ -44,7 +44,7 @@ Stare: **activ** = implementată; **planificat** = definită în catalog și în
 | --- | --- | --- | --- | --- |
 | `avizier.anunturi_gestionare` | Publicare, editare și fixare anunțuri | Avizier | planificat | Crearea, editarea, fixarea cu pin, ordonarea și retragerea anunțurilor de pe avizier. |
 | `program.editare` | Editare program liturgic | Program liturgic | planificat | Pagina de editare a programului: preluarea sărbătorilor din calendarul ortodox pe 1–2 luni, import automat din fotografie, editare manuală, adăugare și eliminare de rânduri. |
-| `spovedanie.gestionare` | Gestionare intervale de spovedanie | Programator spovedanie | planificat | Definirea intervalelor și locurilor de spovedanie pe preot; gestionarea programărilor. |
+| `spovedanie.gestionare` | Gestionare intervale de spovedanie | Programator spovedanie | activ | Acces global acordat de developer sau implicit administratorilor. Preotul își gestionează propriul program, iar delegații primesc acces limitat la programul acelui preot. Profilul titularului este asociat după numele vizual. Intervalele se verifică împotriva blocajelor liturgice introduse manual în fiecare calendar. |
 | `cateheza.gestionare` | Gestionare conținut cateheze | Cateheze | planificat | Publicarea și editarea întâlnirilor și materialelor de cateheză (copii și adulți). |
 | `pomelnic.gestionare` | Vizualizare și procesare pomelnice | Formulare pomelnic | planificat | Consultarea și marcarea pomelnicelor primite. |
 | `utilizatori.creare_manuala` | Creare manuală de conturi | Utilizatori | activ | Crearea unui cont fără invitație: nume vizual și parolă inițială obligatorii, e-mail și telefon opționale (`public.create_profile`, endpoint `/api/utilizatori/creare`). Doar developerul poate alege rolul de preot. Interfața există deocamdată doar în consola developer (tabul „Creare utilizatori”). |

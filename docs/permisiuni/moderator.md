@@ -4,13 +4,15 @@ Titlul nu se alege manual: apare automat pentru un enoriaș care are cel puțin 
 
 ## Funcții disponibile
 
+Un moderator căruia developerul sau un administrator i-a acordat `spovedanie.gestionare` poate gestiona toate programele de spovedanie. Un preot poate delega separat doar propriul program.
+
 Toate funcțiile de [enoriaș](enorias.md), plus funcțiile acordate individual dintre:
 
 | Cheie | Funcție | Acordată de | Stare |
 | --- | --- | --- | --- |
 | `avizier.anunturi_gestionare` | Publicare, editare și fixare anunțuri | developer, administrator | planificat |
 | `program.editare` | Editare program liturgic | developer, administrator | planificat |
-| `spovedanie.gestionare` | Gestionare intervale de spovedanie | developer, administrator | planificat |
+| `spovedanie.gestionare` | Gestionare intervale de spovedanie | developer, administrator | activ |
 | `cateheza.gestionare` | Gestionare conținut cateheze | developer, administrator | planificat |
 | `pomelnic.gestionare` | Vizualizare și procesare pomelnice | developer, administrator | planificat |
 | `utilizatori.creare_manuala` | Creare manuală de conturi (doar enoriași) | developer, administrator | activ |

@@ -16,9 +16,12 @@ Platformă web privată pentru comunitatea Parohiei Sfântul Silvestru din Bucur
 | Consola ascunsă `/admin/developer`, pe taburi: privilegii, creare utilizatori, funcții | gata |
 | Creare manuală de conturi și invitații prin e-mail (Brevo) | gata, netestată cu Brevo real |
 | Avizier (structura paginii: anunțuri stânga, program liturgic dreapta) | doar structura |
-| Programator spovedanie, Cateheza copii/adulți, Formulare pomelnic | pagini de așteptare |
+| Programator spovedanie: rezervări și editor pe preot, locuri cu identitate privată, delegare limitată | gata; blocajele liturgice se introduc manual până la integrarea programului liturgic |
+| Cateheza copii/adulți, Formulare pomelnic | pagini de așteptare |
 | Google/Facebook | planificat |
 | Editor program liturgic (calendar ortodox, import din fotografie) | planificat |
+
+Programul titularului se asociază cu profilul activ de preot al cărui nume vizual corespunde numelui afișat (prefixul „Pr.” este opțional). Până la implementarea programului liturgic, blocajele de slujbă se introduc manual în fiecare calendar de spovedanie; nu există încă o sursă comună din care să fie sincronizate.
 
 Lista completă a funcțiilor și a stării lor: [docs/permisiuni/functii.md](docs/permisiuni/functii.md).
 

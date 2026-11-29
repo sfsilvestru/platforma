@@ -9,7 +9,7 @@ Implicit, aceleași funcții de bază ca un [enoriaș](enorias.md):
 | Cheie | Funcție | Stare |
 | --- | --- | --- |
 | `avizier.vizualizare` | Vizualizare avizier și program liturgic | planificat |
-| `spovedanie.programare` | Programare la spovedanie | planificat |
+| `spovedanie.programare` | Programare la spovedanie | activ |
 | `cateheza_copii.vizualizare` | Acces la Cateheza copii | planificat |
 | `cateheza_adulti.vizualizare` | Acces la Cateheza adulți | planificat |
 | `pomelnic.trimitere` | Trimitere formular pomelnic | planificat |
@@ -19,4 +19,5 @@ Developerul poate acorda individual orice funcție de moderare sau administrare 
 ## Note
 
 - Un preot fără titlul de administrator nu poate delega funcții.
+- Își poate gestiona programul propriu de spovedanie și poate delega accesul la acesta fără a acorda acces la programele celorlalți preoți. Asocierea se face dacă numele vizual al profilului activ corespunde numelui preotului din program (prefixul „Pr.” este opțional).
 - Administratorii nu pot acorda funcții altor preoți; doar developerul poate.
