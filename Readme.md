@@ -17,7 +17,7 @@ Platformă web privată pentru comunitatea Parohiei Sfântul Silvestru din Bucur
 | Creare manuală de conturi și invitații prin e-mail (Brevo) | gata, netestată cu Brevo real |
 | Configurări OAuth, Brevo, Cloudinary și R2 în panoul developer, secrete criptate în DB | gata; necesită cheia master Worker; conexiunile OAuth și foto rămân de integrat |
 | Avizier (structura paginii: anunțuri stânga, program liturgic dreapta) | doar structura |
-| Programator spovedanie: rezervări și editor pe preot, locuri cu identitate privată, delegare limitată | gata; blocajele liturgice se introduc manual până la integrarea programului liturgic |
+| Programator spovedanie: grilă săptămânală, sloturi individuale grupate sub sesiuni, rezervare atomică, ocupare live la 2s și contor enoriași | gata; blocajele liturgice se introduc manual până la integrarea programului |
 | Cateheza copii/adulți, Formulare pomelnic | pagini de așteptare |
 | Autentificare Google/Facebook | provider-ele se configurează și se afișează din DB; fluxul OAuth este planificat |
 | Editor program liturgic (calendar ortodox, import din fotografie) | planificat |

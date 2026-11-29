@@ -113,4 +113,97 @@ describe('programator spovedanie', () => {
       ['alexandru_gherasim', '2027-01-15 10:00:00', '2027-01-15 10:30:00'],
     );
   });
+
+  it('generează recurent sesiunile selectate și anulează întregul lot la suprapunere', async () => {
+    const { rows } = await as<{ created: number }>(priest,
+      'select public.create_confession_schedule($1, $2::date, $3::date, $4::integer[], $5::time, $6::time, $7) as created',
+      ['alexandru_gherasim', '2027-01-18', '2027-01-27', [1, 3], '08:30', '10:00', 8],
+    );
+    expect(rows[0].created).toBe(4);
+
+    await as(priest,
+      'select public.create_confession_block($1, $2::timestamp, $3::timestamp, $4)',
+      ['alexandru_gherasim', '2027-02-03 08:00:00', '2027-02-03 10:30:00', 'Slujbă de probă'],
+    );
+    await expect(as(priest,
+      'select public.create_confession_schedule($1, $2::date, $3::date, $4::integer[], $5::time, $6::time, $7)',
+      ['alexandru_gherasim', '2027-02-02', '2027-02-04', [1, 2, 3, 4], '08:30', '10:00', 8],
+    )).rejects.toThrow(/suprapune/);
+    const count = await db.query<{ count: number }>(
+      "select count(*)::integer as count from public.confession_slots where priest_key = 'alexandru_gherasim' and starts_at::date between '2027-02-02' and '2027-02-04'",
+    );
+    expect(count.rows[0].count).toBe(0);
+  });
+
+  it('păstrează locurile și minutele per sesiune în limitele duratei și rezervărilor', async () => {
+    const { rows } = await as<{ id: string }>(priest,
+      'select public.create_confession_slot($1, $2::timestamp, $3::timestamp, $4, $5) as id',
+      ['alexandru_gherasim', '2027-01-15 10:00:00', '2027-01-15 11:00:00', 4, 15],
+    );
+    const slot = rows[0].id;
+
+    await as(priest, 'select public.update_confession_slot_settings($1, $2, $3)', [slot, 6, 10]);
+    const calendar = await as<{ seat_count: number; minutes_per_seat: number }>(
+      priest,
+      'select distinct seat_count, minutes_per_seat from public.confession_calendar($1, $2, $3)',
+      ['alexandru_gherasim', '2027-01-15', '2027-01-15'],
+    );
+    expect(calendar.rows).toEqual([{ seat_count: 6, minutes_per_seat: 10 }]);
+    await expect(as(priest, 'select public.update_confession_slot_settings($1, $2, $3)', [slot, 7, 10]))
+      .rejects.toThrow(/depășesc durata/);
+
+    await as(parishioner, 'select public.book_confession_seat($1, 6)', [slot]);
+    await expect(as(priest, 'select public.update_confession_slot_settings($1, $2, $3)', [slot, 5, 10]))
+      .rejects.toThrow(/locurile deja rezervate/);
+  });
+
+  it('alocă automat locuri consecutive fără dublă rezervare și refuză sesiunea plină', async () => {
+    const slot = await createSlot();
+    const first = await as<{ book_first_confession_seat: number }>(
+      parishioner,
+      'select public.book_first_confession_seat($1)',
+      [slot],
+    );
+    const second = await as<{ book_first_confession_seat: number }>(
+      delegate,
+      'select public.book_first_confession_seat($1)',
+      [slot],
+    );
+    expect(first.rows[0].book_first_confession_seat).toBe(1);
+    expect(second.rows[0].book_first_confession_seat).toBe(2);
+    await expect(as(developer, 'select public.book_first_confession_seat($1)', [slot]))
+      .rejects.toThrow(/Nu mai sunt locuri/);
+  });
+
+  it('numără doar enoriașii activi și expiră heartbeat-urile vechi', async () => {
+    const first = await as<{ heartbeat_confession_presence: number }>(
+      parishioner,
+      'select public.heartbeat_confession_presence($1)',
+      ['alexandru_gherasim'],
+    );
+    expect(first.rows[0].heartbeat_confession_presence).toBe(1);
+
+    const second = await as<{ heartbeat_confession_presence: number }>(
+      delegate,
+      'select public.heartbeat_confession_presence($1)',
+      ['alexandru_gherasim'],
+    );
+    expect(second.rows[0].heartbeat_confession_presence).toBe(2);
+
+    const priestCount = await as<{ heartbeat_confession_presence: number }>(
+      priest,
+      'select public.heartbeat_confession_presence($1)',
+      ['alexandru_gherasim'],
+    );
+    expect(priestCount.rows[0].heartbeat_confession_presence).toBe(2);
+    await expect(as(priest, 'select * from public.confession_presence')).rejects.toThrow();
+
+    await db.query(`update public.confession_presence set last_seen_at = now() - interval '1 minute' where profile_id = $1`, [parishioner]);
+    const expired = await as<{ heartbeat_confession_presence: number }>(
+      priest,
+      'select public.heartbeat_confession_presence($1)',
+      ['alexandru_gherasim'],
+    );
+    expect(expired.rows[0].heartbeat_confession_presence).toBe(1);
+  });
 });
