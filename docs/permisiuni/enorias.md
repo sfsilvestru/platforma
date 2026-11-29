@@ -7,7 +7,7 @@ Rol de bază pentru membrii comunității. Contul se creează doar prin invitaț
 | Cheie | Funcție | Stare |
 | --- | --- | --- |
 | `avizier.vizualizare` | Vizualizare avizier și program liturgic | planificat |
-| `spovedanie.programare` | Programare la spovedanie | planificat |
+| `spovedanie.programare` | Programare la spovedanie | activ |
 | `cateheza_copii.vizualizare` | Acces la Cateheza copii | planificat |
 | `cateheza_adulti.vizualizare` | Acces la Cateheza adulți | planificat |
 | `pomelnic.trimitere` | Trimitere formular pomelnic | planificat |

@@ -9,6 +9,8 @@ export interface Section {
 }
 
 export const SECTIONS: readonly Section[] = [
+  { href: '/spovedanie/gestionare', label: 'Gestionare spovedanie', requires: 'spovedanie.programare', hidden: true },
+  { href: '/api/spovedanie', label: 'API spovedanie', requires: 'spovedanie.programare', hidden: true },
   { href: '/avizier', label: 'Avizier', requires: 'avizier.vizualizare' },
   { href: '/spovedanie', label: 'Programator spovedanie', requires: 'spovedanie.programare' },
   { href: '/cateheza-copii', label: 'Cateheza copii', requires: 'cateheza_copii.vizualizare' },

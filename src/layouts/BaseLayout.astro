@@ -6,6 +6,7 @@ interface Props {
 }
 
 const { title } = Astro.props;
+const currentYear = new Date().getFullYear();
 ---
 
 <!doctype html>
@@ -27,5 +28,36 @@ const { title } = Astro.props;
   <body>
     <a class="skip-link" href="#continut">Sari la conținut</a>
     <slot />
+    <footer class="site-footer">
+      <p>© {currentYear} Parohia Sfântul Silvestru. Toate drepturile rezervate.</p>
+      <p class="signature">
+        Created by <a href="https://nvrsys.ro/" target="_blank" rel="noopener noreferrer nofollow">NvrSys</a>
+      </p>
+    </footer>
   </body>
 </html>
+
+<style>
+  .site-footer {
+    width: min(100% - 2.5rem, 80rem);
+    margin: 0 auto;
+    padding: 0.75rem 0 1.25rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    border-top: 1px solid var(--border);
+    color: var(--text-muted);
+    font-size: 0.75rem;
+  }
+
+  .site-footer p { margin: 0; }
+  .signature { text-align: right; letter-spacing: 0.5px; }
+  .signature a { color: var(--text); font-weight: 600; text-decoration: none; }
+  .signature a:hover { color: var(--accent-strong); }
+
+  @media (max-width: 600px) {
+    .site-footer { align-items: flex-start; flex-direction: column; }
+    .signature { text-align: left; }
+  }
+</style>

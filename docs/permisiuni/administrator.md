@@ -10,7 +10,7 @@ Toate funcțiile de [preot](preot.md), plus implicit toate funcțiile de moderar
 | --- | --- | --- |
 | `avizier.anunturi_gestionare` | Publicare, editare și fixare anunțuri | planificat |
 | `program.editare` | Editare program liturgic | planificat |
-| `spovedanie.gestionare` | Gestionare intervale de spovedanie | planificat |
+| `spovedanie.gestionare` | Gestionare intervale de spovedanie | activ |
 | `cateheza.gestionare` | Gestionare conținut cateheze | planificat |
 | `pomelnic.gestionare` | Vizualizare și procesare pomelnice | planificat |
 | `utilizatori.creare_manuala` | Creare manuală de conturi | activ |
