@@ -49,9 +49,9 @@ Proceduri pas cu pas pentru sarcinile recurente. Regulile generale sunt în [AGE
 
 ## 6. Integrarea unui serviciu extern
 
-Servicii stabilite: Cloudinary (imagini), Cloudflare R2 (fișiere), Workers AI (ex. extragerea programului din fotografie), Brevo (e-mail).
+Servicii stabilite: Cloudinary (imagini), Cloudflare R2 (fișiere), Workers AI (ex. extragerea programului din fotografie), Brevo (e-mail). Credențialele Cloudinary/R2/Brevo și setările OAuth se gestionează din consola developer și se criptează AES-GCM în DB folosind `APP_CONFIG_ENCRYPTION_KEY` din secretul Workerului.
 
-1. Adaugă bindingul (R2, AI) în `wrangler.jsonc` pentru fiecare mediu, sau secretul în `astro.config.mjs` → `env.schema` + `.dev.vars.example`, doar când funcționalitatea care îl folosește este implementată.
+1. Pentru credențiale de serviciu, folosește seiful din `src/lib/integrations/`; nu adăuga chei de furnizor în env schema sau în tabel în clar. `APP_CONFIG_ENCRYPTION_KEY` rămâne secret Cloudflare. Bindingurile Worker (R2, AI) necesare runtime-ului se declară separat în `wrangler.jsonc`.
 2. Codul integrării stă în `src/lib/<serviciu>/`, cu tratarea erorilor, timeout și un mock pentru teste.
 3. Actualizează CSP în `astro.config.mjs` doar pentru domeniile strict necesare.
 4. Documentează în Readme: variabile, mediu, costuri/limite, comportament la indisponibilitate.

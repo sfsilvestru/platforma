@@ -2,7 +2,6 @@
 import BaseLayout from '../layouts/BaseLayout.astro';
 import ThemeToggle from '../components/ThemeToggle.astro';
 import ChurchLogo from '../components/ChurchLogo.astro';
-import { AUTH_PROVIDERS } from 'astro:env/server';
 
 const ERRORS: Record<string, string> = {
   date: 'Datele de autentificare nu sunt corecte.',
@@ -12,15 +11,15 @@ const ERRORS: Record<string, string> = {
 };
 const error = ERRORS[Astro.url.searchParams.get('eroare') ?? ''];
 
+const oauthResult = await Astro.locals.supabase.rpc('enabled_oauth_providers');
 const enabledProviders = new Set(
-  AUTH_PROVIDERS.split(',')
-    .map((p) => p.trim())
-    .filter(Boolean),
+  ((oauthResult.data ?? []) as { provider: string }[]).map((provider) => provider.provider),
 );
 const providers = [
   { id: 'google', label: 'Continuă cu Google' },
   { id: 'facebook', label: 'Continuă cu Facebook' },
 ];
+const visibleProviders = providers.filter((provider) => enabledProviders.has(provider.id));
 ---
 
 <BaseLayout title="Autentificare">
@@ -78,24 +77,25 @@ const providers = [
         <button type="submit" class="btn btn-primary">Intră în cont</button>
       </form>
 
-      <div class="divider" role="separator"><span>sau</span></div>
-
-      <ul class="providers">
-        {
-          providers.map((p) => (
-            <li>
-              <button
-                type="button"
-                class="btn provider"
-                disabled={!enabledProviders.has(p.id)}
-                title={enabledProviders.has(p.id) ? undefined : 'Disponibil după configurare'}
-              >
-                {p.label}
-              </button>
-            </li>
-          ))
-        }
-      </ul>
+      {visibleProviders.length > 0 && (
+        <>
+          <div class="divider" role="separator"><span>sau</span></div>
+          <ul class="providers">
+            {visibleProviders.map((provider) => (
+              <li>
+                <button
+                  type="button"
+                  class="btn provider"
+                  disabled
+                  title="Fluxul de autentificare OAuth nu este încă implementat"
+                >
+                  {provider.label}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
 
       <p class="note muted">Accesul se face doar pe bază de invitație. Dacă nu aveți cont, adresați-vă parohiei.</p>
     </section>

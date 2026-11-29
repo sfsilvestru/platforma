@@ -3,6 +3,7 @@ import AppLayout from '../../../layouts/AppLayout.astro';
 import PrivilegesPanel from '../../../components/developer/PrivilegesPanel.astro';
 import CreateUsersPanel from '../../../components/developer/CreateUsersPanel.astro';
 import FunctionsPanel from '../../../components/developer/FunctionsPanel.astro';
+import IntegrationsPanel from '../../../components/developer/IntegrationsPanel.astro';
 import { DEVELOPER_TABS, developerTab } from '../../../lib/developer/tabs';
 import '../../../styles/developer.css';
 
@@ -45,6 +46,7 @@ const { readOnly } = Astro.locals;
     {active === 'privilegii' && <PrivilegesPanel />}
     {active === 'creare' && <CreateUsersPanel />}
     {active === 'functii' && <FunctionsPanel />}
+    {active === 'integrari' && <IntegrationsPanel />}
   </div>
 </AppLayout>
 
