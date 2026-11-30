@@ -61,6 +61,7 @@ function fake(developer: LoginDeps['developer'] = DEV): Fake {
         state.passwords.set(profileId, password);
       },
       changePassword: async () => 'unavailable',
+      deleteAccount: async () => undefined,
       signOut: async () => {},
     },
   };

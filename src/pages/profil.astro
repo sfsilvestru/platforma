@@ -1,10 +1,12 @@
 ---
 import AppLayout from '../layouts/AppLayout.astro';
 import SectionHeading from '../components/SectionHeading.astro';
+import { reveal, revealRows } from '../lib/personal-data/cipher';
 
-const { profile, readOnly } = Astro.locals;
+const { profile, readOnly, personalData, functions } = Astro.locals;
 const isParishioner = profile?.role === 'enorias';
-const [optionsResult, assignmentResult, personalInfoResult] = await Promise.all([
+const hasDatabaseProfile = Boolean(profile && !readOnly);
+const [optionsResult, assignmentResult, personalInfoResult, groupsResult, deletionResult] = await Promise.all([
   Astro.locals.supabase.rpc('confession_priest_options'),
   isParishioner
     ? Astro.locals.supabase.rpc('confession_my_assignment')
@@ -16,13 +18,47 @@ const [optionsResult, assignmentResult, personalInfoResult] = await Promise.all(
       .eq('id', profile.id)
       .maybeSingle()
     : Promise.resolve({ data: null, error: null }),
+  hasDatabaseProfile ? Astro.locals.supabase.rpc('my_groups') : Promise.resolve({ data: [], error: null }),
+  hasDatabaseProfile && profile
+    ? Astro.locals.supabase.rpc('account_deletion_requested_at', { p_profile: profile.id })
+    : Promise.resolve({ data: null, error: null }),
 ]);
-const personalInfo = personalInfoResult.data as {
+const storedInfo = personalInfoResult.data as {
   display_name: string;
   email: string | null;
   phone: string | null;
   account_id: number;
 } | null;
+const personalInfo = storedInfo && {
+  ...storedInfo,
+  display_name: await reveal(personalData, 'display_name', storedInfo.display_name),
+  email: await reveal(personalData, 'email', storedInfo.email),
+  phone: await reveal(personalData, 'phone', storedInfo.phone),
+};
+
+interface MyGroup {
+  group_id: string;
+  kind: 'familie' | 'social';
+  name: string;
+  status: 'in_asteptare' | 'aprobat' | 'respins';
+  is_owner: boolean;
+  is_active: boolean;
+  member_state: 'acord' | 'aprobare' | 'activ';
+  owner_display_name: string;
+  owner_account_id: number;
+}
+const groups = await revealRows(
+  personalData,
+  await revealRows(personalData, (groupsResult.data ?? []) as MyGroup[], 'name', 'group_name'),
+  'owner_display_name',
+  'display_name',
+);
+const groupInvitations = groups.filter((group) => group.member_state === 'acord');
+const memberships = groups.filter((group) => group.member_state !== 'acord');
+const deletionRequestedAt = typeof deletionResult.data === 'string' ? new Date(deletionResult.data) : null;
+const canOpenGroups = functions.has('familie.administrare') || functions.has('grupuri_sociale.solicitare');
+const KIND_LABELS = { familie: 'Familie', social: 'Grup social' } as const;
+const dateFormat = new Intl.DateTimeFormat('ro-RO', { dateStyle: 'long', timeZone: 'Europe/Bucharest' });
 const priests = (optionsResult.data ?? []) as { priest_key: string; display_name: string }[];
 const assignment = ((assignmentResult.data ?? []) as {
   assigned_priest_key: string | null;
@@ -33,6 +69,15 @@ const assignment = ((assignmentResult.data ?? []) as {
 const feedback = Astro.url.searchParams.get('stare');
 const cancelledRaw = Astro.url.searchParams.get('anulate') ?? '';
 const cancelledCount = /^\d+$/.test(cancelledRaw) ? Number(cancelledRaw) : 0;
+const NOTICES: Record<string, { text: string; error?: boolean }> = {
+  'grup-accepta': { text: 'Ați intrat în grup.' },
+  'grup-refuza': { text: 'Invitația a fost refuzată.' },
+  'grup-paraseste': { text: 'Ați părăsit grupul.' },
+  'stergere-cerere': { text: 'Cererea de ștergere a contului a fost înregistrată. Parohia o va procesa și vă va contacta dacă este nevoie.' },
+  'stergere-anulare': { text: 'Cererea de ștergere a fost anulată.' },
+  'eroare-cont': { text: 'Operația nu a putut fi efectuată. Încercați din nou.', error: true },
+};
+const notice = feedback ? NOTICES[feedback] : undefined;
 ---
 
 <AppLayout title="Profil">
@@ -50,6 +95,7 @@ const cancelledCount = /^\d+$/.test(cancelledRaw) ? Number(cancelledRaw) : 0;
     {feedback === 'duhovnic-neales' && (
       <p class="alert" role="status">Alegeți duhovnicul pentru a accesa programatorul de spovedanie.</p>
     )}
+    {notice && <p class:list={['alert', notice.error ? 'alert-error' : 'success']} role={notice.error ? 'alert' : 'status'}>{notice.text}</p>}
     {optionsResult.error && <p class="alert alert-error" role="alert">Lista preoților nu este disponibilă momentan.</p>}
     {assignmentResult.error && <p class="alert alert-error" role="alert">Duhovnicul asignat nu a putut fi încărcat.</p>}
     {personalInfoResult.error && <p class="alert alert-error" role="alert">Datele personale nu au putut fi încărcate.</p>}
@@ -115,6 +161,99 @@ const cancelledCount = /^\d+$/.test(cancelledRaw) ? Number(cancelledRaw) : 0;
     ) : (
       <p class="muted">Alegerea duhovnicului este disponibilă conturilor de enoriaș.</p>
     )}
+
+    {hasDatabaseProfile && (
+      <section class="profile-section" aria-labelledby="groups-title">
+        <div>
+          <p class="eyebrow">Familie și grupuri</p>
+          <SectionHeading id="groups-title" level="h2" title="Grupuri" icon="users" />
+          <p class="muted">
+            Administratorul unei familii sau al unui grup social vă poate programa la spovedanie în numele dumneavoastră.
+            Puteți părăsi oricând un grup.
+          </p>
+        </div>
+        {groupsResult.error && <p class="alert alert-error" role="alert">Grupurile nu au putut fi încărcate.</p>}
+
+        {groupInvitations.map((group) => (
+          <div class="group-card" data-group-invitation>
+            <p>
+              <strong>{group.owner_display_name}</strong> (ID {group.owner_account_id}) vă invită în
+              {group.kind === 'familie' ? ' familia ' : ' grupul social '}<strong>„{group.name}”</strong>.
+              Acceptând, acesta vă va putea programa la spovedanie în numele dumneavoastră
+              {group.kind === 'social' ? ', după aprobarea parohiei' : ''}.
+            </p>
+            <div class="group-actions">
+              <form method="post" action="/api/cont/grupuri">
+                <input type="hidden" name="grup" value={group.group_id} />
+                <button class="btn btn-primary" type="submit" name="actiune" value="accepta">Accept</button>
+              </form>
+              <form method="post" action="/api/cont/grupuri">
+                <input type="hidden" name="grup" value={group.group_id} />
+                <button class="btn" type="submit" name="actiune" value="refuza">Refuz</button>
+              </form>
+            </div>
+          </div>
+        ))}
+
+        {memberships.length === 0 && groupInvitations.length === 0 && !groupsResult.error && (
+          <p class="muted">Nu faceți parte din niciun grup.</p>
+        )}
+        {memberships.length > 0 && (
+          <ul class="group-list">
+            {memberships.map((group) => (
+              <li>
+                <span>
+                  <strong>{group.name}</strong> · {KIND_LABELS[group.kind]}
+                  {group.is_owner ? ' · administrat de dumneavoastră' : ` · administrator: ${group.owner_display_name}`}
+                  {group.member_state === 'aprobare' && ' · așteaptă aprobarea parohiei'}
+                  {group.is_owner && group.status === 'in_asteptare' && ' · grupul așteaptă aprobarea parohiei'}
+                  {group.status === 'respins' && ' · grup respins'}
+                </span>
+                {!group.is_owner && (
+                  <form method="post" action="/api/cont/grupuri" data-confirm="Părăsiți grupul? Administratorul nu vă va mai putea programa.">
+                    <input type="hidden" name="grup" value={group.group_id} />
+                    <button class="btn small-btn" type="submit" name="actiune" value="paraseste">Părăsește</button>
+                  </form>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        {canOpenGroups && <a class="program-link" href="/grupuri">Familie și grupuri →</a>}
+      </section>
+    )}
+
+    {hasDatabaseProfile && (
+      <section class="profile-section" aria-labelledby="data-rights-title">
+        <div>
+          <p class="eyebrow">Protecția datelor</p>
+          <SectionHeading id="data-rights-title" level="h2" title="Datele mele" icon="shield" />
+          <p class="muted">
+            Puteți descărca toate datele asociate contului sau puteți cere ștergerea lui. Detalii în
+            <a href="/confidentialitate">nota de informare</a>.
+          </p>
+        </div>
+        <div class="group-actions">
+          <a class="btn" href="/api/cont/export" download>Descarcă datele mele (JSON)</a>
+          {deletionRequestedAt ? (
+            <form method="post" action="/api/cont/stergere">
+              <button class="btn" type="submit" name="actiune" value="anulare">Anulează cererea de ștergere</button>
+            </form>
+          ) : (
+            <form
+              method="post"
+              action="/api/cont/stergere"
+              data-confirm="Cereți ștergerea definitivă a contului și a tuturor datelor asociate (inclusiv programările)? Cererea poate fi anulată până la procesare."
+            >
+              <button class="btn danger-btn" type="submit" name="actiune" value="cerere">Cere ștergerea contului</button>
+            </form>
+          )}
+        </div>
+        {deletionRequestedAt && (
+          <p class="alert" role="status">Cerere de ștergere trimisă la {dateFormat.format(deletionRequestedAt)}; așteaptă procesarea.</p>
+        )}
+      </section>
+    )}
   </section>
 </AppLayout>
 
@@ -143,6 +282,12 @@ const cancelledCount = /^\d+$/.test(cancelledRaw) ? Number(cancelledRaw) : 0;
     });
     updateSubmit();
   }
+
+  for (const confirmForm of document.querySelectorAll<HTMLFormElement>('form[data-confirm]')) {
+    confirmForm.addEventListener('submit', (event) => {
+      if (!window.confirm(confirmForm.dataset.confirm ?? 'Continuați?')) event.preventDefault();
+    });
+  }
 </script>
 
 <style>
@@ -160,6 +305,15 @@ const cancelledCount = /^\d+$/.test(cancelledRaw) ? Number(cancelledRaw) : 0;
   .profile-section p { margin-block: 0.4rem 0; }
   .priest-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 0.75rem; }
   .priest-form .field { display: grid; gap: 0.35rem; }
+  .group-card { display: grid; gap: 0.6rem; padding: 0.85rem 1rem; border: 1px solid var(--border); border-radius: 0.6rem; background: var(--surface-2); }
+  .group-card p { margin: 0; }
+  .group-actions { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }
+  .group-actions form { margin: 0; }
+  .group-list { display: grid; gap: 0.5rem; margin: 0; padding: 0; list-style: none; }
+  .group-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; padding-block: 0.4rem; border-bottom: 1px solid var(--border); }
+  .group-list form { margin: 0; }
+  .small-btn { min-height: 2.25rem; padding: 0.3rem 0.75rem; }
+  .danger-btn { color: var(--liturgic); }
   @media (max-width: 540px) {
     .priest-form { grid-template-columns: 1fr; }
     .personal-info-grid { grid-template-columns: 1fr; gap: 0.65rem; }

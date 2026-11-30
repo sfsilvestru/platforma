@@ -2,7 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { APP_FUNCTIONS } from '../src/lib/permissions/catalog';
-import { SECTIONS } from '../src/lib/permissions/routes';
+import { SECTIONS, requiredFunctions } from '../src/lib/permissions/routes';
 
 // Garantează că orice funcție nouă este documentată și introdusă în baza de date (vezi AGENTS.md).
 const ROOT = join(import.meta.dirname, '..');
@@ -48,6 +48,8 @@ describe('catalogul de funcții', () => {
   });
 
   it('rutele protejate folosesc funcții din catalog', () => {
-    for (const section of SECTIONS) expect(catalogKeys).toContain(section.requires);
+    for (const section of SECTIONS) {
+      for (const key of requiredFunctions(section)) expect(catalogKeys).toContain(key);
+    }
   });
 });

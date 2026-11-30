@@ -75,6 +75,13 @@ export function createSupabaseAuthProvider(session: SupabaseClient, admin: () =>
       return 'ok';
     },
 
+    async deleteAccount(authUserId) {
+      const { error } = await admin().auth.admin.deleteUser(authUserId);
+      if (error && error.status !== 404) {
+        throw new AccountError(error.code ?? 'unknown', `Ștergerea contului tehnic a eșuat (${error.code ?? error.status})`);
+      }
+    },
+
     async signOut() {
       await session.auth.signOut({ scope: 'local' });
     },

@@ -59,7 +59,7 @@ describe('profiluri', () => {
     expect(await myFunctions(rows[0].id)).toEqual([]);
   });
 
-  it('respinge nume vizuale duplicate, indiferent de majuscule', async () => {
+  it('respinge nume vizuale duplicate, indiferent de majuscule (indexul HMAC)', async () => {
     await expect(createUser(db, 'enoriaș unu')).rejects.toThrow();
   });
 
@@ -93,6 +93,7 @@ describe('evaluarea funcțiilor', () => {
       'avizier.vizualizare',
       'cateheza_adulti.vizualizare',
       'cateheza_copii.vizualizare',
+      'grupuri_sociale.solicitare',
       'pomelnic.trimitere',
       'spovedanie.programare',
     ]);

@@ -1,12 +1,14 @@
 import type { APIContext } from 'astro';
 import { defineMiddleware } from 'astro:middleware';
-import { DEVELOPER_BYPASS_LOGIN_GUARD, DEVELOPER_PASSWORD, DEVELOPER_USERNAME } from 'astro:env/server';
+import { DEVELOPER_BYPASS_LOGIN_GUARD, DEVELOPER_PASSWORD, DEVELOPER_USERNAME, PERSONAL_DATA_ENCRYPTION_KEY } from 'astro:env/server';
 import { createSupabaseAdminClient, createSupabaseServerClient } from './lib/supabase/server';
 import { createSupabaseAuthProvider } from './lib/auth/supabase-provider';
+import { createPersonalDataCipher, reveal, UNAVAILABLE_LABEL, type PersonalDataCipher } from './lib/personal-data/cipher';
 import { DEVELOPER_SESSION_COOKIE, verifyDeveloperSessionToken } from './lib/auth/developer-session';
 import { developerFromEnv } from './lib/auth/login';
 import { READ_ONLY_DEVELOPER_FUNCTIONS, readOnlyDeveloperProfile } from './lib/auth/readonly-developer';
 import {
+  canAccessSection,
   DEVELOPER_HOME,
   HOME_AFTER_LOGIN,
   isAllowedWhenReadOnly,
@@ -26,12 +28,23 @@ const SECURITY_HEADERS: Record<string, string> = {
   'X-Robots-Tag': 'noindex, nofollow',
 };
 
+let cachedCipher: { key: string; cipher: PersonalDataCipher } | undefined;
+
+function personalDataCipher(): PersonalDataCipher | null {
+  if (!PERSONAL_DATA_ENCRYPTION_KEY) return null;
+  if (cachedCipher?.key !== PERSONAL_DATA_ENCRYPTION_KEY) {
+    cachedCipher = { key: PERSONAL_DATA_ENCRYPTION_KEY, cipher: createPersonalDataCipher(PERSONAL_DATA_ENCRYPTION_KEY) };
+  }
+  return cachedCipher.cipher;
+}
+
 export const onRequest = defineMiddleware(async (context, next) => {
   const pendingHeaders = new Headers();
   const supabase = createSupabaseServerClient(context, pendingHeaders);
   const auth = createSupabaseAuthProvider(supabase, createSupabaseAdminClient);
   context.locals.supabase = supabase;
   context.locals.auth = auth;
+  context.locals.personalData = personalDataCipher();
   context.locals.profile = null;
   context.locals.functions = new Set();
   context.locals.readOnly = false;
@@ -44,7 +57,8 @@ export const onRequest = defineMiddleware(async (context, next) => {
       ]);
       const profile = (profiles as Profile[] | null)?.[0];
       if (profile?.is_active) {
-        context.locals.profile = profile;
+        const displayName = await reveal(context.locals.personalData, 'display_name', profile.display_name);
+        context.locals.profile = { ...profile, display_name: displayName ?? UNAVAILABLE_LABEL };
         context.locals.functions = new Set((functions as string[] | null) ?? []);
       }
     }
@@ -89,7 +103,7 @@ async function guard(context: APIContext, next: () => Promise<Response>): Promis
   if (path === '/') return context.redirect(readOnly ? DEVELOPER_HOME : HOME_AFTER_LOGIN, 303);
 
   const section = sectionFor(path);
-  if (section && !functions.has(section.requires)) {
+  if (section && !canAccessSection(section, functions)) {
     if (section.hidden || isApi) return new Response(null, { status: 404 });
     return context.rewrite('/acces-interzis');
   }

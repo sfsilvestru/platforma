@@ -27,11 +27,11 @@ export const POST: APIRoute = async ({ request, locals, redirect, clientAddress,
     const outcome = await login(
       {
         guard: createDbLoginGuard(getAdmin),
-        directory: createDbAccountDirectory(getAdmin),
+        directory: createDbAccountDirectory(getAdmin, locals.personalData),
         provider: locals.auth,
         developer,
       },
-      await clientKey(clientAddress),
+      await clientKey(clientAddress, locals.personalData?.guardKey),
       identifier,
       password,
     );

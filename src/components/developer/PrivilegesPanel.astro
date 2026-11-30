@@ -1,8 +1,17 @@
 ---
 import { APP_FUNCTIONS, GRANTABLE_KINDS } from '../../lib/permissions/catalog';
 import { profileTitle, ROLE_LABELS, type Profile } from '../../lib/permissions/profile';
+import { revealRows } from '../../lib/personal-data/cipher';
 
-const { supabase, readOnly } = Astro.locals;
+const { supabase, readOnly, personalData } = Astro.locals;
+
+interface PriestLink {
+  priest_key: string;
+  priest_name: string;
+  profile_id: string | null;
+  profile_display_name: string | null;
+  account_id: number | null;
+}
 
 const results = readOnly
   ? null
@@ -10,18 +19,20 @@ const results = readOnly
       supabase
         .from('profiles')
         .select('id, account_id, display_name, role, is_admin, is_developer, is_active')
-        .order('display_name')
         .overrideTypes<Profile[], { merge: false }>(),
       supabase
         .from('user_functions')
         .select('user_id, function_key')
         .overrideTypes<{ user_id: string; function_key: string }[], { merge: false }>(),
+      supabase.rpc('confession_priest_links'),
     ]);
-const [profilesResult, grantsResult] = results ?? [null, null];
-const loadError = profilesResult?.error || grantsResult?.error;
+const [profilesResult, grantsResult, linksResult] = results ?? [null, null, null];
+const loadError = profilesResult?.error || grantsResult?.error || linksResult?.error;
 if (loadError) console.error('Panou developer: încărcare eșuată', { code: loadError.code });
 
-const profiles = profilesResult?.data ?? [];
+const profiles = await revealRows(personalData, profilesResult?.data ?? [], 'display_name', 'display_name', { sort: true });
+const links = await revealRows(personalData, (linksResult?.data ?? []) as PriestLink[], 'profile_display_name', 'display_name');
+const priestProfiles = profiles.filter((p) => p.role === 'preot' && p.is_active);
 const grants = new Set((grantsResult?.data ?? []).map((g) => `${g.user_id}:${g.function_key}`));
 const grantable = APP_FUNCTIONS.filter((f) => GRANTABLE_KINDS.includes(f.kind));
 
@@ -137,6 +148,52 @@ function implicitReason(p: Profile, kind: string): string | null {
   </p>
 </section>
 
+<section class="card dev-block" aria-labelledby="titlu-calendare" data-priest-links>
+  <h2 id="titlu-calendare">Calendare de spovedanie</h2>
+  <p class="muted dev-note">
+    Titularul unui calendar își gestionează programul, intervalul minim și delegații. Asocierea se face explicit, cu un
+    profil de preot activ (numele vizuale sunt criptate și nu mai pot fi comparate automat).
+  </p>
+  <p class="alert alert-error dev-feedback" role="alert" hidden data-links-error></p>
+  <div class="dev-table-wrap">
+    <table class="dev-table">
+      <thead>
+        <tr>
+          <th scope="col">Calendar</th>
+          <th scope="col">Profil titular</th>
+        </tr>
+      </thead>
+      <tbody>
+        {
+          links.length === 0 && (
+            <tr>
+              <td colspan="2" class="muted">{readOnly ? 'Indisponibil în modul doar citire.' : 'Nu există calendare.'}</td>
+            </tr>
+          )
+        }
+        {
+          links.map((link) => (
+            <tr>
+              <th scope="row">{link.priest_name}</th>
+              <td>
+                <label class="sr-only" for={`calendar-${link.priest_key}`}>Profil titular pentru {link.priest_name}</label>
+                <select class="input compact" id={`calendar-${link.priest_key}`} data-priest-link={link.priest_key} disabled={readOnly}>
+                  <option value="" selected={!link.profile_id}>Neasociat</option>
+                  {priestProfiles.map((p) => (
+                    <option value={p.id} selected={link.profile_id === p.id}>
+                      {p.display_name} · ID {p.account_id}
+                    </option>
+                  ))}
+                </select>
+              </td>
+            </tr>
+          ))
+        }
+      </tbody>
+    </table>
+  </div>
+</section>
+
 <style>
   .fn {
     min-width: 8rem;
@@ -204,5 +261,27 @@ function implicitReason(p: Profile, kind: string): string | null {
         withLock(box, '/api/developer/functie-utilizator', { userId, functionKey: box.dataset.function, granted: box.checked }),
       );
     }
+  }
+
+  const linksError = document.querySelector<HTMLElement>('[data-links-error]');
+  for (const select of document.querySelectorAll<HTMLSelectElement>('[data-priest-link]')) {
+    select.addEventListener('change', async () => {
+      select.disabled = true;
+      if (linksError) linksError.hidden = true;
+      const result = await postJson('/api/developer/calendar-preot', {
+        priestKey: select.dataset.priestLink,
+        profileId: select.value || null,
+      });
+      if (result.ok) {
+        window.location.reload();
+        return;
+      }
+      if (linksError) {
+        linksError.textContent = result.error;
+        linksError.hidden = false;
+      }
+      select.value = [...select.options].find((o) => o.defaultSelected)?.value ?? '';
+      select.disabled = false;
+    });
   }
 </script>

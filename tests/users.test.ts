@@ -1,5 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
-import { parseDisplayName, parseNewUser, parseOptionalPhone, parseRequiredEmail, passwordProblem } from '../src/lib/users/validation';
+import {
+  parseAccountId,
+  parseDisplayName,
+  parseGroupName,
+  parseNewUser,
+  parseOptionalPhone,
+  parseQuota,
+  parseRequiredEmail,
+  passwordProblem,
+} from '../src/lib/users/validation';
 import { generateInvitationToken, hashInvitationToken, invitationEmail, invitationLink, isInvitationToken } from '../src/lib/users/invitation';
 import { emailConfigFromValues, sendEmail } from '../src/lib/email/brevo';
 import { sectionFor } from '../src/lib/permissions/routes';
@@ -26,6 +35,17 @@ describe('validarea utilizatorilor noi', () => {
     expect(parseOptionalPhone('0722 123 456')).toEqual({ ok: true, value: '+40722123456' });
     expect(parseOptionalPhone('')).toEqual({ ok: true, value: null });
     expect(parseOptionalPhone('abc').ok).toBe(false);
+  });
+
+  it('validează numele grupului, ID-ul contului și cota', () => {
+    expect(parseGroupName('  Familia   Test ')).toEqual({ ok: true, value: 'Familia Test' });
+    expect(parseGroupName('12').ok).toBe(false);
+    expect(parseAccountId(' 100002 ')).toEqual({ ok: true, value: 100002 });
+    expect(parseAccountId('12').ok).toBe(false);
+    expect(parseAccountId('100002; drop').ok).toBe(false);
+    expect(parseQuota('3', 0, 20)).toEqual({ ok: true, value: 3 });
+    expect(parseQuota(21, 0, 20).ok).toBe(false);
+    expect(parseQuota('1.5', 0, 20).ok).toBe(false);
   });
 
   it('validează întregul formular de creare manuală', () => {

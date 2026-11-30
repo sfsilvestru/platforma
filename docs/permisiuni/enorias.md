@@ -11,9 +11,18 @@ Rol de bază pentru membrii comunității. Contul se creează doar prin invitaț
 | `cateheza_copii.vizualizare` | Acces la Cateheza copii | planificat |
 | `cateheza_adulti.vizualizare` | Acces la Cateheza adulți | planificat |
 | `pomelnic.trimitere` | Trimitere formular pomelnic | planificat |
+| `grupuri_sociale.solicitare` | Solicitare și administrare grupuri sociale | activ |
+
+Poate primi de la un preot cu `familie.acordare` (sau de la developer):
+
+| Cheie | Funcție | Stare |
+| --- | --- | --- |
+| `familie.administrare` | Administrare familie (membri existenți și conturi noi) | activ |
 
 ## Note
 
 - Vede doar propriul profil; nu vede lista celorlalți utilizatori.
+- Poate fi invitat într-o familie (una singură) și în oricâte grupuri sociale; intră doar după ce acceptă din profil și poate părăsi oricând grupul. Administratorul grupului îl poate programa la spovedanie în numele lui.
+- Din profil își poate descărca datele (JSON) și poate cere ștergerea contului.
 - Duhovnicul se fixează la prima programare sau se alege din profil. Schimbarea lui anulează programările viitoare la ceilalți preoți.
 - Dacă primește cel puțin o funcție de moderare, devine automat **Moderator** (vezi [moderator.md](moderator.md)).

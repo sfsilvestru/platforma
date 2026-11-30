@@ -30,6 +30,14 @@ Proceduri pas cu pas pentru sarcinile recurente. Regulile generale sunt în [AGE
 3. Scrierile clienților se fac prin funcții `security definer` cu `set search_path = ''`, care verifică actorul și ridică `42501` (neautorizat) sau `22023` (cerere invalidă). Revocă `execute` de la `public, anon` și acordă doar rolului necesar.
 4. Testează în `tests/db/` cu harness-ul PGlite (`createTestDatabase`, `createUser`, `asUser`): acces anonim, enoriaș, moderator, administrator, developer; cazuri-limită și refuzuri.
 5. Notă: PGlite simulează doar minimal schema `auth`; comportamentul real trebuie confirmat pe staging.
+6. Coloanele cu date personale stochează text cifrat (`pd1.…`): fără `check`-uri pe conținut, fără indexuri pe valoare și fără `order by` pe ele; pentru căutare/unicitate adaugă o coloană `<camp>_lookup` (HMAC, `^[0-9a-f]{64}$`) cu index unic. În teste folosește `seal()` și `lookup()` din `tests/db/harness.ts`.
+
+### Câmp nou cu date personale
+
+1. Adaugă câmpul în `PersonalField` (și în `LookupField`, dacă se caută după el) din [src/lib/personal-data/cipher.ts](src/lib/personal-data/cipher.ts); stabilește normalizarea în `normalizeForLookup`.
+2. În endpoint: validează valoarea în clar, apoi `locals.personalData.seal(...)` / `sealWithLookup(...)`; fără cheie răspunde cu `personalDataUnavailableResponse()`.
+3. În RPC: validează cu `public.is_sealed_pair` și compară doar indexul.
+4. La afișare: `reveal`/`revealRows` (sortarea se face în Worker). Include câmpul în `public.personal_data_export` și decriptează-l în `/api/cont/export`.
 
 ## 4. Endpoint care modifică date
 

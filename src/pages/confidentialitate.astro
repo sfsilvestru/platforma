@@ -1,0 +1,117 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import ThemeToggle from '../components/ThemeToggle.astro';
+import ChurchLogo from '../components/ChurchLogo.astro';
+
+// Pagină publică. Textul este un proiect bazat pe ce face efectiv platforma; câmpurile „[de completat]”
+// și temeiurile juridice trebuie confirmate de Parohie (eventual cu un consultant juridic) înainte de producție.
+const backHref = Astro.locals.profile ? '/profil' : '/';
+---
+
+<BaseLayout title="Notă de informare privind datele personale">
+  <div class="top">
+    <ThemeToggle />
+  </div>
+
+  <main id="continut" class="privacy-page">
+    <header class="brand">
+      <ChurchLogo size="md" />
+      <h1>Notă de informare privind prelucrarea datelor personale</h1>
+    </header>
+
+    <article class="card privacy-card">
+      <p class="alert" role="note">
+        Proiect: textul trebuie verificat și aprobat de Parohie înainte de utilizarea în producție. Informațiile marcate
+        „[de completat]” nu sunt încă stabilite.
+      </p>
+
+      <h2>1. Operatorul</h2>
+      <p>
+        Parohia Sfântul Silvestru din București, [adresa, codul fiscal și adresa de e-mail pentru protecția datelor – de completat].
+        Persoana de contact pentru protecția datelor: [de completat].
+      </p>
+
+      <h2>2. Ce date prelucrăm</h2>
+      <ul>
+        <li>Datele contului: ID-ul contului, numele vizual, e-mailul și telefonul (opționale), rolul și funcțiile primite.</li>
+        <li>Programările la spovedanie (ziua, ora, preotul) și duhovnicul ales. Aceste date pot dezvălui convingeri religioase și sunt tratate ca o categorie specială de date.</li>
+        <li>Apartenența la o familie sau la grupuri sociale de pe platformă și acordul dat pentru acestea.</li>
+        <li>Cererile de ștergere a contului și invitațiile trimise prin e-mail.</li>
+        <li>Date tehnice: cookie-uri de sesiune și o amprentă criptografică (HMAC) a adresei IP, folosită doar pentru blocarea temporară după încercări eșuate de autentificare; adresa IP nu se stochează.</li>
+      </ul>
+
+      <h2>3. Scopuri și temei juridic</h2>
+      <p>
+        Datele sunt folosite pentru accesul la platformă, organizarea programărilor la spovedanie și a activităților parohiale
+        și pentru securitatea platformei. Temei propus, de confirmat de Parohie: activitățile legitime ale unei organizații
+        religioase față de membrii săi, fără divulgarea datelor în afara ei fără consimțământ (art. 9 alin. (2) lit. d) din
+        Regulamentul (UE) 2016/679), respectiv interesul legitim pentru securitate (art. 6 alin. (1) lit. f). [de completat]
+      </p>
+
+      <h2>4. Cine are acces</h2>
+      <ul>
+        <li>Fiecare utilizator își vede propriile date; ceilalți enoriași nu văd cine este programat la spovedanie.</li>
+        <li>Preoții și persoanele delegate văd programările din calendarul pe care îl gestionează.</li>
+        <li>Administratorii parohiei (preoți desemnați) văd lista utilizatorilor, aprobă grupurile și procesează cererile de ștergere.</li>
+        <li>Administratorul unei familii sau al unui grup social vede membrii grupului și îi poate programa la spovedanie, doar după acordul lor (sau, pentru membrii creați fără acces propriu, în calitate de reprezentant).</li>
+        <li>Developerul platformei are acces tehnic pentru administrare și mentenanță.</li>
+      </ul>
+
+      <h2>5. Furnizori (persoane împuternicite)</h2>
+      <ul>
+        <li>Supabase – baza de date și autentificarea; regiunea de stocare: [de completat].</li>
+        <li>Cloudflare – găzduirea aplicației (Cloudflare Workers).</li>
+        <li>Brevo – trimiterea e-mailurilor de invitație.</li>
+        <li>Cloudinary și Cloudflare R2 – doar dacă vor fi activate pentru imagini și fișiere.</li>
+      </ul>
+      <p>Transferurile în afara Spațiului Economic European și garanțiile aplicabile: [de completat după verificarea contractelor cu furnizorii].</p>
+
+      <h2>6. Securitate</h2>
+      <p>
+        Numele, e-mailurile, telefoanele și numele grupurilor sunt criptate în aplicație (AES-256-GCM) înainte de a fi
+        salvate; baza de date nu deține cheia. Conexiunile sunt criptate (TLS), parolele sunt gestionate de furnizorul de
+        autentificare, iar accesul pe roluri este verificat în baza de date.
+      </p>
+
+      <h2>7. Cât timp păstrăm datele</h2>
+      <ul>
+        <li>Contul și programările: până la ștergerea contului [sau altă durată stabilită de Parohie – de completat].</li>
+        <li>Invitațiile: cel mult 30 de zile după folosire, anulare sau expirare.</li>
+        <li>Amprenta adresei IP pentru blocare: cel mult o zi după ultima încercare eșuată.</li>
+        <li>Copiile de siguranță ale furnizorului de bază de date: [de completat].</li>
+      </ul>
+
+      <h2>8. Drepturile dumneavoastră</h2>
+      <p>
+        Aveți dreptul de acces, rectificare, ștergere, restricționare, portabilitate și opoziție, precum și dreptul de a vă
+        retrage acordul pentru apartenența la un grup. Din pagina <strong>Profil</strong> puteți descărca datele contului,
+        cere ștergerea contului și părăsi un grup. Pentru rectificare sau alte cereri, contactați Parohia. Pentru membrii
+        fără acces propriu, drepturile se exercită prin administratorul grupului sau prin Parohie. Aveți dreptul să depuneți
+        o plângere la Autoritatea Națională de Supraveghere a Prelucrării Datelor cu Caracter Personal (ANSPDCP).
+      </p>
+
+      <h2>9. Minori</h2>
+      <p>Conturile pentru copii se creează de părinte sau tutore, ca membri ai familiei. [Regulile Parohiei – de completat]</p>
+
+      <h2>10. Cookie-uri</h2>
+      <p>
+        Platforma folosește doar cookie-uri strict necesare: sesiunea de autentificare, sesiunea de urgență a developerului și
+        preferința de temă (închisă/deschisă). Nu se folosesc cookie-uri de analiză sau de marketing.
+      </p>
+
+      <p class="note muted"><a href={backHref}>Înapoi</a></p>
+    </article>
+  </main>
+</BaseLayout>
+
+<style>
+  .top { display: flex; justify-content: flex-end; padding: 1rem; }
+  .privacy-page { display: grid; justify-items: center; gap: 1.5rem; padding: 0 1rem 3rem; }
+  .brand { display: grid; justify-items: center; text-align: center; gap: 0.25rem; }
+  .brand h1 { margin: 0; font-size: clamp(1.35rem, 3.5vw, 2rem); color: var(--accent-strong); }
+  .privacy-card { width: min(100%, 46rem); padding: 1.75rem; display: grid; gap: 0.75rem; border-top: 3px solid var(--accent); }
+  .privacy-card h2 { margin: 0.75rem 0 0; font-size: 1.1rem; color: var(--accent-strong); }
+  .privacy-card p, .privacy-card ul { margin: 0; }
+  .privacy-card ul { display: grid; gap: 0.35rem; padding-left: 1.25rem; }
+  .note { text-align: center; font-size: 0.875rem; }
+</style>

@@ -1,8 +1,9 @@
 import type { APIRoute } from 'astro';
 import { APP_CONFIG_ENCRYPTION_KEY } from 'astro:env/server';
 import { emailConfigFromValues, sendEmail } from '../../../lib/email/brevo';
-import { isSameOrigin, jsonResponse, rpcErrorResponse } from '../../../lib/http';
+import { isSameOrigin, jsonResponse, personalDataUnavailableResponse, rpcErrorResponse } from '../../../lib/http';
 import { integrationIsComplete, loadIntegrationConfig } from '../../../lib/integrations/config';
+import { sealWithLookup } from '../../../lib/personal-data/cipher';
 import {
   generateInvitationToken,
   hashInvitationToken,
@@ -15,6 +16,7 @@ import { parseRequiredEmail, parseRole } from '../../../lib/users/validation';
 /** Creează o invitație (reguli în `public.create_invitation`) și trimite linkul prin Brevo. */
 export const POST: APIRoute = async ({ request, url, locals }) => {
   if (!isSameOrigin(request, url)) return jsonResponse({ error: 'Origine invalidă.' }, 403);
+  if (!locals.personalData) return personalDataUnavailableResponse();
 
   const emailValues = await loadIntegrationConfig(locals.supabase, 'email.brevo', APP_CONFIG_ENCRYPTION_KEY)
     .catch((error: unknown) => {
@@ -33,8 +35,10 @@ export const POST: APIRoute = async ({ request, url, locals }) => {
   if (!role.ok) return jsonResponse({ error: role.error }, 400);
 
   const token = generateInvitationToken();
+  const sealedEmail = await sealWithLookup(locals.personalData, 'email', email.value);
   const { data, error } = await locals.supabase.rpc('create_invitation', {
-    p_email: email.value,
+    p_email: sealedEmail.value,
+    p_email_lookup: sealedEmail.lookup,
     p_token_hash: await hashInvitationToken(token),
     p_role: role.value,
     p_valid_days: INVITATION_VALID_DAYS,

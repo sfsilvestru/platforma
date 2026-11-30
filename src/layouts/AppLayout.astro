@@ -4,9 +4,9 @@ import ThemeToggle from '../components/ThemeToggle.astro';
 import ChurchLogo from '../components/ChurchLogo.astro';
 import {
   Baby, BookOpen, CalendarDays, ChevronDown, HeartHandshake, ImagePlus,
-  LogOut, Newspaper, PanelsTopLeft, Settings2, ShieldCheck, UserRound,
+  LogOut, Newspaper, PanelsTopLeft, Settings2, ShieldCheck, UserCog, UserRound, UsersRound,
 } from '@lucide/astro';
-import { SECTIONS, normalizePath } from '../lib/permissions/routes';
+import { SECTIONS, canAccessSection, normalizePath } from '../lib/permissions/routes';
 import { profileTitle } from '../lib/permissions/profile';
 import { GRANTABLE_KINDS, getFunction } from '../lib/permissions/catalog';
 
@@ -16,7 +16,7 @@ interface Props {
 const { title } = Astro.props;
 const { profile, functions, readOnly } = Astro.locals;
 const current = normalizePath(Astro.url.pathname);
-const nav = SECTIONS.filter((s) => !s.hidden && functions.has(s.requires));
+const nav = SECTIONS.filter((s) => !s.hidden && canAccessSection(s, functions));
 const showDeveloper = functions.has('dezvoltator.panou');
 const initials = profile?.display_name
   .trim()
@@ -32,6 +32,8 @@ const sectionIcons = {
   '/cateheza-copii': Baby,
   '/cateheza-adulti': BookOpen,
   '/pomelnic': HeartHandshake,
+  '/grupuri': UsersRound,
+  '/utilizatori': UserCog,
 } as const;
 const grantedCount = [...functions].filter((key) => {
   const kind = getFunction(key)?.kind;

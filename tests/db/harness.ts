@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
@@ -34,12 +35,22 @@ export async function createTestDatabase(): Promise<PGlite> {
   return db;
 }
 
+/** Index de căutare fictiv (în aplicație: HMAC cu cheia Workerului). */
+export function lookup(value: string): string {
+  return createHash('sha256').update(value.normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase()).digest('hex');
+}
+
+/** Valoare în formatul criptat `pd1.` (conținut fictiv, reversibil doar în teste). */
+export function seal(value: string): string {
+  return `pd1.${Buffer.from(value).toString('base64url')}.dGVzdA`;
+}
+
 /** Creează un profil legat de un cont tehnic de autentificare; întoarce ID-ul profilului. */
 export async function createUser(db: PGlite, displayName: string): Promise<string> {
   const { rows } = await db.query<{ id: string }>(
     `with u as (insert into auth.users default values returning id)
-     insert into public.profiles (display_name, auth_user_id) select $1, id from u returning id`,
-    [displayName],
+     insert into public.profiles (display_name, display_name_lookup, auth_user_id) select $1, $2, id from u returning id`,
+    [displayName, lookup(displayName)],
   );
   return rows[0].id;
 }

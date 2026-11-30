@@ -1,0 +1,33 @@
+---
+import AppLayout from '../../layouts/AppLayout.astro';
+import SectionHeading from '../../components/SectionHeading.astro';
+import CreateUsersPanel from '../../components/developer/CreateUsersPanel.astro';
+import FamilyAdminsPanel from '../../components/users/FamilyAdminsPanel.astro';
+import ApprovalsPanel from '../../components/users/ApprovalsPanel.astro';
+import DeletionRequestsPanel from '../../components/users/DeletionRequestsPanel.astro';
+import '../../styles/developer.css';
+
+// Accesul la pagină este verificat în middleware (oricare dintre funcțiile secțiunii); fiecare panou are funcția lui,
+// iar regulile sunt aplicate în baza de date.
+const { functions } = Astro.locals;
+const showCreate = functions.has('utilizatori.invitare') || functions.has('utilizatori.creare_manuala');
+---
+
+<AppLayout title="Utilizatori">
+  <div class="users-page">
+    <header>
+      <SectionHeading title="Utilizatori" icon="user" />
+      <p class="muted">Conturi noi, drepturi de administrare a familiei, aprobări pentru grupuri și cereri de ștergere.</p>
+    </header>
+    {showCreate && <CreateUsersPanel />}
+    {functions.has('familie.acordare') && <FamilyAdminsPanel />}
+    {functions.has('grupuri.aprobare') && <ApprovalsPanel />}
+    {functions.has('utilizatori.stergere') && <DeletionRequestsPanel />}
+  </div>
+</AppLayout>
+
+<style>
+  .users-page { display: grid; gap: 1.25rem; }
+  header :global(.section-heading) { justify-content: flex-start; margin-bottom: 0.25rem; }
+  header p { margin: 0; }
+</style>

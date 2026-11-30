@@ -1,0 +1,67 @@
+---
+const { supabase, readOnly, personalData } = Astro.locals;
+const result = readOnly || !personalData ? null : await supabase.rpc('personal_data_legacy_rows', { p_limit: 200 });
+if (result?.error) console.error('Starea criptării nu a putut fi încărcată', { code: result.error.code });
+const pending = (result?.data ?? []) as { source: string }[];
+const pendingProfiles = pending.filter((row) => row.source === 'profil').length;
+const pendingInvitations = pending.length - pendingProfiles;
+---
+
+<section class="card dev-block" aria-labelledby="titlu-date-personale" data-personal-data>
+  <h2 id="titlu-date-personale">Date personale</h2>
+  <p class="muted">
+    Numele vizual, e-mailul, telefonul și numele grupurilor se stochează criptat (AES-256-GCM) cu cheia
+    <code>PERSONAL_DATA_ENCRYPTION_KEY</code> din secretele Workerului; baza de date păstrează doar textul cifrat și un index
+    HMAC pentru autentificare și unicitate. Fără cheie, datele nu pot fi citite nici din backupuri.
+  </p>
+
+  {!personalData && (
+    <p class="alert alert-error dev-feedback" role="alert">
+      <code>PERSONAL_DATA_ENCRYPTION_KEY</code> nu este configurată. Autentificarea cu nume, e-mail sau telefon, crearea
+      conturilor și invitațiile sunt oprite până la configurare.
+    </p>
+  )}
+  {result?.error && <p class="alert alert-error dev-feedback" role="alert">Starea nu a putut fi încărcată.</p>}
+  {personalData && !result?.error && !readOnly && (
+    pending.length === 0 ? (
+      <p class="alert alert-success dev-feedback" role="status">Toate datele personale sunt criptate.</p>
+    ) : (
+      <p class="alert dev-feedback" role="status">
+        Rânduri necriptate: {pendingProfiles}{pendingProfiles === 200 ? '+' : ''} profiluri, {pendingInvitations} invitații.
+        Până la criptare, crearea conturilor și invitațiile sunt oprite, iar aceste conturi se pot autentifica doar cu ID-ul contului.
+      </p>
+    )
+  )}
+  <p class="alert dev-feedback" role="status" aria-live="polite" hidden data-feedback></p>
+  <button type="button" class="btn btn-primary" data-seal disabled={readOnly || !personalData || pending.length === 0}>
+    Criptează datele existente
+  </button>
+  <p class="muted dev-note">
+    Păstrați cheia stabilă și faceți-i backup separat: pierderea sau schimbarea ei fără recriptare face datele
+    imposibil de citit. Folosiți chei diferite pentru staging și producție.
+  </p>
+</section>
+
+<script>
+  import { postJson } from '../../lib/client/post-json';
+
+  const root = document.querySelector<HTMLElement>('[data-personal-data]');
+  const button = root?.querySelector<HTMLButtonElement>('[data-seal]');
+  const feedback = root?.querySelector<HTMLElement>('[data-feedback]');
+  button?.addEventListener('click', async () => {
+    button.disabled = true;
+    const result = await postJson('/api/developer/criptare-date', {});
+    if (!feedback) return;
+    feedback.hidden = false;
+    if (!result.ok) {
+      feedback.textContent = result.error;
+      feedback.classList.add('alert-error');
+      button.disabled = false;
+      return;
+    }
+    const conflicts = (result.data.conflicts as number[] | undefined) ?? [];
+    feedback.textContent = `Criptate: ${String(result.data.profiles)} profiluri, ${String(result.data.invitations)} invitații.`
+      + (conflicts.length ? ` Conflicte de nume/e-mail/telefon (după normalizare) la conturile: ${conflicts.join(', ')}; corectați-le în SQL și reluați.` : '');
+    if (!conflicts.length) setTimeout(() => window.location.reload(), 2000);
+  });
+</script>

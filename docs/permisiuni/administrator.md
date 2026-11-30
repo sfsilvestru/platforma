@@ -16,10 +16,15 @@ Toate funcțiile de [preot](preot.md), plus implicit toate funcțiile de moderar
 | `utilizatori.creare_manuala` | Creare manuală de conturi | activ |
 | `utilizatori.invitare` | Invitare utilizatori prin e-mail | activ |
 | `privilegii.delegare_moderare` | Delegare funcții de moderare către enoriași | planificat |
+| `familie.administrare` | Administrare familie (fără efect pentru preoți: familiile se creează de enoriași) | activ |
+| `familie.acordare` | Acordarea dreptului de administrare a familiei | activ |
+| `grupuri.aprobare` | Aprobare grupuri sociale, cote de membri și adăugări | activ |
+| `utilizatori.stergere` | Procesarea cererilor de ștergere a conturilor (doar enoriași) | activ |
 
 ## Note
 
-- Vede lista tuturor utilizatorilor.
+- Vede lista tuturor utilizatorilor și toate invitațiile.
+- Pagina `/utilizatori`: invitații și conturi noi, administratori de familie, aprobări pentru grupuri, cereri de ștergere.
 - Poate acorda și retrage funcții de **moderare** doar enoriașilor (nu preoților și nu sieși).
 - Nu are acces la funcțiile de dezvoltare și nu poate schimba roluri sau titluri.
 - Dacă developerul dezactivează global o funcție, administratorul nu o mai are.

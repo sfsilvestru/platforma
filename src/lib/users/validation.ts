@@ -52,6 +52,26 @@ export function parseRole(raw: unknown): Validation<UserRole> {
   return ROLES.includes(raw as UserRole) ? { ok: true, value: raw as UserRole } : { ok: false, error: 'Rol invalid.' };
 }
 
+export function parseGroupName(raw: unknown): Validation<string> {
+  const value = typeof raw === 'string' ? raw.trim().replace(/\s+/g, ' ') : '';
+  if (value.length < 2 || value.length > 80 || !/\p{L}/u.test(value)) {
+    return { ok: false, error: 'Numele grupului trebuie să aibă între 2 și 80 de caractere și să conțină litere.' };
+  }
+  return { ok: true, value };
+}
+
+export function parseAccountId(raw: unknown): Validation<number> {
+  const value = typeof raw === 'number' ? String(raw) : typeof raw === 'string' ? raw.trim() : '';
+  return /^[1-9]\d{5,7}$/.test(value) ? { ok: true, value: Number(value) } : { ok: false, error: 'ID-ul contului nu este valid.' };
+}
+
+export function parseQuota(raw: unknown, min: number, max: number): Validation<number> {
+  const value = typeof raw === 'number' ? raw : typeof raw === 'string' && /^\d{1,2}$/.test(raw.trim()) ? Number(raw) : NaN;
+  return Number.isInteger(value) && value >= min && value <= max
+    ? { ok: true, value }
+    : { ok: false, error: `Numărul de membri trebuie să fie între ${min} și ${max}.` };
+}
+
 export interface NewUserInput {
   displayName: string;
   email: string | null;

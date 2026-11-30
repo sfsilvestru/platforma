@@ -1,0 +1,85 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { APIRoute } from 'astro';
+import { createPersonalDataCipher, isSealed } from '../src/lib/personal-data/cipher';
+
+vi.mock('../src/lib/supabase/server', () => ({ createSupabaseAdminClient: vi.fn() }));
+
+const { POST: createUser } = await import('../src/pages/api/utilizatori/creare');
+const { POST: groupAction } = await import('../src/pages/api/grupuri/index');
+const { GET: exportData } = await import('../src/pages/api/cont/export');
+
+// Cheie fictivă, doar pentru teste.
+const cipher = createPersonalDataCipher(Buffer.alloc(32, 3).toString('base64'));
+type Context = Parameters<NonNullable<APIRoute>>[0];
+
+function jsonContext(path: string, body: unknown, locals: Record<string, unknown>): Context {
+  const url = new URL(`http://localhost:8787${path}`);
+  const request = new Request(url, {
+    method: 'POST',
+    headers: { Origin: url.origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  return { request, url, locals } as unknown as Context;
+}
+
+describe('endpointuri cu date personale', () => {
+  it('crearea manuală trimite în baza de date doar valori criptate și indexuri', async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: [{ profile_id: 'p1', account_id: 100010 }], error: null });
+    const ensureAccount = vi.fn().mockResolvedValue(undefined);
+    const response = await createUser(jsonContext('/api/utilizatori/creare', {
+      displayName: 'Ion Test', email: 'Ion@Example.test', phone: '0722 123 456', role: 'enorias', password: 'parolabuna1',
+    }, { supabase: { rpc }, auth: { ensureAccount }, personalData: cipher }));
+
+    expect(response.status).toBe(200);
+    const [name, params] = rpc.mock.calls[0] as [string, Record<string, string>];
+    expect(name).toBe('create_profile');
+    expect(JSON.stringify(params)).not.toMatch(/Ion|example|722/i);
+    expect(isSealed(params.p_display_name)).toBe(true);
+    expect(await cipher.open('email', params.p_email)).toBe('ion@example.test');
+    expect(await cipher.open('phone', params.p_phone)).toBe('+40722123456');
+    expect(params.p_email_lookup).toBe(await cipher.lookup('email', 'ion@example.test'));
+    expect(ensureAccount).toHaveBeenCalledWith('p1', 'parolabuna1', null);
+  });
+
+  it('fără cheie de criptare nu se salvează nimic', async () => {
+    const rpc = vi.fn();
+    const response = await createUser(jsonContext('/api/utilizatori/creare', {
+      displayName: 'Ion Test', role: 'enorias', password: 'parolabuna1',
+    }, { supabase: { rpc }, personalData: null }));
+    expect(response.status).toBe(503);
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it('numele grupului se criptează, iar ID-ul contului se validează', async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: 'g1', error: null });
+    const locals = { supabase: { rpc }, personalData: cipher };
+    expect((await groupAction(jsonContext('/api/grupuri', { action: 'creeaza-familie', name: 'Familia Test', quota: '2' }, locals))).status).toBe(200);
+    const [name, params] = rpc.mock.calls[0] as [string, { p_name: string; p_requested_quota: number }];
+    expect(name).toBe('create_family_group');
+    expect(await cipher.open('group_name', params.p_name)).toBe('Familia Test');
+    expect(params.p_requested_quota).toBe(2);
+
+    const invalid = await groupAction(jsonContext('/api/grupuri', { action: 'invita', groupId: '00000000-0000-4000-8000-000000000000', accountId: '12' }, locals));
+    expect(invalid.status).toBe(400);
+    expect(rpc).toHaveBeenCalledTimes(1);
+  });
+
+  it('exportul decriptează datele pentru persoana vizată', async () => {
+    const profileId = '00000000-0000-4000-8000-000000000001';
+    const rpc = vi.fn().mockResolvedValue({
+      data: {
+        profil: { id_cont: 100011, nume_vizual: await cipher.seal('display_name', 'Ana Test'), email: null, telefon: null },
+        grupuri: [{ nume: await cipher.seal('group_name', 'Familia Ana') }],
+      },
+      error: null,
+    });
+    const url = new URL('http://localhost:8787/api/cont/export');
+    const response = await exportData({ url, locals: { supabase: { rpc }, personalData: cipher, profile: { id: profileId } } } as unknown as Context);
+
+    expect(rpc).toHaveBeenCalledWith('personal_data_export', { p_profile: profileId });
+    expect(response.headers.get('Content-Disposition')).toContain('date-personale-100011.json');
+    const body = await response.json() as { profil: { nume_vizual: string }; grupuri: { nume: string }[] };
+    expect(body.profil.nume_vizual).toBe('Ana Test');
+    expect(body.grupuri[0].nume).toBe('Familia Ana');
+  });
+});

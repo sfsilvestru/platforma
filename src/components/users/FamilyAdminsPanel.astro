@@ -1,0 +1,87 @@
+---
+import { revealRows } from '../../lib/personal-data/cipher';
+
+const { supabase, readOnly, personalData } = Astro.locals;
+const result = readOnly ? null : await supabase.rpc('family_admins_list');
+if (result?.error) console.error('Lista administratorilor de familie nu a putut fi încărcată', { code: result.error.code });
+const admins = await revealRows(
+  personalData,
+  (result?.data ?? []) as { profile_id: string; display_name: string; account_id: number; granted_at: string; has_family: boolean }[],
+  'display_name',
+  'display_name',
+  { sort: true },
+);
+---
+
+<section class="card dev-block" aria-labelledby="titlu-admin-familie" data-family-admins>
+  <h2 id="titlu-admin-familie">Administratori de familie</h2>
+  <p class="muted">
+    Un enoriaș cu acest drept își poate crea familia, poate adăuga membri cu cont (cu acordul lor) și poate crea conturi noi
+    în limita aprobată de un administrator. Identificați enoriașul după ID-ul contului.
+  </p>
+  <p class="alert dev-feedback" role="status" aria-live="polite" hidden data-feedback></p>
+  <form class="inline" data-grant novalidate>
+    <div class="field">
+      <label for="admin-familie-cont">ID cont enoriaș</label>
+      <input class="input" id="admin-familie-cont" name="accountId" inputmode="numeric" pattern="[0-9]{6,8}" required autocomplete="off" disabled={readOnly} />
+    </div>
+    <button type="submit" class="btn btn-primary" disabled={readOnly}>Acordă dreptul</button>
+  </form>
+
+  {admins.length === 0 ? (
+    <p class="muted">{readOnly ? 'Indisponibil în modul doar citire.' : 'Niciun enoriaș nu are încă acest drept.'}</p>
+  ) : (
+    <div class="dev-table-wrap">
+      <table class="dev-table">
+        <thead>
+          <tr><th scope="col">Enoriaș</th><th scope="col">Familie</th><th scope="col"><span class="sr-only">Acțiuni</span></th></tr>
+        </thead>
+        <tbody>
+          {admins.map((admin) => (
+            <tr>
+              <th scope="row">{admin.display_name} <span class="muted">· ID {admin.account_id}</span></th>
+              <td>{admin.has_family ? 'creată' : 'necreată'}</td>
+              <td><button type="button" class="btn small-btn" data-revoke={admin.account_id} disabled={readOnly}>Retrage</button></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )}
+</section>
+
+<style>
+  .inline { display: flex; flex-wrap: wrap; align-items: end; gap: 0.75rem; margin-bottom: 1rem; }
+  .small-btn { min-height: 2.25rem; padding: 0.3rem 0.75rem; font-weight: 500; }
+</style>
+
+<script>
+  import { postJson } from '../../lib/client/post-json';
+
+  const root = document.querySelector<HTMLElement>('[data-family-admins]');
+  const feedback = root?.querySelector<HTMLElement>('[data-feedback]');
+  const show = (message: string, ok: boolean) => {
+    if (!feedback) return;
+    feedback.textContent = message;
+    feedback.classList.toggle('alert-error', !ok);
+    feedback.classList.toggle('alert-success', ok);
+    feedback.hidden = false;
+  };
+  async function save(accountId: string, granted: boolean) {
+    const result = await postJson('/api/utilizatori/administratori-familie', { accountId, granted });
+    if (result.ok) window.location.reload();
+    else show(result.error, false);
+  }
+  root?.querySelector<HTMLFormElement>('[data-grant]')?.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const input = (event.currentTarget as HTMLFormElement).querySelector<HTMLInputElement>('input[name="accountId"]');
+    void save(input?.value.trim() ?? '', true);
+  });
+  for (const button of root?.querySelectorAll<HTMLButtonElement>('[data-revoke]') ?? []) {
+    button.addEventListener('click', () => {
+      if (window.confirm('Retrageți dreptul de administrare a familiei? Familia rămâne, dar nu mai poate fi gestionată.')) {
+        void save(button.dataset.revoke ?? '', false);
+      }
+    });
+  }
+</script>

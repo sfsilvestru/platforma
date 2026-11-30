@@ -4,8 +4,9 @@ import { ROLE_LABELS } from '../../lib/permissions/profile';
 import { INVITATION_VALID_DAYS } from '../../lib/users/invitation';
 import { MIN_PASSWORD_LENGTH } from '../../lib/users/validation';
 import { integrationIsComplete, loadIntegrationConfig } from '../../lib/integrations/config';
+import { revealRows } from '../../lib/personal-data/cipher';
 
-const { supabase, readOnly, functions, profile } = Astro.locals;
+const { supabase, readOnly, functions, profile, personalData } = Astro.locals;
 const canCreate = !readOnly && functions.has('utilizatori.creare_manuala');
 const canInvite = !readOnly && functions.has('utilizatori.invitare');
 const canChooseRole = Boolean(profile?.is_developer);
@@ -39,7 +40,7 @@ const pendingResult = canInvite
       .overrideTypes<PendingInvitation[], { merge: false }>()
   : null;
 if (pendingResult?.error) console.error('Invitațiile nu au putut fi încărcate', { code: pendingResult.error.code });
-const pending = pendingResult?.data ?? [];
+const pending = await revealRows(personalData, pendingResult?.data ?? [], 'email', 'email');
 
 const dateFormat = new Intl.DateTimeFormat('ro-RO', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Bucharest' });
 ---
