@@ -38,6 +38,30 @@
 
 <script>
   const root = document.documentElement;
+  const savedThemeCookie = document.cookie
+    .split('; ')
+    .find((cookie) => cookie.startsWith('tema='))
+    ?.slice('tema='.length);
+
+  function persistTheme(theme: string) {
+    const secure = location.protocol === 'https:' ? '; Secure' : '';
+    document.cookie = `tema=${theme}; Path=/; Max-Age=31536000; SameSite=Lax${secure}`;
+    try {
+      localStorage.setItem('tema', theme);
+    } catch {
+      // Cookie-ul rămâne sursa SSR chiar dacă stocarea locală nu este disponibilă.
+    }
+  }
+
+  if (!savedThemeCookie) {
+    try {
+      const legacyTheme = localStorage.getItem('tema');
+      if (legacyTheme === 'light' || legacyTheme === 'dark') {
+        root.dataset.theme = legacyTheme;
+        persistTheme(legacyTheme);
+      }
+    } catch {}
+  }
 
   function render() {
     const isDark = root.dataset.theme !== 'light';
@@ -53,11 +77,7 @@
     button.addEventListener('click', () => {
       const next = root.dataset.theme === 'light' ? 'dark' : 'light';
       root.dataset.theme = next;
-      try {
-        localStorage.setItem('tema', next);
-      } catch {
-        // Stocarea poate fi indisponibilă (mod privat); tema rămâne doar pentru pagina curentă.
-      }
+      persistTheme(next);
       render();
     });
   }
