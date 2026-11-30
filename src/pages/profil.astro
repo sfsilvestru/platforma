@@ -1,0 +1,167 @@
+---
+import AppLayout from '../layouts/AppLayout.astro';
+import SectionHeading from '../components/SectionHeading.astro';
+
+const { profile, readOnly } = Astro.locals;
+const isParishioner = profile?.role === 'enorias';
+const [optionsResult, assignmentResult, personalInfoResult] = await Promise.all([
+  Astro.locals.supabase.rpc('confession_priest_options'),
+  isParishioner
+    ? Astro.locals.supabase.rpc('confession_my_assignment')
+    : Promise.resolve({ data: [], error: null }),
+  profile
+    ? Astro.locals.supabase
+      .from('profiles')
+      .select('display_name, email, phone, account_id')
+      .eq('id', profile.id)
+      .maybeSingle()
+    : Promise.resolve({ data: null, error: null }),
+]);
+const personalInfo = personalInfoResult.data as {
+  display_name: string;
+  email: string | null;
+  phone: string | null;
+  account_id: number;
+} | null;
+const priests = (optionsResult.data ?? []) as { priest_key: string; display_name: string }[];
+const assignment = ((assignmentResult.data ?? []) as {
+  assigned_priest_key: string | null;
+  assigned_priest_name: string | null;
+  minimum_booking_interval_days: number;
+  upcoming_other_bookings: number;
+}[])[0];
+const feedback = Astro.url.searchParams.get('stare');
+const cancelledRaw = Astro.url.searchParams.get('anulate') ?? '';
+const cancelledCount = /^\d+$/.test(cancelledRaw) ? Number(cancelledRaw) : 0;
+---
+
+<AppLayout title="Profil">
+  <section class="profile-page" aria-labelledby="profile-title">
+    <header class="profile-heading">
+      <p class="eyebrow">Cont personal</p>
+      <SectionHeading id="profile-title" title="Profil" icon="user" />
+    </header>
+
+    {feedback === 'salvat' && (
+      <p class="alert success" role="status">
+        Duhovnicul a fost actualizat.{cancelledCount > 0 && ` Au fost anulate ${cancelledCount} programări viitoare la alți preoți.`}
+      </p>
+    )}
+    {feedback === 'duhovnic-neales' && (
+      <p class="alert" role="status">Alegeți duhovnicul pentru a accesa programatorul de spovedanie.</p>
+    )}
+    {optionsResult.error && <p class="alert alert-error" role="alert">Lista preoților nu este disponibilă momentan.</p>}
+    {assignmentResult.error && <p class="alert alert-error" role="alert">Duhovnicul asignat nu a putut fi încărcat.</p>}
+    {personalInfoResult.error && <p class="alert alert-error" role="alert">Datele personale nu au putut fi încărcate.</p>}
+
+    <section class="personal-info" aria-labelledby="personal-info-title">
+      <SectionHeading id="personal-info-title" level="h2" title="Date personale" icon="user" />
+      <dl class="personal-info-grid">
+        <div><dt>Nume și prenume</dt><dd>{personalInfo?.display_name ?? profile?.display_name ?? 'Necompletat'}</dd></div>
+        <div><dt>Telefon</dt><dd>{personalInfo?.phone ?? 'Necompletat'}</dd></div>
+        <div><dt>E-mail</dt><dd>{personalInfo?.email ?? 'Necompletat'}</dd></div>
+        <div><dt>ID cont</dt><dd>{personalInfo?.account_id ?? profile?.account_id ?? 'Necompletat'}</dd></div>
+      </dl>
+    </section>
+
+    {isParishioner ? (
+      <section class="profile-section" aria-labelledby="spiritual-father-title">
+        <div>
+          <p class="eyebrow">Programări la spovedanie</p>
+          <SectionHeading id="spiritual-father-title" level="h2" title="Duhovnic" icon="shield" />
+          <p class="muted">
+            {assignment?.assigned_priest_name
+              ? `Duhovnicul asignat: ${assignment.assigned_priest_name}.`
+              : 'Duhovnicul va fi asignat la prima programare sau îl puteți alege aici.'}
+          </p>
+          <p class="muted">Schimbarea duhovnicului anulează programările viitoare la ceilalți preoți.</p>
+        </div>
+
+        {assignment && assignment.upcoming_other_bookings > 0 && (
+          <p class="alert alert-error" role="status" data-other-bookings-warning>
+            Există {assignment.upcoming_other_bookings} programări viitoare la alți preoți. Salvarea alegerii le va anula.
+          </p>
+        )}
+
+        {!readOnly && !optionsResult.error && !assignmentResult.error && (
+          <form
+            class="priest-form"
+            method="post"
+            action="/api/profil/duhovnic"
+            data-priest-form
+            data-assigned-priest={assignment?.assigned_priest_key ?? ''}
+            data-other-bookings={assignment?.upcoming_other_bookings ?? 0}
+          >
+            <label class="field" for="duhovnic">
+              <span>Alegeți duhovnicul</span>
+              <select class="input" id="duhovnic" name="duhovnic" required data-priest-select>
+                <option value="" disabled selected={!assignment?.assigned_priest_key}>Alegeți un preot</option>
+                {priests.map((priest) => (
+                  <option value={priest.priest_key} selected={assignment?.assigned_priest_key === priest.priest_key}>
+                    {priest.display_name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button class="btn btn-primary" type="submit" data-save-priest>
+              {assignment?.assigned_priest_key ? 'Schimbați duhovnicul' : 'Alegeți duhovnicul'}
+            </button>
+          </form>
+        )}
+        {readOnly && <p class="muted">Modificarea profilului nu este disponibilă în modul doar citire.</p>}
+        {optionsResult.error && <p class="muted">Încercați să reîncărcați pagina.</p>}
+        {assignment?.assigned_priest_key && <a class="program-link" href="/spovedanie">← Programator spovedanie</a>}
+      </section>
+    ) : (
+      <p class="muted">Alegerea duhovnicului este disponibilă conturilor de enoriaș.</p>
+    )}
+  </section>
+</AppLayout>
+
+<script>
+  const form = document.querySelector<HTMLFormElement>('[data-priest-form]');
+  const select = form?.querySelector<HTMLSelectElement>('[data-priest-select]');
+  const submit = form?.querySelector<HTMLButtonElement>('[data-save-priest]');
+
+  if (form && select && submit) {
+    const assignedPriest = form.dataset.assignedPriest ?? '';
+    const otherBookings = Number(form.dataset.otherBookings) || 0;
+    const updateSubmit = () => {
+      submit.disabled = !select.value || (select.value === assignedPriest && otherBookings === 0);
+    };
+
+    select.addEventListener('change', updateSubmit);
+    form.addEventListener('submit', (event) => {
+      const changingPriest = select.value !== assignedPriest;
+      if (!changingPriest && otherBookings === 0) return;
+      const warning = otherBookings > 0
+        ? `Confirmarea va asigna noul duhovnic și va anula ${otherBookings} programări viitoare la alți preoți. Continuați?`
+        : changingPriest && assignedPriest
+          ? 'Schimbarea duhovnicului va actualiza profilul. Doriți să continuați?'
+          : 'Duhovnicul ales va deveni asignat profilului. Doriți să continuați?';
+      if (!window.confirm(warning)) event.preventDefault();
+    });
+    updateSubmit();
+  }
+</script>
+
+<style>
+  .profile-page { width: min(100%, 54rem); margin-inline: auto; padding: 1.5rem 1rem 3rem; }
+  .profile-heading { margin-bottom: 1.5rem; text-align: center; }
+  .profile-heading h1 { margin: 0; color: var(--accent-strong); font-size: 1.8rem; }
+  .profile-info { display: grid; gap: 1rem; }
+  .personal-info { max-width: 38rem; width: 100%; margin-inline: auto; padding-block: 0 1.25rem; border-bottom: 1px solid var(--border); }
+  .personal-info-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.85rem 1.5rem; margin: 0; }
+  .personal-info-grid > div { min-width: 0; }
+  .personal-info-grid dt { color: var(--text-muted); font-size: 0.78rem; }
+  .personal-info-grid dd { margin: 0.15rem 0 0; overflow-wrap: anywhere; color: var(--text); font-weight: 600; }
+  .profile-section { display: grid; gap: 1rem; max-width: 38rem; padding-block: 1.25rem; border-top: 1px solid var(--border); }
+  .profile-section h2 { margin: 0; font-size: 1.2rem; }
+  .profile-section p { margin-block: 0.4rem 0; }
+  .priest-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 0.75rem; }
+  .priest-form .field { display: grid; gap: 0.35rem; }
+  @media (max-width: 540px) {
+    .priest-form { grid-template-columns: 1fr; }
+    .personal-info-grid { grid-template-columns: 1fr; gap: 0.65rem; }
+  }
+</style>

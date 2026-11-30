@@ -17,12 +17,14 @@ Platformă web privată pentru comunitatea Parohiei Sfântul Silvestru din Bucur
 | Creare manuală de conturi și invitații prin e-mail (Brevo) | gata, netestată cu Brevo real |
 | Configurări OAuth, Brevo, Cloudinary și R2 în panoul developer, secrete criptate în DB | gata; necesită cheia master Worker; conexiunile OAuth și foto rămân de integrat |
 | Avizier (structura paginii: anunțuri stânga, program liturgic dreapta) | doar structura |
-| Programator spovedanie: rezervări și editor pe preot, locuri cu identitate privată, delegare limitată | gata; blocajele liturgice se introduc manual până la integrarea programului liturgic |
+| Programator spovedanie: grilă săptămânală, sloturi individuale grupate sub sesiuni, rezervare atomică și ocupare live | gata; asignare de un singur duhovnic per enoriaș, schimbare din profil cu anularea rezervărilor viitoare la alți preoți; interval minim configurabil per preot (implicit 5 zile); polling 2s cu locuri libere / 60s după rezervare sau când toate sunt ocupate, cu pauză după 15s desktop sau 20s mobil fără activitate |
 | Cateheza copii/adulți, Formulare pomelnic | pagini de așteptare |
 | Autentificare Google/Facebook | provider-ele se configurează și se afișează din DB; fluxul OAuth este planificat |
 | Editor program liturgic (calendar ortodox, import din fotografie) | planificat |
 
 Programul titularului se asociază cu profilul activ de preot al cărui nume vizual corespunde numelui afișat (prefixul „Pr.” este opțional). Până la implementarea programului liturgic, blocajele de slujbă se introduc manual în fiecare calendar de spovedanie; nu există încă o sursă comună din care să fie sincronizate.
+
+Un enoriaș este asignat unui singur duhovnic: asignarea se face la prima rezervare sau din profil și poate fi schimbată cu confirmare. Schimbarea anulează programările viitoare la ceilalți preoți. Fiecare preot configurează intervalul minim dintre programările enoriașilor asignați lui, între 1 și 365 de zile calendaristice (implicit 5); schimbarea sau anularea unei programări eliberează intervalul respectiv.
 
 Lista completă a funcțiilor și a stării lor: [docs/permisiuni/functii.md](docs/permisiuni/functii.md).
 

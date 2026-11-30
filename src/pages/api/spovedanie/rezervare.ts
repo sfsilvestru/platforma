@@ -14,7 +14,7 @@ function back(url: URL, priest: string, date: string, status: string): Response 
   if (PRIEST_KEYS.has(priest)) target.searchParams.set('preot', priest);
   if (DATE_RE.test(date)) target.searchParams.set('de_la', date);
   target.searchParams.set('stare', status);
-  return Response.redirect(target, 303);
+  return new Response(null, { status: 303, headers: { Location: target.toString() } });
 }
 
 export const POST: APIRoute = async ({ request, url, locals }) => {
@@ -31,7 +31,11 @@ export const POST: APIRoute = async ({ request, url, locals }) => {
   }
 
   let result: { error: { code?: string } | null };
-  if (action === 'rezervare') {
+  if (action === 'rezervare-interval') {
+    const slot = value(form, 'interval');
+    if (!isUuid(slot)) return jsonResponse({ error: 'Interval invalid.' }, 400);
+    result = await locals.supabase.rpc('book_first_confession_seat', { p_slot: slot });
+  } else if (action === 'rezervare') {
     const slot = value(form, 'interval');
     const seat = Number(value(form, 'loc'));
     if (!isUuid(slot) || !Number.isInteger(seat) || seat < 1 || seat > 50) {
@@ -50,10 +54,20 @@ export const POST: APIRoute = async ({ request, url, locals }) => {
   }
 
   if (result.error) {
-    if (result.error.code === '23505' || result.error.code === '23P01') {
-      return jsonResponse({ error: 'Locul nu mai este disponibil.' }, 409);
+    if (result.error.code === '23514') {
+      const message = 'Rezervarea trebuie făcută la duhovnicul ales și trebuie să respecte intervalul minim.';
+      if (request.headers.get('Accept')?.includes('text/html')) return back(url, priest, date, 'regula');
+      return jsonResponse({ error: message }, 409);
     }
+    if (result.error.code === '23505' || result.error.code === '23P01') {
+      if (request.headers.get('Accept')?.includes('text/html')) return back(url, priest, date, 'ocupat');
+      return jsonResponse({ error: 'Intervalul nu mai are locuri disponibile.' }, 409);
+    }
+    if (request.headers.get('Accept')?.includes('text/html')) return back(url, priest, date, 'eroare');
     return rpcErrorResponse(result.error);
   }
-  return back(url, priest, date, action === 'rezervare' ? 'rezervare' : 'anulare');
+  if (request.headers.get('Accept')?.includes('application/json')) {
+    return jsonResponse({ ok: true, message: action === 'anulare' ? 'Programarea a fost anulată.' : 'Locul a fost rezervat.' });
+  }
+  return back(url, priest, date, action === 'anulare' ? 'anulare' : 'rezervare');
 };

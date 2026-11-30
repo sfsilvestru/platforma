@@ -4,6 +4,7 @@
   color-scheme: dark;
   --bg: #140e0b;
   --bg-ornament: #1c140f;
+  --gutter: #0b0705;
   --surface: #211812;
   --surface-2: #2b1f17;
   --border: #45311f;
@@ -26,6 +27,7 @@
   color-scheme: light;
   --bg: #f7f1e1;
   --bg-ornament: #efe5cb;
+  --gutter: #e6dac3;
   --surface: #fffcf3;
   --surface-2: #f6edd6;
   --border: #dcc9a0;
@@ -51,6 +53,8 @@
 }
 
 html {
+  min-height: 100%;
+  overflow-y: auto;
   font-size: 100%;
   -webkit-text-size-adjust: 100%;
 }
@@ -60,9 +64,8 @@ body {
   flex-direction: column;
   margin: 0;
   min-height: 100vh;
-  background:
-    radial-gradient(circle at 50% -20%, var(--bg-ornament), transparent 60%),
-    var(--bg);
+  min-height: 100dvh;
+  background: var(--gutter);
   color: var(--text);
   font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', sans-serif;
   line-height: 1.55;

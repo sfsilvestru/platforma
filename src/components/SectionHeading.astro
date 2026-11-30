@@ -1,0 +1,57 @@
+---
+import {
+  Baby, BookOpen, CalendarDays, HeartHandshake, KeyRound, Newspaper,
+  Settings2, ShieldCheck, UserRound,
+} from '@lucide/astro';
+
+interface Props {
+  title: string;
+  icon: 'baby' | 'book' | 'calendar' | 'heart' | 'key' | 'news' | 'settings' | 'shield' | 'user';
+  level?: 'h1' | 'h2';
+  id?: string;
+}
+
+const { title, icon, level = 'h1', id } = Astro.props;
+const icons = {
+  baby: Baby,
+  book: BookOpen,
+  calendar: CalendarDays,
+  heart: HeartHandshake,
+  key: KeyRound,
+  news: Newspaper,
+  settings: Settings2,
+  shield: ShieldCheck,
+  user: UserRound,
+};
+const Icon = icons[icon];
+---
+
+{level === 'h1' ? (
+  <h1 id={id} class="section-heading section-heading-primary">
+    <Icon class="section-heading-icon" size={27} stroke-width={1.7} aria-hidden="true" />
+    <span>{title}</span>
+  </h1>
+) : (
+  <h2 id={id} class="section-heading section-heading-secondary">
+    <Icon class="section-heading-icon" size={21} stroke-width={1.8} aria-hidden="true" />
+    <span>{title}</span>
+  </h2>
+)}
+
+<style>
+  .section-heading {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.6rem;
+    color: var(--accent-strong);
+    text-align: center;
+  }
+  .section-heading-primary { margin: 0; font-size: 1.8rem; }
+  .section-heading-secondary { margin: 0 0 1rem; font-size: 1.2rem; }
+  .section-heading-icon { flex: 0 0 auto; color: var(--accent); }
+  @media (max-width: 36rem) {
+    .section-heading-primary { font-size: 1.5rem; }
+    .section-heading-icon { width: 1.35rem; height: 1.35rem; }
+  }
+</style>
