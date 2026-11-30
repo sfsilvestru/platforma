@@ -1,8 +1,5 @@
 import type { APIRoute } from 'astro';
-import { APP_CONFIG_ENCRYPTION_KEY } from 'astro:env/server';
-import { emailConfigFromValues, sendEmail } from '../../../lib/email/brevo';
 import { isSameOrigin, jsonResponse, personalDataUnavailableResponse, rpcErrorResponse } from '../../../lib/http';
-import { integrationIsComplete, loadIntegrationConfig } from '../../../lib/integrations/config';
 import { sealWithLookup } from '../../../lib/personal-data/cipher';
 import {
   generateInvitationToken,
@@ -13,18 +10,11 @@ import {
 } from '../../../lib/users/invitation';
 import { parseRequiredEmail, parseRole } from '../../../lib/users/validation';
 
-/** Creează o invitație (reguli în `public.create_invitation`) și trimite linkul prin Brevo. */
+/** Creează o invitație (reguli în `public.create_invitation`) și trimite linkul prin serviciul de e-mail. */
 export const POST: APIRoute = async ({ request, url, locals }) => {
   if (!isSameOrigin(request, url)) return jsonResponse({ error: 'Origine invalidă.' }, 403);
   if (!locals.personalData) return personalDataUnavailableResponse();
-
-  const emailValues = await loadIntegrationConfig(locals.supabase, 'email.brevo', APP_CONFIG_ENCRYPTION_KEY)
-    .catch((error: unknown) => {
-      console.error('Configurarea Brevo nu este disponibilă', { message: error instanceof Error ? error.message : 'necunoscut' });
-      return null;
-    });
-  const emailConfig = emailConfigFromValues(emailValues);
-  if (!emailConfig || !integrationIsComplete('email.brevo', emailValues ?? {})) {
+  if (!(await locals.email.isConfigured())) {
     return jsonResponse({ error: 'Trimiterea e-mailurilor nu este configurată sau este dezactivată în consola developer.' }, 503);
   }
 
@@ -48,7 +38,11 @@ export const POST: APIRoute = async ({ request, url, locals }) => {
   if (!invitation) return rpcErrorResponse(null);
 
   try {
-    await sendEmail(emailConfig, { to: email.value, ...invitationEmail(invitationLink(url.origin, token), new Date(invitation.expires_at)) });
+    await locals.email.send({
+      to: email.value,
+      ...invitationEmail(invitationLink(url.origin, token), new Date(invitation.expires_at)),
+      tags: ['invitatie'],
+    });
   } catch (sendError) {
     console.error('Trimiterea invitației a eșuat', { message: sendError instanceof Error ? sendError.message : 'necunoscut' });
     await locals.supabase.rpc('revoke_invitation', { p_invitation: invitation.invitation_id });

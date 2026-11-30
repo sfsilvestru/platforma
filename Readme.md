@@ -15,6 +15,8 @@ Platformă web privată pentru comunitatea Parohiei Sfântul Silvestru din Bucur
 | Roluri, titluri și funcții în baza de date (RLS + RPC) | gata, testat pe PGlite |
 | Consola ascunsă `/admin/developer`, pe taburi: privilegii, creare utilizatori, funcții, integrări | gata |
 | Creare manuală de conturi și invitații prin e-mail (Brevo) | gata, netestată cu Brevo real |
+| Strat de e-mail independent de furnizor (`Astro.locals.email`), adaptor Brevo, șabloane comune, e-mail de test din consolă | gata, netestat cu Brevo real; notificările concrete (ce și când se trimite) rămân de stabilit |
+| Tabul „Ghiduri” în consola developer (ordinea de lucru, Brevo, Cloudflare, Supabase, schimbarea furnizorului de e-mail) | gata |
 | Configurări OAuth, Brevo, Cloudinary și R2 în panoul developer, secrete criptate în DB | gata; necesită cheia master Worker; conexiunile OAuth și foto rămân de integrat |
 | Criptarea datelor personale (nume vizual, e-mail, telefon, nume de grupuri) în Worker, cu index HMAC pentru autentificare și unicitate | gata, testat pe PGlite; necesită `PERSONAL_DATA_ENCRYPTION_KEY` și criptarea datelor existente din consolă |
 | Grupuri Familie și Social: acord al membrilor, cote și aprobări, conturi noi cu sau fără acces propriu, programare la spovedanie în numele membrilor | gata, testat pe PGlite |
@@ -40,6 +42,7 @@ Lista completă a funcțiilor și a stării lor: [docs/permisiuni/functii.md](do
 - **Middleware** ([src/middleware.ts](src/middleware.ts)): validează sesiunea, încarcă profilul (`my_profile()`) și funcțiile utilizatorului (`my_functions()`), protejează rutele și adaugă antete de securitate. Orice rută este privată, cu excepția `/` (autentificare) și `/api/auth/login`.
 - **Securitate**: CSP generat de Astro (hash-uri pentru scripturi/stiluri), verificare de origine pentru formulare și endpointuri, `X-Frame-Options: DENY`, `noindex` în toate mediile.
 - **Integrări**: configurațiile OAuth, Brevo, Cloudinary și R2 sunt gestionate în consola developer, criptate AES-GCM în Supabase. `APP_CONFIG_ENCRYPTION_KEY` rămâne un secret Cloudflare separat pentru fiecare mediu. OAuth-ul și adaptorul de upload foto nu sunt încă implementate; configurarea lor nu activează singură aceste fluxuri.
+- **E-mail** ([src/lib/email/](src/lib/email/service.ts)): toate e-mailurile (invitații, notificări, alte comunicări) se trimit prin `Astro.locals.email` (`EmailService`), cu șabloanele comune din [templates.ts](src/lib/email/templates.ts). Furnizorul este un adaptor al interfeței `EmailProvider` ([provider.ts](src/lib/email/provider.ts)); azi Brevo ([brevo.ts](src/lib/email/brevo.ts)). Se folosește integrarea `email.*` activă salvată cel mai recent, citită pe server (`public.active_email_integration`, doar cu cheia secretă): trimiterea este o acțiune a platformei, autorizată de operația care o declanșează. Pașii pentru alt furnizor sunt în consola developer → **Ghiduri**.
 - **Date personale** ([src/lib/personal-data/cipher.ts](src/lib/personal-data/cipher.ts)): stratul `PersonalDataCipher` criptează în Worker numele vizual, e-mailul, telefonul și numele grupurilor (AES-256-GCM, IV aleator, câmpul ca date asociate, format `pd1.<iv>.<text cifrat>`) și calculează indexuri HMAC-SHA-256 (`*_lookup`) pentru autentificare și unicitate. Cheile sunt derivate HKDF din secretul `PERSONAL_DATA_ENCRYPTION_KEY`; baza de date nu le primește. Funcțiile SQL refuză valorile necriptate (`public.is_sealed_pair`). Paginile decriptează cu `reveal`/`revealRows`; o cheie lipsă sau greșită afișează „[date indisponibile]”, fără erori. Înlocuirea cu un KMS se face doar în acest modul.
 
 ### Roluri, titluri și funcții
@@ -66,7 +69,7 @@ Detalii pe roluri în [docs/permisiuni/](docs/permisiuni/functii.md). Sursa cano
 Din consola developer, tabul **Creare utilizatori** (`/admin/developer?tab=creare`):
 
 - **Manual:** nume vizual și parolă inițială obligatorii (buton de generare), e-mail și telefon opționale, rol de bază. Contul primește imediat ID-ul unic, afișat o singură dată împreună cu parola, pentru a fi comunicate personal.
-- **Invitație:** doar adresa de e-mail (și rolul). Se trimite prin Brevo un link `/invitatie?token=…`, valabil 7 zile și de unică folosință; în baza de date se păstrează doar hash-ul tokenului. Invitatul își alege numele vizual, telefonul (opțional) și parola și este autentificat automat. O invitație nouă pentru aceeași adresă o anulează pe cea veche; invitațiile în așteptare pot fi anulate din consolă. Dacă trimiterea e-mailului eșuează, invitația este anulată automat.
+- **Invitație:** doar adresa de e-mail (și rolul). Se trimite prin serviciul de e-mail (azi Brevo) un link `/invitatie?token=…`, valabil 7 zile și de unică folosință; în baza de date se păstrează doar hash-ul tokenului. Invitatul își alege numele vizual, telefonul (opțional) și parola și este autentificat automat. O invitație nouă pentru aceeași adresă o anulează pe cea veche; invitațiile în așteptare pot fi anulate din consolă. Dacă trimiterea e-mailului eșuează, invitația este anulată automat.
 
 Regulile sunt aplicate în baza de date (`public.create_profile`, `public.create_invitation`): sunt necesare funcțiile `utilizatori.creare_manuala`, respectiv `utilizatori.invitare`, iar rolul de preot poate fi ales doar de developer.
 
@@ -188,7 +191,7 @@ Migrarea [20261201100000_criptare_date_personale.sql](supabase/migrations/202612
 
 - Authentication → Sign In / Providers: **Allow new users to sign up = dezactivat**; providerul Email activ (conturile tehnice sunt create deja confirmate, deci nu se trimit e-mailuri); parolă minim 10 caractere cu litere și cifre.
 - URL Configuration: Site URL = domeniul mediului.
-- E-mailurile Supabase Auth nu se folosesc; invitațiile vor fi trimise prin Brevo de către platformă.
+- E-mailurile Supabase Auth nu se folosesc; e-mailurile sunt trimise de platformă prin serviciul de e-mail (Brevo).
 - Chei API: se folosesc cheile `sb_publishable_…` / `sb_secret_…`.
 
 ## Teste și verificări

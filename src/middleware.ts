@@ -1,8 +1,15 @@
 import type { APIContext } from 'astro';
 import { defineMiddleware } from 'astro:middleware';
-import { DEVELOPER_BYPASS_LOGIN_GUARD, DEVELOPER_PASSWORD, DEVELOPER_USERNAME, PERSONAL_DATA_ENCRYPTION_KEY } from 'astro:env/server';
+import {
+  APP_CONFIG_ENCRYPTION_KEY,
+  DEVELOPER_BYPASS_LOGIN_GUARD,
+  DEVELOPER_PASSWORD,
+  DEVELOPER_USERNAME,
+  PERSONAL_DATA_ENCRYPTION_KEY,
+} from 'astro:env/server';
 import { createSupabaseAdminClient, createSupabaseServerClient } from './lib/supabase/server';
 import { createSupabaseAuthProvider } from './lib/auth/supabase-provider';
+import { createEmailService, loadEmailProvider } from './lib/email/service';
 import { createPersonalDataCipher, reveal, UNAVAILABLE_LABEL, type PersonalDataCipher } from './lib/personal-data/cipher';
 import { DEVELOPER_SESSION_COOKIE, verifyDeveloperSessionToken } from './lib/auth/developer-session';
 import { developerFromEnv } from './lib/auth/login';
@@ -44,6 +51,7 @@ export const onRequest = defineMiddleware(async (context, next) => {
   const auth = createSupabaseAuthProvider(supabase, createSupabaseAdminClient);
   context.locals.supabase = supabase;
   context.locals.auth = auth;
+  context.locals.email = createEmailService(() => loadEmailProvider(createSupabaseAdminClient, APP_CONFIG_ENCRYPTION_KEY));
   context.locals.personalData = personalDataCipher();
   context.locals.profile = null;
   context.locals.functions = new Set();

@@ -57,13 +57,21 @@ Proceduri pas cu pas pentru sarcinile recurente. Regulile generale sunt în [AGE
 
 ## 6. Integrarea unui serviciu extern
 
-Servicii stabilite: Cloudinary (imagini), Cloudflare R2 (fișiere), Workers AI (ex. extragerea programului din fotografie), Brevo (e-mail). Credențialele Cloudinary/R2/Brevo și setările OAuth se gestionează din consola developer și se criptează AES-GCM în DB folosind `APP_CONFIG_ENCRYPTION_KEY` din secretul Workerului.
+Servicii stabilite: Cloudinary (imagini), Cloudflare R2 (fișiere), Workers AI (ex. extragerea programului din fotografie), Brevo (e-mail, prin stratul `src/lib/email/`). Credențialele Cloudinary/R2/Brevo și setările OAuth se gestionează din consola developer și se criptează AES-GCM în DB folosind `APP_CONFIG_ENCRYPTION_KEY` din secretul Workerului. Pașii de înrolare pentru fiecare serviciu se adaugă în consola developer → **Ghiduri** ([src/components/developer/GuidesPanel.astro](src/components/developer/GuidesPanel.astro)).
 
 1. Pentru credențiale de serviciu, folosește seiful din `src/lib/integrations/`; nu adăuga chei de furnizor în env schema sau în tabel în clar. `APP_CONFIG_ENCRYPTION_KEY` rămâne secret Cloudflare. Bindingurile Worker (R2, AI) necesare runtime-ului se declară separat în `wrangler.jsonc`.
 2. Codul integrării stă în `src/lib/<serviciu>/`, cu tratarea erorilor, timeout și un mock pentru teste.
 3. Actualizează CSP în `astro.config.mjs` doar pentru domeniile strict necesare.
 4. Documentează în Readme: variabile, mediu, costuri/limite, comportament la indisponibilitate.
 5. Ieșirea AI este o propunere: se validează structural și se salvează doar după confirmarea unui utilizator cu `program.editare`.
+
+### Trimiterea unui e-mail nou (notificare, confirmare etc.)
+
+1. Stabilește cu utilizatorul ce declanșează mesajul și cine îl primește; operația care îl declanșează (RPC) autorizează acțiunea.
+2. Construiește conținutul cu `renderEmail` din [src/lib/email/templates.ts](src/lib/email/templates.ts): paragrafe în clar (sunt escapate) și, opțional, un link spre platformă. Fără date sensibile în e-mail.
+3. Adresa destinatarului se decriptează pe server (`locals.personalData`), apoi `await locals.email.send({ to, ...mesaj, tags: ['<categorie>'] })`.
+4. Tratează `EmailNotConfiguredError` și `EmailDeliveryError` (`retryable` pentru erori temporare) fără a bloca operația principală, dacă mesajul nu este esențial; nu loga adresa.
+5. Testează cu un `EmailService` fals (vezi [tests/email.test.ts](tests/email.test.ts)).
 
 ## 7. Note de domeniu
 

@@ -1,24 +1,14 @@
 ---
-import { APP_CONFIG_ENCRYPTION_KEY } from 'astro:env/server';
 import { ROLE_LABELS } from '../../lib/permissions/profile';
 import { INVITATION_VALID_DAYS } from '../../lib/users/invitation';
 import { MIN_PASSWORD_LENGTH } from '../../lib/users/validation';
-import { integrationIsComplete, loadIntegrationConfig } from '../../lib/integrations/config';
 import { revealRows } from '../../lib/personal-data/cipher';
 
-const { supabase, readOnly, functions, profile, personalData } = Astro.locals;
+const { supabase, readOnly, functions, profile, personalData, email } = Astro.locals;
 const canCreate = !readOnly && functions.has('utilizatori.creare_manuala');
 const canInvite = !readOnly && functions.has('utilizatori.invitare');
 const canChooseRole = Boolean(profile?.is_developer);
-let emailConfigured = false;
-if (canInvite && APP_CONFIG_ENCRYPTION_KEY) {
-  const emailConfig = await loadIntegrationConfig(supabase, 'email.brevo', APP_CONFIG_ENCRYPTION_KEY)
-    .catch((error: unknown) => {
-      console.error('Configurarea Brevo nu a putut fi verificată', { message: error instanceof Error ? error.message : 'necunoscut' });
-      return null;
-    });
-  emailConfigured = Boolean(emailConfig && integrationIsComplete('email.brevo', emailConfig));
-}
+const emailConfigured = canInvite && (await email.isConfigured());
 
 interface PendingInvitation {
   id: string;
@@ -111,7 +101,7 @@ const dateFormat = new Intl.DateTimeFormat('ro-RO', { dateStyle: 'medium', timeS
     {
       !emailConfigured && (
         <p class="alert alert-error dev-feedback" role="alert">
-          Trimiterea e-mailurilor nu este configurată sau activată. Verificați setările Brevo din consola developer → Integrări.
+          Trimiterea e-mailurilor nu este configurată sau activată. Developerul o configurează în consola developer → Integrări (ghid în tabul „Ghiduri”).
         </p>
       )
     }

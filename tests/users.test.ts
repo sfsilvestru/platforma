@@ -10,7 +10,7 @@ import {
   passwordProblem,
 } from '../src/lib/users/validation';
 import { generateInvitationToken, hashInvitationToken, invitationEmail, invitationLink, isInvitationToken } from '../src/lib/users/invitation';
-import { emailConfigFromValues, sendEmail } from '../src/lib/email/brevo';
+import { brevoConfigFromValues, createBrevoProvider } from '../src/lib/email/brevo';
 import { sectionFor } from '../src/lib/permissions/routes';
 
 describe('validarea utilizatorilor noi', () => {
@@ -79,24 +79,33 @@ describe('invitații', () => {
   });
 });
 
-describe('Brevo', () => {
+describe('adaptor Brevo', () => {
   it('trimite mesajul cu cheia în antet și raportează erorile', async () => {
     const fetchMock = vi.fn(async () => new Response('{}', { status: 201 }));
     const config = { apiKey: 'cheie-test', fromAddress: 'parohie@example.test', fromName: 'Parohie' };
-    await sendEmail(config, { to: 'nou@example.test', subject: 'S', html: '<p>H</p>', text: 'T' }, fetchMock as unknown as typeof fetch);
+    await createBrevoProvider(config, fetchMock as unknown as typeof fetch)
+      .send({ to: 'nou@example.test', subject: 'S', html: '<p>H</p>', text: 'T', tags: ['invitatie'] });
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe('https://api.brevo.com/v3/smtp/email');
     expect((init.headers as Record<string, string>)['api-key']).toBe('cheie-test');
-    expect(JSON.parse(init.body as string)).toMatchObject({ to: [{ email: 'nou@example.test' }], sender: { email: 'parohie@example.test' } });
+    expect(JSON.parse(init.body as string)).toMatchObject({
+      to: [{ email: 'nou@example.test' }],
+      sender: { email: 'parohie@example.test' },
+      tags: ['invitatie'],
+    });
 
     const failing = vi.fn(async () => new Response('{}', { status: 401 }));
-    await expect(sendEmail(config, { to: 'x@example.test', subject: 'S', html: '', text: '' }, failing as unknown as typeof fetch)).rejects.toThrow(/401/);
+    await expect(createBrevoProvider(config, failing as unknown as typeof fetch).send({ to: 'x@example.test', subject: 'S', html: '', text: '' }))
+      .rejects.toMatchObject({ status: 401, retryable: false });
+    const busy = vi.fn(async () => new Response('{}', { status: 429 }));
+    await expect(createBrevoProvider(config, busy as unknown as typeof fetch).send({ to: 'x@example.test', subject: 'S', html: '', text: '' }))
+      .rejects.toMatchObject({ status: 429, retryable: true });
   });
 
   it('construiește configurarea din valorile integrării și refuză câmpurile obligatorii lipsă', () => {
-    expect(emailConfigFromValues(null)).toBeNull();
-    expect(emailConfigFromValues({ apiKey: 'k' })).toBeNull();
-    expect(emailConfigFromValues({ apiKey: 'k', fromAddress: 'a@example.test', fromName: '' }))
+    expect(brevoConfigFromValues(null)).toBeNull();
+    expect(brevoConfigFromValues({ apiKey: 'k' })).toBeNull();
+    expect(brevoConfigFromValues({ apiKey: 'k', fromAddress: 'a@example.test', fromName: '' }))
       .toEqual({ apiKey: 'k', fromAddress: 'a@example.test', fromName: 'Parohia Sfântul Silvestru' });
   });
 });

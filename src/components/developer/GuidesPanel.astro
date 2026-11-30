@@ -1,0 +1,112 @@
+---
+// Ghiduri statice pentru developer. Interfețele serviciilor externe se schimbă: denumirile meniurilor sunt orientative.
+---
+
+<section class="card dev-block guides" aria-labelledby="titlu-ghiduri">
+  <h2 id="titlu-ghiduri">Ghiduri de configurare</h2>
+  <p class="muted intro">
+    Pași pentru înrolarea în serviciile folosite de platformă. Denumirile meniurilor din consolele furnizorilor se pot
+    schimba; verificați documentația lor dacă un pas nu mai corespunde. Nu introduceți niciodată chei sau parole în
+    cod, în chat sau în fișiere versionate.
+  </p>
+
+  <details open>
+    <summary>1. Ordinea de lucru pentru un mediu nou (staging sau producție)</summary>
+    <ol>
+      <li>Proiect Supabase separat pentru mediu (capitolul 4) și Worker Cloudflare cu numele din <code>wrangler.jsonc</code>.</li>
+      <li>Secretele Workerului (capitolul 3): Supabase, <code>APP_CONFIG_ENCRYPTION_KEY</code>, <code>PERSONAL_DATA_ENCRYPTION_KEY</code>, contul developer.</li>
+      <li>Migrările: <code>npm run db:preview:&lt;mediu&gt;</code>, apoi <code>npm run db:push:&lt;mediu&gt;</code>; deploy.</li>
+      <li>Autentificare ca developer → tabul <strong>Date personale</strong> → criptarea datelor existente (dacă există).</li>
+      <li>Brevo (capitolul 2) → tabul <strong>Integrări</strong> → configurare, activare, e-mail de test.</li>
+      <li>Tabul <strong>Utilizatori și privilegii</strong> → asocierea calendarelor de spovedanie cu profilurile preoților.</li>
+    </ol>
+  </details>
+
+  <details>
+    <summary>2. Brevo – e-mailurile platformei (invitații, notificări)</summary>
+    <h3>2.1 Contul</h3>
+    <ol>
+      <li>Creați un cont pe brevo.com cu o adresă a parohiei (nu una personală), cu autentificare în doi pași activată.</li>
+      <li>Planul gratuit permite un număr limitat de e-mailuri pe zi (la redactare: 300); verificați limita curentă înainte de producție.</li>
+      <li>În setările contului, consultați și acceptați acordul de prelucrare a datelor (DPA) al Brevo și notați-l în registrul de prelucrări al parohiei.</li>
+    </ol>
+    <h3>2.2 Domeniul și expeditorul</h3>
+    <ol>
+      <li>„Senders, Domains &amp; Dedicated IPs” → <strong>Domains</strong> → adăugați domeniul parohiei.</li>
+      <li>Adăugați în DNS (de exemplu în Cloudflare → DNS) înregistrările afișate de Brevo: codul de verificare Brevo, DKIM și DMARC (de pornit cu <code>p=none</code>). Dacă domeniul are deja SPF, includeți Brevo conform instrucțiunilor, fără a crea un al doilea SPF.</li>
+      <li>Așteptați verificarea (poate dura până la câteva ore), apoi <strong>Senders</strong> → adăugați expeditorul, de exemplu <code>platforma@domeniul-parohiei</code>, și confirmați-l.</li>
+      <li>Fără domeniu autentificat, mesajele ajung mai des în Spam sau sunt respinse.</li>
+    </ol>
+    <h3>2.3 Cheia API</h3>
+    <ol>
+      <li>„SMTP &amp; API” → <strong>API Keys</strong> → generați o cheie nouă, cu un nume după mediu (ex. <code>platforma-staging</code>). Cheia se afișează o singură dată.</li>
+      <li>Folosiți chei diferite pentru staging și producție, ca să le puteți revoca separat.</li>
+      <li>Dacă în Brevo este activă restricția pe adrese IP autorizate („Authorised IPs”), dezactivați-o pentru cheia API: Workerele Cloudflare nu au adrese IP fixe, iar Brevo ar răspunde cu HTTP 401.</li>
+    </ol>
+    <h3>2.4 Configurarea în platformă</h3>
+    <ol>
+      <li>Tabul <strong>Integrări</strong> → „E-mail prin Brevo”: cheia API, adresa expeditorului validată la pasul 2.2 și numele expeditorului (implicit „Parohia Sfântul Silvestru”).</li>
+      <li>Salvați, bifați <strong>Activată</strong> și trimiteți un e-mail de test. Rezultatul îl vedeți și în Brevo → Transactional → Logs.</li>
+      <li>Valorile se criptează cu <code>APP_CONFIG_ENCRYPTION_KEY</code>; fără această cheie, configurarea nu se poate salva.</li>
+    </ol>
+    <h3>2.5 Bune practici</h3>
+    <ul>
+      <li>Platforma trimite doar mesaje tranzacționale (invitații, notificări legate de cont). Buletine informative sau campanii cer consimțământul separat al destinatarilor și opțiune de dezabonare.</li>
+      <li>Nu puneți în e-mailuri date sensibile (de exemplu detalii despre spovedanie); trimiteți doar un link către platformă.</li>
+      <li>La compromiterea cheii: revocați-o în Brevo, generați alta și salvați-o în Integrări.</li>
+    </ul>
+  </details>
+
+  <details>
+    <summary>3. Cloudflare – secretele Workerului</summary>
+    <ol>
+      <li>Cloudflare → Workers &amp; Pages → Workerul mediului → Settings → <strong>Variables and Secrets</strong>; tipul <strong>Secret</strong> pentru chei și parole.</li>
+      <li>Generați cheile master local cu <code>openssl rand -base64 32</code>, câte una diferită pentru <code>APP_CONFIG_ENCRYPTION_KEY</code> și <code>PERSONAL_DATA_ENCRYPTION_KEY</code>, pe fiecare mediu.</li>
+      <li>Păstrați o copie a cheilor master într-un manager de parole al parohiei: fără ele, configurările și datele personale criptate nu mai pot fi citite.</li>
+      <li>Lista completă a variabilelor: Readme → „Configurare locală”.</li>
+    </ol>
+  </details>
+
+  <details>
+    <summary>4. Supabase – baza de date și autentificarea</summary>
+    <ol>
+      <li>Câte un proiect pentru staging și producție, într-o regiune din Uniunea Europeană (datele includ categorii speciale).</li>
+      <li>Project Settings → API Keys: cheile <code>sb_publishable_…</code> și <code>sb_secret_…</code>, puse ca secrete ale Workerului.</li>
+      <li>Authentication → Sign In / Providers: înscrierea publică dezactivată; providerul Email activ; parolă de minimum 10 caractere, cu litere și cifre.</li>
+      <li>Acceptați acordul de prelucrare a datelor (DPA) din setările organizației și activați autentificarea în doi pași pentru membrii organizației.</li>
+    </ol>
+  </details>
+
+  <details>
+    <summary>5. Schimbarea furnizorului de e-mail</summary>
+    <p>
+      Aplicația trimite e-mailuri doar prin <code>Astro.locals.email</code> (<code>src/lib/email/service.ts</code>); Brevo este un adaptor
+      (<code>src/lib/email/brevo.ts</code>) al interfeței <code>EmailProvider</code>. Pentru alt furnizor:
+    </p>
+    <ol>
+      <li>adaptor nou în <code>src/lib/email/</code>, cu teste;</li>
+      <li>integrare nouă (<code>email.&lt;furnizor&gt;</code>) în <code>INTEGRATIONS</code> și o migrare care o adaugă în <code>integration_configs</code>;</li>
+      <li>intrare în <code>EMAIL_PROVIDERS</code>; configurați-o, activați-o și trimiteți un test, apoi dezactivați Brevo.</li>
+    </ol>
+    <p>Se folosește integrarea de e-mail activă salvată cel mai recent. Actualizați și nota de informare (lista furnizorilor).</p>
+  </details>
+
+  <details>
+    <summary>6. Servicii planificate (Google/Facebook, Cloudinary, R2)</summary>
+    <p>
+      Configurările se pot salva în Integrări, dar fluxurile (autentificare OAuth, încărcarea fotografiilor) nu sunt încă
+      implementate. Ghidurile se completează odată cu implementarea lor.
+    </p>
+  </details>
+</section>
+
+<style>
+  .intro { margin: 0 0 1rem; }
+  .guides details { border: 1px solid var(--border); border-radius: 0.45rem; background: var(--surface); padding: 0.75rem 1rem; }
+  .guides details + details { margin-top: 0.6rem; }
+  .guides summary { cursor: pointer; font-weight: 700; color: var(--accent-strong); }
+  .guides summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+  .guides h3 { margin: 1rem 0 0.4rem; font-size: 1rem; }
+  .guides ol, .guides ul { display: grid; gap: 0.4rem; margin: 0.6rem 0 0; padding-left: 1.3rem; }
+  .guides p { margin: 0.6rem 0 0; }
+</style>
