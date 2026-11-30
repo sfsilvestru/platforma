@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { PGlite } from '@electric-sql/pglite';
-import { asServer, asUser, createTestDatabase, createUser } from './harness';
+import { asServer, asUser, createTestDatabase, createUser, lookup, seal } from './harness';
 
 let db: PGlite;
 let enorias: string;
@@ -20,25 +20,35 @@ const status = () =>
 beforeEach(async () => {
   db = await createTestDatabase();
   enorias = await createUser(db, 'Enoriaș Test');
-  await db.query(`update public.profiles set email = 'enorias@example.test', phone = '+40700000001' where id = $1`, [enorias]);
+  await db.query(
+    'update public.profiles set email = $2, email_lookup = $3, phone = $4, phone_lookup = $5 where id = $1',
+    [enorias, seal('enorias@example.test'), lookup('enorias@example.test'), seal('+40700000001'), lookup('+40700000001')],
+  );
 });
+
+const ensureDeveloper = (name: string) =>
+  asServer(db, async (tx) =>
+    (await tx.query<{ profile_id: string; auth_user_id: string | null }>('select * from public.ensure_env_developer($1, $2)', [seal(name), lookup(name)])).rows[0],
+  );
 
 describe('resolve_login', () => {
   it('găsește profilul după ID de cont, e-mail, telefon sau nume vizual', async () => {
     const { rows } = await db.query<{ account_id: string }>('select account_id::text from public.profiles where id = $1', [enorias]);
     expect(await resolve('account_id', rows[0].account_id)).toBe(enorias);
-    expect(await resolve('email', 'Enorias@Example.test')).toBe(enorias);
-    expect(await resolve('phone', '+40700000001')).toBe(enorias);
-    expect(await resolve('name', '  enoriaș test ')).toBe(enorias);
-    expect(await resolve('name', 'Altcineva')).toBeNull();
+    expect(await resolve('email', lookup('Enorias@Example.test'))).toBe(enorias);
+    expect(await resolve('phone', lookup('+40700000001'))).toBe(enorias);
+    expect(await resolve('name', lookup('  enoriaș   test '))).toBe(enorias);
+    expect(await resolve('name', lookup('Altcineva'))).toBeNull();
+    // Valoarea în clar nu mai identifică un cont: baza de date compară doar indexul HMAC.
+    expect(await resolve('email', 'enorias@example.test')).toBeNull();
     expect(await resolve('necunoscut', 'x')).toBeNull();
   });
 
   it('ignoră conturile inactive și contul developer din variabile', async () => {
     await db.query('update public.profiles set is_active = false where id = $1', [enorias]);
-    expect(await resolve('name', 'Enoriaș Test')).toBeNull();
-    await asServer(db, (tx) => tx.query(`select * from public.ensure_env_developer('Dev Test')`));
-    expect(await resolve('name', 'Dev Test')).toBeNull();
+    expect(await resolve('name', lookup('Enoriaș Test'))).toBeNull();
+    await ensureDeveloper('Dev Test');
+    expect(await resolve('name', lookup('Dev Test'))).toBeNull();
   });
 
   it('nu poate fi apelată de clienți', async () => {
@@ -50,16 +60,20 @@ describe('resolve_login', () => {
 
 describe('developer din variabile', () => {
   it('creează un singur profil developer, idempotent, și îl redenumește', async () => {
-    const first = await asServer(db, async (tx) => (await tx.query<{ profile_id: string; auth_user_id: string | null }>(`select * from public.ensure_env_developer('Dev Test')`)).rows[0]);
+    const first = await ensureDeveloper('Dev Test');
     expect(first.auth_user_id).toBeNull();
-    const again = await asServer(db, async (tx) => (await tx.query<{ profile_id: string }>(`select * from public.ensure_env_developer('Dev Nou')`)).rows[0]);
+    const again = await ensureDeveloper('Dev Nou');
     expect(again.profile_id).toBe(first.profile_id);
-    const { rows } = await db.query('select display_name, is_developer from public.profiles where is_env_developer');
-    expect(rows).toEqual([{ display_name: 'Dev Nou', is_developer: true }]);
+    const { rows } = await db.query('select display_name, display_name_lookup, is_developer from public.profiles where is_env_developer');
+    expect(rows).toEqual([{ display_name: seal('Dev Nou'), display_name_lookup: lookup('Dev Nou'), is_developer: true }]);
+  });
+
+  it('refuză numele necriptat', async () => {
+    await expect(asServer(db, (tx) => tx.query('select * from public.ensure_env_developer($1, $2)', ['Dev Test', lookup('Dev Test')]))).rejects.toThrow();
   });
 
   it('leagă contul tehnic o singură dată', async () => {
-    const { profile_id } = (await asServer(db, async (tx) => (await tx.query<{ profile_id: string }>(`select * from public.ensure_env_developer('Dev Test')`)).rows[0]));
+    const { profile_id } = await ensureDeveloper('Dev Test');
     const [{ id: authA }] = (await db.query<{ id: string }>('insert into auth.users default values returning id')).rows;
     const [{ id: authB }] = (await db.query<{ id: string }>('insert into auth.users default values returning id')).rows;
     await asServer(db, (tx) => tx.query('select public.link_auth_user($1, $2)', [profile_id, authA]));
@@ -68,7 +82,7 @@ describe('developer din variabile', () => {
   });
 
   it('nu poate fi apelat de clienți', async () => {
-    await expect(asUser(db, enorias, (tx) => tx.query(`select * from public.ensure_env_developer('X Y')`))).rejects.toThrow();
+    await expect(asUser(db, enorias, (tx) => tx.query('select * from public.ensure_env_developer($1, $2)', [seal('X Y'), lookup('X Y')]))).rejects.toThrow();
   });
 });
 

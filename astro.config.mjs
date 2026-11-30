@@ -29,6 +29,7 @@ export default defineConfig({
       SUPABASE_PUBLISHABLE_KEY: envField.string({ context: 'server', access: 'secret' }),
       SUPABASE_SECRET_KEY: envField.string({ context: 'server', access: 'secret' }),
       APP_CONFIG_ENCRYPTION_KEY: envField.string({ context: 'server', access: 'secret', optional: true }),
+      PERSONAL_DATA_ENCRYPTION_KEY: envField.string({ context: 'server', access: 'secret', optional: true }),
       DEVELOPER_USERNAME: envField.string({ context: 'server', access: 'secret', optional: true }),
       DEVELOPER_PASSWORD: envField.string({ context: 'server', access: 'secret', optional: true }),
       DEVELOPER_BYPASS_LOGIN_GUARD: envField.boolean({ context: 'server', access: 'secret', default: false }),

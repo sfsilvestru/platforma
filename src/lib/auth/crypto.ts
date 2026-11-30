@@ -15,8 +15,14 @@ export function ipBucket(raw: string): string {
   return `${ip}::/64`;
 }
 
-export async function clientKey(ip: string): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`login:${ipBucket(ip)}`));
+/**
+ * Cheia de blocare a conexiunii. Cu `keyed` (HMAC cu secretul Workerului) hash-ul nu poate fi inversat prin
+ * încercarea tuturor adreselor IPv4; fără secret se folosește SHA-256 simplu, doar ca rezervă.
+ */
+export async function clientKey(ip: string, keyed?: (data: string) => Promise<string>): Promise<string> {
+  const data = `login:${ipBucket(ip)}`;
+  if (keyed) return keyed(data);
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(data));
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 

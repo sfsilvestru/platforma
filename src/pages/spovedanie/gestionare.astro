@@ -1,6 +1,7 @@
 ---
 import AppLayout from '../../layouts/AppLayout.astro';
 import SectionHeading from '../../components/SectionHeading.astro';
+import { revealRows } from '../../lib/personal-data/cipher';
 
 interface PriestOption {
   priest_key: string;
@@ -83,7 +84,7 @@ const calendarResult = selected
     p_priest_key: selected.priest_key, p_from: startDate, p_until: endDate,
   })
   : { data: [], error: null };
-const calendar = (calendarResult.data ?? []) as CalendarItem[];
+const calendar = await revealRows(Astro.locals.personalData, (calendarResult.data ?? []) as CalendarItem[], 'booked_by', 'display_name');
 const slots = new Map<string, {
   id: string;
   starts_at: string;
@@ -191,8 +192,9 @@ const policyResult = selected?.can_delegate
   ? await Astro.locals.supabase.rpc('confession_priest_booking_policy', { p_priest_key: selected.priest_key })
   : { data: 5, error: null };
 const minimumBookingDays = Number(policyResult.data) || 5;
-const delegates = (delegatesResult.data ?? []) as { profile_id: string; display_name: string; account_id: number }[];
-const candidates = (candidatesResult.data ?? []) as { profile_id: string; display_name: string; account_id: number }[];
+type PersonRow = { profile_id: string; display_name: string; account_id: number };
+const delegates = await revealRows(Astro.locals.personalData, (delegatesResult.data ?? []) as PersonRow[], 'display_name', 'display_name', { sort: true });
+const candidates = await revealRows(Astro.locals.personalData, (candidatesResult.data ?? []) as PersonRow[], 'display_name', 'display_name', { sort: true });
 
 const notices: Record<string, string> = {
   salvat: 'Modificările au fost salvate.',

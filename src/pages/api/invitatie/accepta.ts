@@ -1,5 +1,6 @@
 import type { APIRoute } from 'astro';
 import { AccountError } from '../../../lib/auth/provider';
+import { sealedIdentityParams } from '../../../lib/personal-data/cipher';
 import { createSupabaseAdminClient } from '../../../lib/supabase/server';
 import { hashInvitationToken, isInvitationToken } from '../../../lib/users/invitation';
 import { parseDisplayName, parseOptionalPhone, passwordProblem } from '../../../lib/users/validation';
@@ -21,10 +22,17 @@ export const POST: APIRoute = async ({ request, locals, redirect }) => {
   if (password !== form?.get('confirmare')) return back('confirmare');
 
   const admin = createSupabaseAdminClient();
+  if (!locals.personalData) {
+    console.error('PERSONAL_DATA_ENCRYPTION_KEY lipsește: invitația nu poate fi acceptată.');
+    return back('serviciu');
+  }
+  const identity = await sealedIdentityParams(locals.personalData, { displayName: name.value, phone: phone.value });
   const { data: profileId, error } = await admin.rpc('accept_invitation', {
     p_token_hash: await hashInvitationToken(token),
-    p_display_name: name.value,
-    p_phone: phone.value,
+    p_display_name: identity.p_display_name,
+    p_display_name_lookup: identity.p_display_name_lookup,
+    p_phone: identity.p_phone,
+    p_phone_lookup: identity.p_phone_lookup,
   });
   if (error) {
     if (error.code === '23505') return back('duplicat');

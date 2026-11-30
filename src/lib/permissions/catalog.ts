@@ -28,6 +28,7 @@ export const APP_FUNCTIONS = [
   { key: 'cateheza_copii.vizualizare', title: 'Acces la Cateheza copii', section: 'Cateheza copii', kind: 'baza', status: 'planificat' },
   { key: 'cateheza_adulti.vizualizare', title: 'Acces la Cateheza adulți', section: 'Cateheza adulți', kind: 'baza', status: 'planificat' },
   { key: 'pomelnic.trimitere', title: 'Trimitere formular pomelnic', section: 'Formulare pomelnic', kind: 'baza', status: 'planificat' },
+  { key: 'grupuri_sociale.solicitare', title: 'Solicitare și administrare grupuri sociale', section: 'Grupuri', kind: 'baza', status: 'activ' },
 
   { key: 'avizier.anunturi_gestionare', title: 'Publicare, editare și fixare anunțuri', section: 'Avizier', kind: 'moderare', status: 'planificat' },
   { key: 'program.editare', title: 'Editare program liturgic (manual, calendar, import foto)', section: 'Program liturgic', kind: 'moderare', status: 'planificat' },
@@ -35,9 +36,13 @@ export const APP_FUNCTIONS = [
   { key: 'cateheza.gestionare', title: 'Gestionare conținut cateheze', section: 'Cateheze', kind: 'moderare', status: 'planificat' },
   { key: 'pomelnic.gestionare', title: 'Vizualizare și procesare pomelnice', section: 'Formulare pomelnic', kind: 'moderare', status: 'planificat' },
   { key: 'utilizatori.creare_manuala', title: 'Creare manuală de conturi', section: 'Utilizatori', kind: 'moderare', status: 'activ' },
+  { key: 'familie.administrare', title: 'Administrare familie (membri existenți și conturi noi)', section: 'Grupuri', kind: 'moderare', status: 'activ' },
 
   { key: 'utilizatori.invitare', title: 'Invitare utilizatori prin e-mail', section: 'Utilizatori', kind: 'administrare', status: 'activ' },
   { key: 'privilegii.delegare_moderare', title: 'Delegare funcții de moderare către enoriași', section: 'Privilegii', kind: 'administrare', status: 'planificat' },
+  { key: 'familie.acordare', title: 'Acordarea dreptului de administrare a familiei', section: 'Grupuri', kind: 'administrare', status: 'activ' },
+  { key: 'grupuri.aprobare', title: 'Aprobare grupuri sociale, cote de membri și adăugări', section: 'Grupuri', kind: 'administrare', status: 'activ' },
+  { key: 'utilizatori.stergere', title: 'Procesarea cererilor de ștergere a conturilor', section: 'Utilizatori', kind: 'administrare', status: 'activ' },
 
   { key: 'dezvoltator.panou', title: 'Acces la panoul /admin/developer', section: 'Dezvoltare', kind: 'dezvoltare', status: 'activ' },
   { key: 'dezvoltator.privilegii', title: 'Matrice utilizatori × funcții, rol de bază și titlu de administrator', section: 'Dezvoltare', kind: 'dezvoltare', status: 'activ' },

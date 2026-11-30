@@ -6,6 +6,10 @@ SUPABASE_SECRET_KEY=sb_secret_...
 # Cheie master de 32 octeți Base64 pentru criptarea configurărilor integrărilor din panoul developer.
 # Generare: openssl rand -base64 32. Folosește chei diferite pentru local/staging și producție.
 APP_CONFIG_ENCRYPTION_KEY=
+# Cheie separată (32 octeți Base64) pentru criptarea datelor personale (nume, e-mail, telefon) și indexurile HMAC.
+# Generare: openssl rand -base64 32. Trebuie să fie aceeași ca în Workerul mediului cu care lucrați (staging),
+# altfel datele existente nu pot fi citite. Nu o schimbați fără recriptarea datelor.
+PERSONAL_DATA_ENCRYPTION_KEY=
 # Contul developer (doar prin aceste variabile). Parola: minim 12 caractere, cu litere și cifre.
 DEVELOPER_USERNAME=
 DEVELOPER_PASSWORD=

@@ -18,14 +18,19 @@ Funcții folosite din consolă (implicite pentru developer):
 | --- | --- | --- |
 | `utilizatori.creare_manuala` | Creare manuală de conturi, cu orice rol de bază | activ |
 | `utilizatori.invitare` | Invitare utilizatori prin e-mail, cu orice rol de bază | activ |
+| `utilizatori.stergere` | Ștergerea oricărui cont (în afară de developeri), chiar fără cerere | activ |
+| `grupuri.aprobare` | Aprobare grupuri sociale, cote de membri și adăugări | activ |
+| `familie.acordare` | Acordarea dreptului de administrare a familiei | activ |
 
 ## Consola developer
 
 Instrumentele sunt grupate pe taburi (`/admin/developer?tab=…`):
 
-- **Utilizatori și privilegii** (`privilegii`): matricea utilizatori × funcții, rolul de bază și titlul de administrator;
+- **Utilizatori și privilegii** (`privilegii`): matricea utilizatori × funcții, rolul de bază, titlul de administrator și asocierea calendarelor de spovedanie cu profilurile preoților;
 - **Creare utilizatori** (`creare`): cont creat manual (nume vizual, e-mail, telefon, rol, parolă inițială) sau invitație doar cu e-mailul; lista și anularea invitațiilor în așteptare;
-- **Funcții platformă** (`functii`): activarea/dezactivarea globală a funcțiilor.
+- **Funcții platformă** (`functii`): activarea/dezactivarea globală a funcțiilor;
+- **Integrări** (`integrari`): configurările OAuth, Brevo, Cloudinary și R2;
+- **Date personale** (`date`): starea criptării și criptarea datelor rămase în clar după migrare.
 
 ## Note
 

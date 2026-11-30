@@ -1,12 +1,14 @@
 import type { APIRoute } from 'astro';
 import { AccountError } from '../../../lib/auth/provider';
-import { isSameOrigin, jsonResponse, rpcErrorResponse } from '../../../lib/http';
+import { isSameOrigin, jsonResponse, personalDataUnavailableResponse, rpcErrorResponse } from '../../../lib/http';
+import { sealedIdentityParams } from '../../../lib/personal-data/cipher';
 import { createSupabaseAdminClient } from '../../../lib/supabase/server';
 import { parseNewUser } from '../../../lib/users/validation';
 
 /** Creează manual un cont: profil (reguli în `public.create_profile`) + cont tehnic cu parola inițială. */
 export const POST: APIRoute = async ({ request, url, locals }) => {
   if (!isSameOrigin(request, url)) return jsonResponse({ error: 'Origine invalidă.' }, 403);
+  if (!locals.personalData) return personalDataUnavailableResponse();
 
   const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
   const input = parseNewUser(body ?? {});
@@ -14,9 +16,7 @@ export const POST: APIRoute = async ({ request, url, locals }) => {
   const { displayName, email, phone, role, password } = input.value;
 
   const { data, error } = await locals.supabase.rpc('create_profile', {
-    p_display_name: displayName,
-    p_email: email,
-    p_phone: phone,
+    ...(await sealedIdentityParams(locals.personalData, { displayName, email, phone })),
     p_role: role,
   });
   if (error) return rpcErrorResponse(error);

@@ -3,10 +3,20 @@ import type { FunctionKey } from './catalog';
 export interface Section {
   href: string;
   label: string;
-  requires: FunctionKey;
+  /** Funcția necesară sau o listă de funcții, dintre care este suficientă oricare. */
+  requires: FunctionKey | readonly FunctionKey[];
   /** Secțiunile ascunse nu apar în navigație și răspund cu 404 fără funcția necesară. */
   hidden?: boolean;
 }
+
+const USERS_PAGE_FUNCTIONS: readonly FunctionKey[] = [
+  'utilizatori.invitare',
+  'utilizatori.creare_manuala',
+  'familie.acordare',
+  'grupuri.aprobare',
+  'utilizatori.stergere',
+];
+const GROUPS_FUNCTIONS: readonly FunctionKey[] = ['familie.administrare', 'grupuri_sociale.solicitare'];
 
 export const SECTIONS: readonly Section[] = [
   { href: '/spovedanie/gestionare', label: 'Gestionare spovedanie', requires: 'spovedanie.programare', hidden: true },
@@ -18,15 +28,21 @@ export const SECTIONS: readonly Section[] = [
   { href: '/cateheza-copii', label: 'Cateheza copii', requires: 'cateheza_copii.vizualizare' },
   { href: '/cateheza-adulti', label: 'Cateheza adulți', requires: 'cateheza_adulti.vizualizare' },
   { href: '/pomelnic', label: 'Formulare pomelnic', requires: 'pomelnic.trimitere' },
+  { href: '/grupuri', label: 'Familie și grupuri', requires: GROUPS_FUNCTIONS },
+  { href: '/api/grupuri', label: 'API grupuri', requires: GROUPS_FUNCTIONS, hidden: true },
+  { href: '/utilizatori', label: 'Utilizatori', requires: USERS_PAGE_FUNCTIONS },
   { href: '/admin/developer', label: 'Developer', requires: 'dezvoltator.panou', hidden: true },
   { href: '/api/developer', label: 'API developer', requires: 'dezvoltator.panou', hidden: true },
   { href: '/api/utilizatori/creare', label: 'Creare utilizator', requires: 'utilizatori.creare_manuala', hidden: true },
   { href: '/api/utilizatori/invitatie', label: 'Invitație', requires: 'utilizatori.invitare', hidden: true },
   { href: '/api/utilizatori/invitatie-revocare', label: 'Revocare invitație', requires: 'utilizatori.invitare', hidden: true },
+  { href: '/api/utilizatori/administratori-familie', label: 'Administratori familie', requires: 'familie.acordare', hidden: true },
+  { href: '/api/utilizatori/aprobari', label: 'Aprobări grupuri', requires: 'grupuri.aprobare', hidden: true },
+  { href: '/api/utilizatori/stergere', label: 'Ștergere conturi', requires: 'utilizatori.stergere', hidden: true },
 ];
 
 /** Rutele accesibile fără autentificare. Orice altă rută cere un utilizator activ. */
-export const PUBLIC_PATHS: readonly string[] = ['/', '/api/auth/login', '/invitatie', '/api/invitatie/accepta'];
+export const PUBLIC_PATHS: readonly string[] = ['/', '/api/auth/login', '/invitatie', '/api/invitatie/accepta', '/confidentialitate'];
 
 export const HOME_AFTER_LOGIN = '/avizier';
 export const DEVELOPER_HOME = '/admin/developer';
@@ -52,4 +68,12 @@ export function isPublicPath(pathname: string): boolean {
 export function sectionFor(pathname: string): Section | undefined {
   const path = normalizePath(pathname);
   return SECTIONS.find((s) => matches(path, s.href));
+}
+
+export function requiredFunctions(section: Section): readonly FunctionKey[] {
+  return typeof section.requires === 'string' ? [section.requires] : section.requires;
+}
+
+export function canAccessSection(section: Section, functions: ReadonlySet<string>): boolean {
+  return requiredFunctions(section).some((key) => functions.has(key));
 }

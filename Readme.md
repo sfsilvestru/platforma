@@ -16,13 +16,17 @@ Platformă web privată pentru comunitatea Parohiei Sfântul Silvestru din Bucur
 | Consola ascunsă `/admin/developer`, pe taburi: privilegii, creare utilizatori, funcții, integrări | gata |
 | Creare manuală de conturi și invitații prin e-mail (Brevo) | gata, netestată cu Brevo real |
 | Configurări OAuth, Brevo, Cloudinary și R2 în panoul developer, secrete criptate în DB | gata; necesită cheia master Worker; conexiunile OAuth și foto rămân de integrat |
+| Criptarea datelor personale (nume vizual, e-mail, telefon, nume de grupuri) în Worker, cu index HMAC pentru autentificare și unicitate | gata, testat pe PGlite; necesită `PERSONAL_DATA_ENCRYPTION_KEY` și criptarea datelor existente din consolă |
+| Grupuri Familie și Social: acord al membrilor, cote și aprobări, conturi noi cu sau fără acces propriu, programare la spovedanie în numele membrilor | gata, testat pe PGlite |
+| Pagina `/utilizatori` (invitații pentru preoții cu funcția, administratori de familie, aprobări, cereri de ștergere) | gata |
+| Drepturi GDPR: export JSON al datelor proprii, cerere și procesare a ștergerii contului, notă de informare | gata; textul notei este un proiect de aprobat de Parohie |
 | Avizier (structura paginii: anunțuri stânga, program liturgic dreapta) | doar structura |
 | Programator spovedanie: grilă săptămânală, sloturi individuale grupate sub sesiuni, rezervare atomică și ocupare live | gata; asignare de un singur duhovnic per enoriaș, schimbare din profil cu anularea rezervărilor viitoare la alți preoți; interval minim configurabil per preot (implicit 5 zile); polling 2s cu locuri libere / 60s după rezervare sau când toate sunt ocupate, cu pauză după 15s desktop sau 20s mobil fără activitate |
 | Cateheza copii/adulți, Formulare pomelnic | pagini de așteptare |
 | Autentificare Google/Facebook | provider-ele se configurează și se afișează din DB; fluxul OAuth este planificat |
 | Editor program liturgic (calendar ortodox, import din fotografie) | planificat |
 
-Programul titularului se asociază cu profilul activ de preot al cărui nume vizual corespunde numelui afișat (prefixul „Pr.” este opțional). Până la implementarea programului liturgic, blocajele de slujbă se introduc manual în fiecare calendar de spovedanie; nu există încă o sursă comună din care să fie sincronizate.
+Programul titularului se asociază explicit cu profilul unui preot activ (consola developer → „Utilizatori și privilegii” → „Calendare de spovedanie”). Asocierile existente după numele vizual au fost preluate automat de migrarea de criptare; numele criptate nu mai pot fi comparate în SQL. Până la implementarea programului liturgic, blocajele de slujbă se introduc manual în fiecare calendar de spovedanie; nu există încă o sursă comună din care să fie sincronizate.
 
 Un enoriaș este asignat unui singur duhovnic: asignarea se face la prima rezervare sau din profil și poate fi schimbată cu confirmare. Schimbarea anulează programările viitoare la ceilalți preoți. Fiecare preot configurează intervalul minim dintre programările enoriașilor asignați lui, între 1 și 365 de zile calendaristice (implicit 5); schimbarea sau anularea unei programări eliberează intervalul respectiv.
 
@@ -36,6 +40,7 @@ Lista completă a funcțiilor și a stării lor: [docs/permisiuni/functii.md](do
 - **Middleware** ([src/middleware.ts](src/middleware.ts)): validează sesiunea, încarcă profilul (`my_profile()`) și funcțiile utilizatorului (`my_functions()`), protejează rutele și adaugă antete de securitate. Orice rută este privată, cu excepția `/` (autentificare) și `/api/auth/login`.
 - **Securitate**: CSP generat de Astro (hash-uri pentru scripturi/stiluri), verificare de origine pentru formulare și endpointuri, `X-Frame-Options: DENY`, `noindex` în toate mediile.
 - **Integrări**: configurațiile OAuth, Brevo, Cloudinary și R2 sunt gestionate în consola developer, criptate AES-GCM în Supabase. `APP_CONFIG_ENCRYPTION_KEY` rămâne un secret Cloudflare separat pentru fiecare mediu. OAuth-ul și adaptorul de upload foto nu sunt încă implementate; configurarea lor nu activează singură aceste fluxuri.
+- **Date personale** ([src/lib/personal-data/cipher.ts](src/lib/personal-data/cipher.ts)): stratul `PersonalDataCipher` criptează în Worker numele vizual, e-mailul, telefonul și numele grupurilor (AES-256-GCM, IV aleator, câmpul ca date asociate, format `pd1.<iv>.<text cifrat>`) și calculează indexuri HMAC-SHA-256 (`*_lookup`) pentru autentificare și unicitate. Cheile sunt derivate HKDF din secretul `PERSONAL_DATA_ENCRYPTION_KEY`; baza de date nu le primește. Funcțiile SQL refuză valorile necriptate (`public.is_sealed_pair`). Paginile decriptează cu `reveal`/`revealRows`; o cheie lipsă sau greșită afișează „[date indisponibile]”, fără erori. Înlocuirea cu un KMS se face doar în acest modul.
 
 ### Roluri, titluri și funcții
 
@@ -52,9 +57,9 @@ Detalii pe roluri în [docs/permisiuni/](docs/permisiuni/functii.md). Sursa cano
 ### Conturi și autentificare
 
 - Fiecare cont are un **ID unic** (`profiles.account_id`): număr secvențial de 6 cifre, de la `100001`, atribuit automat, nemodificabil și nereutilizat. Este afișat utilizatorului și poate fi folosit la autentificare.
-- Identificatori acceptați la autentificare: ID cont, nume vizual (unic), telefon sau e-mail (ambele opționale, stocate în profil).
+- Identificatori acceptați la autentificare: ID cont, nume vizual (unic), telefon sau e-mail (ambele opționale, stocate în profil). Numele, e-mailul și telefonul se caută după indexul HMAC, deci valoarea în clar nu ajunge în baza de date; fără `PERSONAL_DATA_ENCRYPTION_KEY` funcționează doar autentificarea cu ID-ul contului.
 - Supabase Auth cere e-mail sau telefon pentru fiecare cont. Adaptorul creează în fundal un cont tehnic cu același ID ca profilul și e-mailul tehnic `<id-profil>@auth.invalid` (domeniu rezervat, care nu primește mesaje). Nu este afișat și nu se folosește în afara adaptorului.
-- **Blocare după încercări eșuate** (similar fail2ban): 5 eșecuri în 10 minute de pe aceeași conexiune → blocare 10 minute. Conexiunea este identificată prin hash-ul adresei IP (IPv6 grupat pe /64); adresa nu se stochează. Valorile sunt în `LOGIN_GUARD` din [src/lib/auth/login.ts](src/lib/auth/login.ts). Un login reușit resetează contorul.
+- **Blocare după încercări eșuate** (similar fail2ban): 5 eșecuri în 10 minute de pe aceeași conexiune → blocare 10 minute. Conexiunea este identificată printr-un HMAC al adresei IP (IPv6 grupat pe /64), cu o cheie derivată din `PERSONAL_DATA_ENCRYPTION_KEY` (fără cheie: SHA-256 simplu); adresa nu se stochează, iar rândurile se șterg după o zi. Valorile sunt în `LOGIN_GUARD` din [src/lib/auth/login.ts](src/lib/auth/login.ts). Un login reușit resetează contorul.
 
 ### Crearea utilizatorilor
 
@@ -64,6 +69,22 @@ Din consola developer, tabul **Creare utilizatori** (`/admin/developer?tab=crear
 - **Invitație:** doar adresa de e-mail (și rolul). Se trimite prin Brevo un link `/invitatie?token=…`, valabil 7 zile și de unică folosință; în baza de date se păstrează doar hash-ul tokenului. Invitatul își alege numele vizual, telefonul (opțional) și parola și este autentificat automat. O invitație nouă pentru aceeași adresă o anulează pe cea veche; invitațiile în așteptare pot fi anulate din consolă. Dacă trimiterea e-mailului eșuează, invitația este anulată automat.
 
 Regulile sunt aplicate în baza de date (`public.create_profile`, `public.create_invitation`): sunt necesare funcțiile `utilizatori.creare_manuala`, respectiv `utilizatori.invitare`, iar rolul de preot poate fi ales doar de developer.
+
+Aceeași interfață există și în pagina `/utilizatori`, pentru cei care au funcțiile fără a fi developeri (de exemplu un preot căruia developerul i-a acordat `utilizatori.invitare` poate invita enoriași). Fiecare vede și anulează doar invitațiile trimise de el; administratorii și developerul le văd pe toate. Invitațiile folosite, anulate sau expirate se șterg după 30 de zile.
+
+### Familie și grupuri sociale
+
+Pagina `/grupuri`; regulile sunt în [supabase/migrations/20261201110000_grupuri_familie_social.sql](supabase/migrations/20261201110000_grupuri_familie_social.sql).
+
+| | Familie | Grup social |
+| --- | --- | --- |
+| Cine îl creează | enoriaș cu `familie.administrare`, acordată de un preot cu `familie.acordare` (de la developer) sau de developer | orice enoriaș (`grupuri_sociale.solicitare`), maximum 5 grupuri active sau în așteptare |
+| Aprobare grup | dreptul acordat ține loc de aprobare | administrator (`grupuri.aprobare`) sau developer |
+| Enoriaș existent adăugat (după ID-ul contului) | intră după acordul lui din profil | acordul lui + aprobarea unui administrator |
+| Conturi noi, cu sau fără acces propriu | în limita cotei aprobate de un administrator | la fel |
+| Apartenență | o singură familie pe persoană | oricâte grupuri |
+
+Administratorul grupului își poate programa la spovedanie membrii activi (`/grupuri/spovedanie?membru=…`): alege duhovnicul membrului, rezervă primul loc liber și anulează; se aplică aceleași reguli ca pentru membru (duhovnic asignat, interval minim). Membrii pot părăsi oricând grupul. Membrii creați fără acces propriu nu pot fi eliminați din grup (ar rămâne fără reprezentant); pentru ei administratorul grupului poate cere ștergerea contului și le poate exporta datele. Retragerea `familie.administrare` dezactivează familia (rămâne în baza de date, dar nu mai poate fi gestionată). Titlul „Moderator” apare și pentru administratorii de familie, ca pentru orice funcție acordată.
 
 ### Contul developer
 
@@ -106,6 +127,7 @@ Variabile ale Workerului (toate citite la rulare, nu incluse în build; aceleaș
 | `SUPABASE_PUBLISHABLE_KEY` | da | Supabase → Project Settings → API Keys (`sb_publishable_…`) | cheia folosită cu sesiunea utilizatorului (RLS) |
 | `SUPABASE_SECRET_KEY` | da | Supabase → Project Settings → API Keys → Secret keys (`sb_secret_…`) | doar pe server, pentru fluxul de autentificare |
 | `APP_CONFIG_ENCRYPTION_KEY` | da pentru integrări | generată cu `openssl rand -base64 32`; Cloudflare → Worker → Settings → Variables and Secrets (**Secret**) | cheie master AES-GCM pentru configurări OAuth, Brevo și stocare, salvate criptat în Supabase; folosiți valori diferite pentru fiecare mediu |
+| `PERSONAL_DATA_ENCRYPTION_KEY` | da | generată cu `openssl rand -base64 32`; Cloudflare → Worker → Settings → Variables and Secrets (**Secret**) | cheie master (separată de cea a integrărilor) pentru criptarea datelor personale, indexurile HMAC și cheia de blocare la autentificare; diferită pe fiecare mediu, stabilă, cu backup securizat separat |
 | `DEVELOPER_USERNAME` | da, pentru acces developer | ales de voi | numele de autentificare și numele vizual al developerului |
 | `DEVELOPER_PASSWORD` | da, pentru acces developer | alesă de voi (≥ 12 caractere, litere și cifre) | parola developerului |
 | `DEVELOPER_BYPASS_LOGIN_GUARD` | nu (implicit `false`) | — | `true` doar temporar, pentru deblocarea developerului |
@@ -150,7 +172,17 @@ Previzualizarea (`supabase db push --dry-run`) se face cu `npm run db:preview:<m
 
 ### Seed-uri
 
-Nu există seed-uri automate. Fișierele SQL locale stau în `seeds/` (ignorat de Git) și se rulează doar explicit; un runner dedicat va fi adăugat când va fi nevoie.
+Nu există seed-uri automate. Fișierele SQL locale stau în `seeds/` (ignorat de Git) și se rulează doar explicit; un runner dedicat va fi adăugat când va fi nevoie. Un seed nu poate insera date personale în clar: numele, e-mailul și telefonul trebuie criptate de Worker (sau inserate în clar și criptate apoi din consolă, tabul „Date personale”).
+
+### Trecerea la datele personale criptate
+
+Migrarea [20261201100000_criptare_date_personale.sql](supabase/migrations/20261201100000_criptare_date_personale.sql) nu poate cripta datele existente (cheia nu ajunge în baza de date). Ordinea pe fiecare mediu:
+
+1. setați secretul `PERSONAL_DATA_ENCRYPTION_KEY` în Worker (și în `.dev.vars` local);
+2. aplicați migrările, apoi faceți deploy;
+3. autentificați-vă ca developer (profilul developer se recriptează automat) și rulați consola developer → **Date personale** → „Criptează datele existente”.
+
+Între pașii 2 și 3 crearea conturilor și invitațiile sunt oprite (cod 55000), iar conturile vechi se pot autentifica doar cu ID-ul contului. Dacă două conturi vechi au același nume/e-mail/telefon după normalizare, consola afișează ID-urile lor pentru corectare.
 
 ### Setări Supabase (per proiect, din Dashboard)
 
@@ -189,6 +221,23 @@ Deblocarea developerului: în consola Workerului setați `DEVELOPER_BYPASS_LOGIN
 
 Migrările se aplică separat, înainte de deploy, dacă versiunea nouă depinde de ele. Domeniile și rutele Workerului se configurează pentru fiecare mediu când sunt stabilite. Revenire: din consola Workerului (Deployments → Rollback) (migrările nu se anulează automat).
 
+## Protecția datelor (GDPR)
+
+Platforma prelucrează date care pot dezvălui convingeri religioase (programări la spovedanie, duhovnic, apartenență la parohie), deci categorii speciale (art. 9 RGPD). Măsuri implementate:
+
+| Cerință | Implementare |
+| --- | --- |
+| Securitate (art. 32) | criptare în aplicație a numelor, e-mailurilor, telefoanelor și numelor de grupuri (cheie în afara bazei de date); TLS; RLS și RPC `security definer`; parole doar în Supabase Auth; blocare după încercări eșuate; CSP și antete de securitate; tokenuri de invitație păstrate doar ca hash |
+| Minimizare și confidențialitate | enoriașii nu văd cine este programat; invitațiile sunt vizibile doar celui care le-a trimis (și administratorilor); membrii se adaugă în grupuri după ID-ul contului, fără căutare în lista utilizatorilor; adresa IP nu se stochează (doar HMAC) |
+| Limitarea stocării | invitațiile închise se șterg după 30 de zile; rândurile de blocare după o zi |
+| Acord și retragerea lui | intrarea într-un grup (și reprezentarea) doar după acceptare din profil; părăsirea grupului oricând |
+| Acces și portabilitate (art. 15, 20) | Profil → „Descarcă datele mele (JSON)” (`/api/cont/export`) |
+| Ștergere (art. 17) | cerere din profil, procesată de un administrator (`utilizatori.stergere`) din `/utilizatori`; se șterg profilul, datele legate și contul tehnic |
+| Informare (art. 13) | `/confidentialitate` (publică), cu linkuri din autentificare, invitație și profil – **proiect**, de completat și aprobat |
+| Cookie-uri | doar strict necesare (sesiune, sesiune de urgență, temă); fără analiză sau marketing |
+
+Rămân în sarcina Parohiei (nu se pot rezolva din cod): textul final al notei de informare și temeiul juridic (propus: art. 9 alin. (2) lit. d și art. 6 alin. (1) lit. f), duratele de păstrare pentru conturi și programări, registrul activităților de prelucrare (art. 30), contractele de prelucrare (DPA) cu Supabase, Cloudflare și Brevo și verificarea transferurilor în afara SEE (recomandat: proiect Supabase într-o regiune UE), o evaluare de impact (DPIA) dată fiind natura datelor, procedura de notificare a încălcărilor (72 de ore) și regulile pentru minori. Backupurile Supabase conțin în continuare datele șterse până la expirarea lor (dar criptate, fără cheie).
+
 ## Decizii deschise
 
 1. **Conturi fără e-mail și telefon** (create manual): se identifică prin ID cont sau nume vizual; fluxul de creare și de comunicare a parolei inițiale rămâne de stabilit.
@@ -199,3 +248,7 @@ Migrările se aplică separat, înainte de deploy, dacă versiunea nouă depinde
 6. **Domenii și medii**: domeniile pentru staging și producție, contul Cloudflare și responsabilul de aprobare.
 7. **Unicitatea numelui vizual**: fiind identificator de autentificare, numele vizual este unic (fără diferență de majuscule).
 8. **Google/Facebook**: necesită legarea identității OAuth de un profil existent (doar conturi invitate); de proiectat în adaptor.
+9. **Rotația cheii `PERSONAL_DATA_ENCRYPTION_KEY`**: formatul are versiune (`pd1.`), dar recriptarea cu o cheie nouă nu este implementată.
+10. **Autentificare în doi pași** pentru developer și administratori (acces la date sensibile): recomandată, neimplementată.
+11. **Rectificarea datelor** (nume, e-mail, telefon) din profil: deocamdată doar prin Parohie/developer.
+12. **Activarea accesului propriu** ulterior pentru un membru creat fără acces: neimplementată (se creează doar la adăugare).

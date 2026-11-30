@@ -16,6 +16,7 @@ beforeEach(async () => {
   parishioner = await createUser(db, 'Enoriaș Test');
   await db.query('update public.profiles set is_developer = true where id = $1', [developer]);
   await db.query("update public.profiles set role = 'preot' where id = $1", [priest]);
+  await db.query("update public.confession_priests set profile_id = $1 where priest_key = 'alexandru_gherasim'", [priest]);
 });
 
 async function as<T extends Record<string, unknown> = Record<string, unknown>>(

@@ -1,0 +1,221 @@
+---
+import AppLayout from '../../layouts/AppLayout.astro';
+import SectionHeading from '../../components/SectionHeading.astro';
+import { isUuid } from '../../lib/http';
+import { reveal } from '../../lib/personal-data/cipher';
+
+interface Session {
+  slot_id: string;
+  starts_at: string;
+  ends_at: string;
+  minutes_per_seat: number;
+  free_seats: number;
+  blocked: boolean;
+  restricted: boolean;
+  member_booking_id: string | null;
+  member_seat_number: number | null;
+}
+
+const { supabase, personalData, readOnly } = Astro.locals;
+const memberId = Astro.url.searchParams.get('membru');
+if (!isUuid(memberId) || readOnly) return Astro.redirect('/grupuri', 303);
+
+const representedResult = await supabase.rpc('represented_members');
+const member = ((representedResult.data ?? []) as { profile_id: string; display_name: string; account_id: number; has_own_access: boolean }[])
+  .find((row) => row.profile_id === memberId);
+if (!member) {
+  Astro.response.status = 404;
+}
+const memberName = member ? await reveal(personalData, 'display_name', member.display_name) : null;
+
+function localDate(offsetDays = 0): string {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Europe/Bucharest', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(new Date(Date.now() + offsetDays * 86_400_000));
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+const [optionsResult, assignmentResult, sessionsResult, deletionResult] = member
+  ? await Promise.all([
+      supabase.rpc('confession_priest_options'),
+      supabase.rpc('confession_assignment_for', { p_profile: memberId }),
+      supabase.rpc('confession_sessions_for', { p_profile: memberId, p_from: localDate(), p_until: localDate(28) }),
+      member.has_own_access ? Promise.resolve({ data: null, error: null }) : supabase.rpc('account_deletion_requested_at', { p_profile: memberId }),
+    ])
+  : [{ data: [], error: null }, { data: [], error: null }, { data: [], error: null }, { data: null, error: null }];
+const priests = (optionsResult.data ?? []) as { priest_key: string; display_name: string }[];
+const assignment = ((assignmentResult.data ?? []) as {
+  assigned_priest_key: string | null;
+  assigned_priest_name: string | null;
+  minimum_booking_interval_days: number;
+  upcoming_other_bookings: number;
+}[])[0];
+const sessions = (sessionsResult.data ?? []) as Session[];
+const deletionRequestedAt = typeof deletionResult.data === 'string' ? new Date(deletionResult.data) : null;
+const loadError = optionsResult.error || assignmentResult.error || sessionsResult.error;
+if (loadError) console.error('Programarea în numele membrului nu a putut fi încărcată', { code: loadError.code });
+
+const dayFormat = new Intl.DateTimeFormat('ro-RO', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
+const dateFormat = new Intl.DateTimeFormat('ro-RO', { dateStyle: 'long', timeZone: 'Europe/Bucharest' });
+const time = (value: string) => value.slice(11, 16);
+function addMinutes(value: string, minutes: number): string {
+  const date = new Date(`${value.replace(' ', 'T')}Z`);
+  date.setUTCMinutes(date.getUTCMinutes() + minutes);
+  return date.toISOString().slice(0, 19).replace('T', ' ');
+}
+const days = new Map<string, Session[]>();
+for (const session of sessions) {
+  const day = session.starts_at.slice(0, 10);
+  days.set(day, [...(days.get(day) ?? []), session]);
+}
+const dayLabel = (day: string) => {
+  const label = dayFormat.format(new Date(`${day}T12:00:00Z`));
+  return label.charAt(0).toLocaleUpperCase('ro-RO') + label.slice(1);
+};
+
+const NOTICES: Record<string, { text: string; error?: boolean }> = {
+  rezervare: { text: 'Programarea a fost făcută.' },
+  anulare: { text: 'Programarea a fost anulată.' },
+  duhovnic: { text: 'Duhovnicul a fost actualizat.' },
+  ocupat: { text: 'Locul nu mai este disponibil sau membrul are deja o programare în acest interval.', error: true },
+  regula: { text: 'Programarea trebuie făcută la duhovnicul ales și trebuie să respecte intervalul minim.', error: true },
+  interzis: { text: 'Nu aveți permisiunea pentru această acțiune.', error: true },
+  invalid: { text: 'Datele trimise nu sunt valide.', error: true },
+  eroare: { text: 'Operația nu a putut fi efectuată. Încercați din nou.', error: true },
+  'stergere-cerere': { text: 'Cererea de ștergere a contului membrului a fost înregistrată.' },
+  'stergere-anulare': { text: 'Cererea de ștergere a fost anulată.' },
+  'eroare-cont': { text: 'Operația nu a putut fi efectuată. Încercați din nou.', error: true },
+};
+const notice = NOTICES[Astro.url.searchParams.get('stare') ?? ''];
+---
+
+<AppLayout title={memberName ? `Spovedanie · ${memberName}` : 'Spovedanie în numele unui membru'}>
+  <div class="represent-page">
+    <a class="back-link" href="/grupuri">← Familie și grupuri</a>
+    {!member ? (
+      <p class="alert alert-error" role="alert">Nu puteți programa această persoană (nu este membru activ al unui grup administrat de dumneavoastră).</p>
+    ) : (
+      <>
+        <header>
+          <SectionHeading title={`Spovedanie pentru ${memberName}`} icon="calendar" />
+          <p class="muted">ID cont {member.account_id}{!member.has_own_access && ' · fără acces propriu'}. Programările făcute aici sunt ale membrului.</p>
+        </header>
+        {notice && <p class:list={['alert', notice.error && 'alert-error']} role={notice.error ? 'alert' : 'status'}>{notice.text}</p>}
+        {loadError && <p class="alert alert-error" role="alert">Datele nu au putut fi încărcate. Reîncărcați pagina.</p>}
+
+        <section class="card block" aria-labelledby="titlu-duhovnic">
+          <h2 id="titlu-duhovnic">Duhovnic</h2>
+          <p class="muted">
+            {assignment?.assigned_priest_name
+              ? `Duhovnicul membrului: ${assignment.assigned_priest_name}. Interval minim între programări: ${assignment.minimum_booking_interval_days} zile.`
+              : 'Membrul nu are încă un duhovnic ales.'}
+          </p>
+          {assignment && assignment.upcoming_other_bookings > 0 && (
+            <p class="alert alert-error" role="status">Există {assignment.upcoming_other_bookings} programări viitoare la alți preoți; schimbarea le va anula.</p>
+          )}
+          <form class="inline-form" method="post" action="/api/grupuri/spovedanie" data-confirm={assignment?.assigned_priest_key ? 'Schimbarea duhovnicului anulează programările viitoare ale membrului la ceilalți preoți. Continuați?' : undefined}>
+            <input type="hidden" name="membru" value={memberId} />
+            <input type="hidden" name="actiune" value="duhovnic" />
+            <label class="field" for="duhovnic">
+              <span>Alegeți duhovnicul</span>
+              <select class="input" id="duhovnic" name="duhovnic" required>
+                <option value="" disabled selected={!assignment?.assigned_priest_key}>Alegeți un preot</option>
+                {priests.map((priest) => (
+                  <option value={priest.priest_key} selected={assignment?.assigned_priest_key === priest.priest_key}>{priest.display_name}</option>
+                ))}
+              </select>
+            </label>
+            <button class="btn" type="submit">Salvează</button>
+          </form>
+        </section>
+
+        {assignment?.assigned_priest_key && (
+          <section class="card block" aria-labelledby="titlu-sesiuni">
+            <h2 id="titlu-sesiuni">Sesiuni în următoarele 4 săptămâni</h2>
+            {days.size === 0 && <p class="muted">Nu există sesiuni programate de duhovnic în această perioadă.</p>}
+            {[...days.entries()].map(([day, daySessions]) => (
+              <div class="day">
+                <h3>{dayLabel(day)}</h3>
+                <ul class="sessions">
+                  {daySessions.map((session) => {
+                    const unavailable = session.blocked ? 'indisponibil' : session.free_seats <= 0 ? 'complet' : session.restricted ? 'interval minim nerespectat' : null;
+                    return (
+                      <li>
+                        <span>
+                          {time(session.starts_at)}–{time(session.ends_at)}
+                          {session.member_booking_id && session.member_seat_number
+                            ? ` · programat la ${time(addMinutes(session.starts_at, (session.member_seat_number - 1) * session.minutes_per_seat))} (locul ${session.member_seat_number})`
+                            : ` · ${session.free_seats} locuri libere`}
+                        </span>
+                        {session.member_booking_id ? (
+                          <form method="post" action="/api/grupuri/spovedanie" data-confirm="Anulați programarea membrului?">
+                            <input type="hidden" name="membru" value={memberId} />
+                            <input type="hidden" name="programare" value={session.member_booking_id} />
+                            <button class="btn small-btn" type="submit" name="actiune" value="anulare">Anulează</button>
+                          </form>
+                        ) : unavailable ? (
+                          <span class="muted">{unavailable}</span>
+                        ) : (
+                          <form method="post" action="/api/grupuri/spovedanie">
+                            <input type="hidden" name="membru" value={memberId} />
+                            <input type="hidden" name="interval" value={session.slot_id} />
+                            <button class="btn btn-primary small-btn" type="submit" name="actiune" value="rezervare">Programează</button>
+                          </form>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ))}
+          </section>
+        )}
+
+        {!member.has_own_access && (
+          <section class="card block" aria-labelledby="titlu-date-membru">
+            <h2 id="titlu-date-membru">Datele membrului</h2>
+            <p class="muted">Membrul nu are acces propriu; drepturile privind datele lui personale se exercită prin dumneavoastră.</p>
+            <div class="actions">
+              <a class="btn" href={`/api/cont/export?membru=${memberId}`} download>Descarcă datele (JSON)</a>
+              <form method="post" action="/api/cont/stergere" data-confirm={deletionRequestedAt ? undefined : 'Cereți ștergerea definitivă a contului membrului și a programărilor lui?'}>
+                <input type="hidden" name="membru" value={memberId} />
+                {deletionRequestedAt
+                  ? <button class="btn" type="submit" name="actiune" value="anulare">Anulează cererea de ștergere</button>
+                  : <button class="btn danger-btn" type="submit" name="actiune" value="cerere">Cere ștergerea contului</button>}
+              </form>
+            </div>
+            {deletionRequestedAt && <p class="muted">Cerere trimisă la {dateFormat.format(deletionRequestedAt)}; așteaptă procesarea.</p>}
+          </section>
+        )}
+      </>
+    )}
+  </div>
+</AppLayout>
+
+<script>
+  for (const form of document.querySelectorAll<HTMLFormElement>('form[data-confirm]')) {
+    form.addEventListener('submit', (event) => {
+      if (!window.confirm(form.dataset.confirm ?? 'Continuați?')) event.preventDefault();
+    });
+  }
+</script>
+
+<style>
+  .represent-page { display: grid; gap: 1.25rem; width: min(100%, 54rem); margin-inline: auto; }
+  header :global(.section-heading) { justify-content: flex-start; margin-bottom: 0.25rem; }
+  header p { margin: 0; }
+  .block { display: grid; gap: 0.75rem; padding: 1.25rem; }
+  .block h2 { margin: 0; font-size: 1.2rem; }
+  .block p { margin: 0; }
+  .inline-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 0.75rem; }
+  .inline-form .field { display: grid; gap: 0.35rem; }
+  .day h3 { margin: 0.5rem 0 0.35rem; font-size: 1rem; }
+  .sessions { display: grid; gap: 0.4rem; margin: 0; padding: 0; list-style: none; }
+  .sessions li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.5rem; padding-block: 0.35rem; border-bottom: 1px solid var(--border); }
+  .sessions form, .actions form { margin: 0; }
+  .actions { display: flex; flex-wrap: wrap; gap: 0.6rem; }
+  .small-btn { min-height: 2.25rem; padding: 0.3rem 0.75rem; }
+  .danger-btn { color: var(--liturgic); }
+  @media (max-width: 540px) { .inline-form { grid-template-columns: 1fr; } }
+</style>

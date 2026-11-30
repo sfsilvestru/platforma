@@ -18,8 +18,9 @@ Evaluarea se face în baza de date, prin `public.profile_has_function` (folosit�
 
 | Cine acordă | Ce poate acorda | Cui |
 | --- | --- | --- |
-| Developer | orice funcție de moderare sau administrare; rolul de bază; titlul de administrator | oricui (administrator doar preoților) |
-| Administrator (prin `privilegii.delegare_moderare`) | funcții de moderare | doar enoriașilor, nu sieși |
+| Developer | orice funcție de moderare sau administrare; rolul de bază; titlul de administrator | oricui (administrator și `familie.acordare` doar preoților; `familie.administrare` doar enoriașilor) |
+| Administrator (prin `privilegii.delegare_moderare`) | funcții de moderare, fără `familie.administrare` | doar enoriașilor, nu sieși |
+| Preot cu `familie.acordare` (implicită pentru administratori) | `familie.administrare` | doar enoriașilor |
 | Ceilalți | nimic | — |
 
 Titlul **Moderator** apare automat pentru un enoriaș care are cel puțin o funcție acordată explicit. Titlul **Administrator** este ales de developer și se poate da doar preoților.
@@ -37,6 +38,7 @@ Stare: **activ** = implementată; **planificat** = definită în catalog și în
 | `cateheza_copii.vizualizare` | Acces la Cateheza copii | Cateheza copii | planificat | Consultarea întâlnirilor și materialelor de cateheză pentru copii. |
 | `cateheza_adulti.vizualizare` | Acces la Cateheza adulți | Cateheza adulți | planificat | Consultarea întâlnirilor și materialelor de cateheză pentru adulți. |
 | `pomelnic.trimitere` | Trimitere formular pomelnic | Formulare pomelnic | planificat | Completarea și trimiterea unui pomelnic pentru vii sau adormiți. |
+| `grupuri_sociale.solicitare` | Solicitare și administrare grupuri sociale | Grupuri | activ | Un enoriaș solicită un grup social (maximum 5 active sau în așteptare), utilizabil după aprobare (`grupuri.aprobare`). În grupul aprobat adaugă enoriași existenți după ID-ul contului (cu acordul lor și aprobare) și creează conturi noi, cu sau fără acces propriu, în limita cotei aprobate. Îi poate programa la spovedanie pe membrii activi (`/grupuri`). |
 
 ### Moderare
 
@@ -47,14 +49,18 @@ Stare: **activ** = implementată; **planificat** = definită în catalog și în
 | `spovedanie.gestionare` | Gestionare intervale de spovedanie | Programator spovedanie | activ | Acces global acordat de developer sau implicit administratorilor. Preotul își gestionează propriul program, iar delegații primesc acces limitat la programul acelui preot. Profilul titularului este asociat după numele vizual. Intervalele se verifică împotriva blocajelor liturgice introduse manual în fiecare calendar. |
 | `cateheza.gestionare` | Gestionare conținut cateheze | Cateheze | planificat | Publicarea și editarea întâlnirilor și materialelor de cateheză (copii și adulți). |
 | `pomelnic.gestionare` | Vizualizare și procesare pomelnice | Formulare pomelnic | planificat | Consultarea și marcarea pomelnicelor primite. |
-| `utilizatori.creare_manuala` | Creare manuală de conturi | Utilizatori | activ | Crearea unui cont fără invitație: nume vizual și parolă inițială obligatorii, e-mail și telefon opționale (`public.create_profile`, endpoint `/api/utilizatori/creare`). Doar developerul poate alege rolul de preot. Interfața există deocamdată doar în consola developer (tabul „Creare utilizatori”). |
+| `utilizatori.creare_manuala` | Creare manuală de conturi | Utilizatori | activ | Crearea unui cont fără invitație: nume vizual și parolă inițială obligatorii, e-mail și telefon opționale (`public.create_profile`, endpoint `/api/utilizatori/creare`). Doar developerul poate alege rolul de preot. Interfața: consola developer și pagina `/utilizatori`. |
+| `familie.administrare` | Administrare familie (membri existenți și conturi noi) | Grupuri | activ | Acordată doar enoriașilor, de developer sau de un preot cu `familie.acordare` (nu prin `privilegii.delegare_moderare`). Enoriașul își creează familia (una singură pe persoană), adaugă enoriași existenți după ID-ul contului (intră după acordul lor din profil), creează membri noi cu sau fără acces propriu în limita cotei aprobate de un administrator și îi programează la spovedanie. Retragerea dreptului dezactivează familia. Ca orice funcție acordată, aduce titlul de Moderator. |
 
 ### Administrare
 
 | Cheie | Funcție | Secțiune | Stare | Descriere |
 | --- | --- | --- | --- | --- |
-| `utilizatori.invitare` | Invitare utilizatori prin e-mail | Utilizatori | activ | Trimiterea unei invitații (doar adresa de e-mail) prin Brevo; linkul este valabil 7 zile și se folosește o singură dată, iar invitatul își alege numele vizual și parola pe `/invitatie`. Include lista și anularea invitațiilor în așteptare (`public.create_invitation`, `public.revoke_invitation`). Doar developerul poate invita preoți. Interfața există deocamdată doar în consola developer. |
+| `utilizatori.invitare` | Invitare utilizatori prin e-mail | Utilizatori | activ | Trimiterea unei invitații (doar adresa de e-mail) prin Brevo; linkul este valabil 7 zile și se folosește o singură dată, iar invitatul își alege numele vizual și parola pe `/invitatie`. Include lista și anularea invitațiilor în așteptare (`public.create_invitation`, `public.revoke_invitation`): fiecare vede și anulează doar invitațiile proprii, administratorii și developerul pe toate. Invitațiile închise se șterg după 30 de zile. Doar developerul poate invita preoți. Interfața: consola developer și pagina `/utilizatori` (de exemplu pentru un preot care a primit funcția). |
 | `privilegii.delegare_moderare` | Delegare funcții de moderare către enoriași | Privilegii | planificat | Acordarea și retragerea funcțiilor de moderare enoriașilor. Regula este deja aplicată în `public.set_user_function`; lipsește interfața pentru administratori. |
+| `familie.acordare` | Acordarea dreptului de administrare a familiei | Grupuri | activ | Se acordă de developer doar preoților (implicită pentru administratori). Preotul acordă și retrage `familie.administrare` enoriașilor, după ID-ul contului, din pagina `/utilizatori` (`public.set_family_admin`). |
+| `grupuri.aprobare` | Aprobare grupuri sociale, cote de membri și adăugări | Grupuri | activ | Aprobă sau respinge grupurile sociale noi, cotele de conturi noi (familii și grupuri sociale) și enoriașii existenți adăugați într-un grup social (`public.group_approvals`, `public.decide_group_request`, `public.decide_group_member`). Nimeni nu își aprobă propriile cereri. |
+| `utilizatori.stergere` | Procesarea cererilor de ștergere a conturilor | Utilizatori | activ | Cererile se fac din profil (sau de reprezentant, pentru membrii fără acces propriu). Administratorul șterge definitiv doar enoriași cu cerere; developerul orice cont în afară de developeri (`public.delete_profile_account`, apoi contul tehnic prin adaptor). Un cont care administrează membri fără acces propriu se șterge după aceștia. |
 
 ### Dezvoltare
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isPublicPath, sectionFor } from '../src/lib/permissions/routes';
+import { canAccessSection, isPublicPath, sectionFor } from '../src/lib/permissions/routes';
 import { profileTitle } from '../src/lib/permissions/profile';
 
 describe('rute', () => {
@@ -23,6 +23,21 @@ describe('rute', () => {
     expect(sectionFor('/profil/securitate')?.requires).toBe('spovedanie.programare');
     expect(sectionFor('/api/profil/parola')?.requires).toBe('spovedanie.programare');
     expect(sectionFor('/avizierx')).toBeUndefined();
+  });
+
+  it('nota de informare este publică, iar paginile noi sunt protejate', () => {
+    expect(isPublicPath('/confidentialitate')).toBe(true);
+    expect(isPublicPath('/grupuri')).toBe(false);
+    const groups = sectionFor('/grupuri/spovedanie');
+    expect(groups && canAccessSection(groups, new Set(['grupuri_sociale.solicitare']))).toBe(true);
+    expect(groups && canAccessSection(groups, new Set(['familie.administrare']))).toBe(true);
+    expect(groups && canAccessSection(groups, new Set(['spovedanie.programare']))).toBe(false);
+    const users = sectionFor('/utilizatori');
+    expect(users && canAccessSection(users, new Set(['familie.acordare']))).toBe(true);
+    expect(users && canAccessSection(users, new Set(['avizier.vizualizare']))).toBe(false);
+    expect(sectionFor('/api/utilizatori/stergere')?.requires).toBe('utilizatori.stergere');
+    expect(sectionFor('/api/utilizatori/aprobari')?.requires).toBe('grupuri.aprobare');
+    expect(sectionFor('/api/cont/export')).toBeUndefined();
   });
 });
 
