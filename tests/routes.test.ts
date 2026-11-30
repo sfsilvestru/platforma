@@ -17,6 +17,11 @@ describe('rute', () => {
     expect(sectionFor('/api/developer/functie')?.requires).toBe('dezvoltator.panou');
     expect(sectionFor('/spovedanie/gestionare')?.hidden).toBe(true);
     expect(sectionFor('/api/spovedanie/rezervare')?.requires).toBe('spovedanie.programare');
+    expect(sectionFor('/profil')?.requires).toBe('spovedanie.programare');
+    expect(sectionFor('/profil')?.hidden).toBe(true);
+    expect(sectionFor('/api/profil/duhovnic')?.requires).toBe('spovedanie.programare');
+    expect(sectionFor('/profil/securitate')?.requires).toBe('spovedanie.programare');
+    expect(sectionFor('/api/profil/parola')?.requires).toBe('spovedanie.programare');
     expect(sectionFor('/avizierx')).toBeUndefined();
   });
 });

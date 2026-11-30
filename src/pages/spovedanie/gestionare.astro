@@ -1,5 +1,6 @@
 ---
 import AppLayout from '../../layouts/AppLayout.astro';
+import SectionHeading from '../../components/SectionHeading.astro';
 
 interface PriestOption {
   priest_key: string;
@@ -186,12 +187,17 @@ const delegatesResult = selected?.can_manage && selected.can_delegate
 const candidatesResult = selected?.can_delegate
   ? await Astro.locals.supabase.rpc('confession_delegate_candidates', { p_priest_key: selected.priest_key })
   : { data: [], error: null };
+const policyResult = selected?.can_delegate
+  ? await Astro.locals.supabase.rpc('confession_priest_booking_policy', { p_priest_key: selected.priest_key })
+  : { data: 5, error: null };
+const minimumBookingDays = Number(policyResult.data) || 5;
 const delegates = (delegatesResult.data ?? []) as { profile_id: string; display_name: string; account_id: number }[];
 const candidates = (candidatesResult.data ?? []) as { profile_id: string; display_name: string; account_id: number }[];
 
 const notices: Record<string, string> = {
   salvat: 'Modificările au fost salvate.',
   delegat: 'Accesul a fost actualizat.',
+  'regula-salvata': 'Intervalul minim a fost actualizat.',
   ocupat: 'Intervalul se suprapune cu un interval existent sau are deja programări.',
   invalid: 'Datele introduse nu sunt valide.',
   interzis: 'Nu aveți permisiunea pentru această acțiune.',
@@ -205,12 +211,12 @@ const notices: Record<string, string> = {
       <header class="editor-heading">
         <div>
           <p class="eyebrow">Administrare program</p>
-          <h1 id="editor-title">Spovedanie</h1>
+          <SectionHeading id="editor-title" title="Spovedanie" icon="calendar" />
         </div>
         <a class="btn" href={`/spovedanie?preot=${selected.priest_key}&de_la=${startDate}`}>← Înapoi la program</a>
       </header>
 
-      {feedback && notices[feedback] && <p class={`alert ${feedback === 'salvat' || feedback === 'delegat' ? 'success' : 'alert-error'}`} role="status">{notices[feedback]}</p>}
+      {feedback && notices[feedback] && <p class={`alert ${feedback === 'salvat' || feedback === 'delegat' || feedback === 'regula-salvata' ? 'success' : 'alert-error'}`} role="status">{notices[feedback]}</p>}
       {optionsResult.error && <p class="alert alert-error" role="alert">Programul nu este disponibil momentan.</p>}
 
       {manageable.length > 1 && (
@@ -223,6 +229,22 @@ const notices: Record<string, string> = {
           </label>
           <input type="hidden" name="de_la" value={startDate} />
           <button class="btn" type="submit">Deschide programul</button>
+        </form>
+      )}
+
+      {selected.can_delegate && (
+        <form class="editor-form booking-policy" method="post" action="/api/spovedanie/gestionare">
+          <SectionHeading level="h2" title="Interval minim între programări" icon="shield" />
+          <p class="muted">Se aplică enoriașilor asignați acestui preot.</p>
+          <input type="hidden" name="actiune" value="regula-programare" />
+          <input type="hidden" name="preot" value={selected.priest_key} />
+          <input type="hidden" name="de_la" value={startDate} />
+          <label class="field">
+            <span>Zile calendaristice</span>
+            <input class="input" type="number" name="zile_minime" min="1" max="365" step="1" value={minimumBookingDays} required />
+          </label>
+          <button class="btn btn-primary" type="submit">Salvează regula</button>
+          {policyResult.error && <p class="muted" role="alert">Regula nu a putut fi încărcată.</p>}
         </form>
       )}
 
@@ -300,7 +322,7 @@ const notices: Record<string, string> = {
             </button>
           ))}
         </nav>
-        <div class="calendar-scroll" data-calendar-scroll>
+        <div class="calendar-scroll" data-calendar-scroll data-scroll-restoration="editor-calendar">
           <table class="calendar-table">
             <thead>
               <tr>
@@ -439,7 +461,7 @@ const notices: Record<string, string> = {
         <summary>Blocaje și acces delegat</summary>
         <div class="settings-grid">
           <form class="editor-form" method="post" action="/api/spovedanie/gestionare">
-            <h2>Adaugă blocaj</h2>
+            <SectionHeading level="h2" title="Adaugă blocaj" icon="calendar" />
             <input type="hidden" name="actiune" value="blocaj" />
             <input type="hidden" name="preot" value={selected.priest_key} />
             <input type="hidden" name="de_la" value={startDate} />
@@ -451,7 +473,7 @@ const notices: Record<string, string> = {
           </form>
           {selected.can_delegate && (
             <section class="editor-form delegates" aria-labelledby="delegates-title">
-              <h2 id="delegates-title">Acces delegat</h2>
+              <SectionHeading id="delegates-title" level="h2" title="Acces delegat" icon="user" />
               {delegates.length === 0 && <p class="muted">Nu există delegări active.</p>}
               {delegates.map((delegate) => (
                 <div class="delegate-row">
@@ -492,7 +514,7 @@ const notices: Record<string, string> = {
 <style>
   .editor { display: grid; gap: 1.25rem; }
   .editor-heading, .week-heading { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
-  .editor-heading h1 { margin: 0; font-size: 1.9rem; color: var(--accent-strong); }
+  .editor-heading :global(.section-heading) { justify-content: center; }
   .eyebrow { margin: 0 0 0.2rem; color: var(--liturgic); font-size: 0.75rem; font-weight: 700; text-transform: uppercase; }
   .priest-select { max-width: 28rem; display: flex; align-items: end; gap: 0.75rem; }
   .editor-layout { display: grid; grid-template-columns: minmax(17rem, 0.8fr) minmax(0, 1.5fr); gap: 1.5rem; align-items: start; }

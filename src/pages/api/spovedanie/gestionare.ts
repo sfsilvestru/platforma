@@ -66,7 +66,16 @@ export const POST: APIRoute = async ({ request, url, locals }) => {
   }
 
   let result: { error: { code?: string } | null };
-  if (action === 'repetare') {
+  if (action === 'regula-programare') {
+    const minimumDays = Number(value(form, 'zile_minime'));
+    if (!Number.isInteger(minimumDays) || minimumDays < 1 || minimumDays > 365) {
+      return feedbackResponse(request, url, priest, date, 'invalid', 'Intervalul minim trebuie să fie între 1 și 365 de zile.', 400);
+    }
+    result = await locals.supabase.rpc('update_confession_priest_booking_policy', {
+      p_priest_key: priest,
+      p_minimum_days: minimumDays,
+    });
+  } else if (action === 'repetare') {
     const from = value(form, 'incepand');
     const until = value(form, 'pana');
     const startTime = value(form, 'ora_inceput');
@@ -177,5 +186,8 @@ export const POST: APIRoute = async ({ request, url, locals }) => {
   }
   const returnDate = action === 'repetare' ? value(form, 'incepand') : date;
   const editedSession = action === 'setari-sesiune' ? value(form, 'interval') : undefined;
-  return success(url, priest, returnDate, action === 'acorda' || action === 'retrage' ? 'delegat' : 'salvat', editedSession);
+  const status = action === 'regula-programare'
+    ? 'regula-salvata'
+    : action === 'acorda' || action === 'retrage' ? 'delegat' : 'salvat';
+  return success(url, priest, returnDate, status, editedSession);
 };

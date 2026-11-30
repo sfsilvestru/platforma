@@ -42,6 +42,96 @@ describe('programator spovedanie', () => {
     expect(rows.find((row) => row.priest_key === 'adrian_argintariu')?.can_manage).toBe(false);
   });
 
+  it('returnează zilele restricționate pentru preotul asignat', async () => {
+    const { rows } = await as<{ id: string }>(developer,
+      'select public.create_confession_slot($1, $2::timestamp, $3::timestamp, 1) as id',
+      ['adrian_argintariu', '2027-05-10 10:00:00', '2027-05-10 10:30:00'],
+    );
+    await as(parishioner, 'select public.book_confession_seat($1, 1)', [rows[0].id]);
+
+    const restricted = await as<{ blocked_day: string }>(parishioner,
+      'select blocked_day::text as blocked_day from public.confession_restricted_booking_days($1::date, $2::date)',
+      ['2027-05-05', '2027-05-15'],
+    );
+    const unrestrictedForPriest = await as<{ blocked_day: string }>(priest,
+      'select blocked_day::text as blocked_day from public.confession_restricted_booking_days($1::date, $2::date)',
+      ['2027-05-05', '2027-05-15'],
+    );
+
+    expect(restricted.rows.map((row) => row.blocked_day)).toEqual([
+      '2027-05-06', '2027-05-07', '2027-05-08', '2027-05-09', '2027-05-10',
+      '2027-05-11', '2027-05-12', '2027-05-13', '2027-05-14',
+    ]);
+    expect(unrestrictedForPriest.rows).toEqual([]);
+  });
+
+  it('asignează duhovnicul la prima rezervare și refuză rezervări la alt preot', async () => {
+    const firstSlot = await createSlot();
+    const otherSlot = await as<{ id: string }>(developer,
+      'select public.create_confession_slot($1, $2::timestamp, $3::timestamp, 2) as id',
+      ['adrian_argintariu', '2027-01-20 10:00:00', '2027-01-20 10:30:00'],
+    );
+    await as(parishioner, 'select public.book_confession_seat($1, 1)', [firstSlot]);
+
+    const assignment = await as<{ assigned_priest_key: string; minimum_booking_interval_days: number }>(
+      parishioner,
+      'select assigned_priest_key, minimum_booking_interval_days from public.confession_my_assignment()',
+    );
+    expect(assignment.rows[0]).toMatchObject({
+      assigned_priest_key: 'alexandru_gherasim',
+      minimum_booking_interval_days: 5,
+    });
+    await expect(as(parishioner, 'select public.book_confession_seat($1, 1)', [otherSlot.rows[0].id]))
+      .rejects.toThrow(/duhovnicul ales în profil/);
+  });
+
+  it('schimbarea duhovnicului anulează programările viitoare la ceilalți preoți', async () => {
+    const firstSlot = await createSlot();
+    const otherSlot = await as<{ id: string }>(developer,
+      'select public.create_confession_slot($1, $2::timestamp, $3::timestamp, 2) as id',
+      ['adrian_argintariu', '2027-01-20 10:00:00', '2027-01-20 10:30:00'],
+    );
+    await as(parishioner, 'select public.book_confession_seat($1, 1)', [firstSlot]);
+    await as(parishioner, 'select public.set_confession_priest($1)', ['adrian_argintariu']);
+
+    const bookings = await db.query<{ count: number }>(
+      'select count(*)::integer as count from public.confession_bookings where profile_id = $1',
+      [parishioner],
+    );
+    const assignment = await as<{ assigned_priest_key: string }>(
+      parishioner,
+      'select assigned_priest_key from public.confession_my_assignment()',
+    );
+
+    expect(bookings.rows[0].count).toBe(0);
+    expect(assignment.rows[0].assigned_priest_key).toBe('adrian_argintariu');
+    await as(parishioner, 'select public.book_confession_seat($1, 1)', [otherSlot.rows[0].id]);
+  });
+
+  it('titularul poate configura intervalul său minim, iar regula se aplică la rezervare', async () => {
+    await as(priest, 'select public.update_confession_priest_booking_policy($1, $2)', ['alexandru_gherasim', 2]);
+    const policy = await as<{ confession_priest_booking_policy: number }>(
+      priest,
+      'select public.confession_priest_booking_policy($1)',
+      ['alexandru_gherasim'],
+    );
+    const firstSlot = await as<{ id: string }>(developer,
+      'select public.create_confession_slot($1, $2::timestamp, $3::timestamp, 1) as id',
+      ['alexandru_gherasim', '2027-02-10 08:00:00', '2027-02-10 08:15:00'],
+    );
+    const secondSlot = await as<{ id: string }>(developer,
+      'select public.create_confession_slot($1, $2::timestamp, $3::timestamp, 1) as id',
+      ['alexandru_gherasim', '2027-02-12 08:00:00', '2027-02-12 08:15:00'],
+    );
+    await as(parishioner, 'select public.book_confession_seat($1, 1)', [firstSlot.rows[0].id]);
+    await as(parishioner, 'select public.book_confession_seat($1, 1)', [secondSlot.rows[0].id]);
+
+    expect(policy.rows[0].confession_priest_booking_policy).toBe(2);
+    await expect(as(priest,
+      'select public.update_confession_priest_booking_policy($1, $2)', ['adrian_argintariu', 2],
+    )).rejects.toThrow(/Neautorizat/);
+  });
+
   it('delegarea acordă acces numai la programul preotului care a delegat', async () => {
     await as(priest, 'select public.set_confession_delegate($1, $2, true)', ['alexandru_gherasim', delegate]);
     const { rows } = await as<{ priest_key: string; can_manage: boolean }>(delegate, 'select * from public.confession_priest_options()');
@@ -205,5 +295,59 @@ describe('programator spovedanie', () => {
       ['alexandru_gherasim'],
     );
     expect(expired.rows[0].heartbeat_confession_presence).toBe(1);
+  });
+
+  it('refuză programări la mai puțin de 5 zile la preotul asignat', async () => {
+    const createOn = async (priestKey: string, day: string, hour = '08') => {
+      const { rows } = await as<{ id: string }>(developer,
+        'select public.create_confession_slot($1, $2::timestamp, $3::timestamp, 2, 15) as id',
+        [priestKey, `${day} ${hour}:00:00`, `${day} ${hour}:30:00`],
+      );
+      return rows[0].id;
+    };
+    const firstDay = await createOn('alexandru_gherasim', '2027-03-10');
+    const sameDay = await createOn('alexandru_gherasim', '2027-03-10', '09');
+    const nextServiceDay = await createOn('alexandru_gherasim', '2027-03-13');
+
+    await as(parishioner, 'select public.book_confession_seat($1, 1)', [firstDay]);
+    await expect(as(parishioner, 'select public.book_confession_seat($1, 1)', [sameDay]))
+      .rejects.toThrow(/cel puțin 5 zile calendaristice/);
+    await expect(as(parishioner, 'select public.book_confession_seat($1, 1)', [nextServiceDay]))
+      .rejects.toThrow(/cel puțin 5 zile calendaristice/);
+  });
+
+  it('refuză la 4 zile, permite exact 5 zile și permite altă programare după anulare', async () => {
+    const createOn = async (day: string) => {
+      const { rows } = await as<{ id: string }>(developer,
+        'select public.create_confession_slot($1, $2::timestamp, $3::timestamp, 2, 15) as id',
+        ['alexandru_gherasim', `${day} 08:00:00`, `${day} 08:30:00`],
+      );
+      return rows[0].id;
+    };
+    const firstDay = await createOn('2027-04-10');
+    const fourDaysLater = await createOn('2027-04-14');
+    const nonconsecutiveDay = await createOn('2027-04-15');
+
+    const firstBooking = await as<{ book_confession_seat: string }>(
+      parishioner,
+      'select public.book_confession_seat($1, 1)',
+      [firstDay],
+    );
+    await expect(as(parishioner, 'select public.book_confession_seat($1, 1)', [fourDaysLater]))
+      .rejects.toThrow(/cel puțin 5 zile calendaristice/);
+    await as(parishioner, 'select public.book_confession_seat($1, 1)', [nonconsecutiveDay]);
+
+    const anotherParishioner = await createUser(db, 'Enoriaș Anulare Test');
+    const bookingToCancel = await as<{ book_confession_seat: string }>(
+      anotherParishioner,
+      'select public.book_confession_seat($1, 2)',
+      [firstDay],
+    );
+    await as(anotherParishioner,
+      'select public.cancel_confession_booking($1)',
+      [bookingToCancel.rows[0].book_confession_seat],
+    );
+    await as(anotherParishioner, 'select public.book_confession_seat($1, 2)', [nonconsecutiveDay]);
+    expect(firstBooking.rows[0].book_confession_seat).toBeTruthy();
   });
 });

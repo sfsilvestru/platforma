@@ -1,0 +1,64 @@
+---
+import AppLayout from '../../layouts/AppLayout.astro';
+import SectionHeading from '../../components/SectionHeading.astro';
+
+const feedback = Astro.url.searchParams.get('stare');
+const notices: Record<string, string> = {
+  actualizata: 'Parola a fost schimbată.',
+  'parola-curenta': 'Parola curentă nu este corectă.',
+  nepotrivita: 'Parolele noi nu coincid.',
+  identica: 'Alegeți o parolă diferită de cea curentă.',
+  politica: 'Parola nouă trebuie să aibă cel puțin 10 caractere și să conțină litere și cifre.',
+  'date-invalide': 'Completați toate câmpurile cu valori valide.',
+  indisponibil: 'Schimbarea parolei nu este disponibilă momentan. Încercați din nou.',
+};
+---
+
+<AppLayout title="Securitate · Profil">
+  <section class="security-page" aria-labelledby="security-title">
+    <header class="security-heading">
+      <a class="back-link" href="/profil">← Profil</a>
+      <p class="eyebrow">Cont personal</p>
+      <SectionHeading id="security-title" title="Securitate" icon="shield" />
+    </header>
+
+    {feedback && notices[feedback] && (
+      <p class:list={['alert', feedback === 'actualizata' ? 'success' : 'alert-error']} role="status">
+        {notices[feedback]}
+      </p>
+    )}
+
+    <section class="security-section" aria-labelledby="password-title">
+      <SectionHeading id="password-title" level="h2" title="Schimbarea parolei" icon="key" />
+      <form method="post" action="/api/profil/parola" class="password-form">
+        <label class="field">
+          <span>Parola curentă</span>
+          <input class="input" type="password" name="parola_curenta" autocomplete="current-password" required />
+        </label>
+        <label class="field">
+          <span>Parola nouă</span>
+          <input class="input" type="password" name="parola_noua" autocomplete="new-password" minlength="10" maxlength="256" required />
+        </label>
+        <label class="field">
+          <span>Confirmați parola nouă</span>
+          <input class="input" type="password" name="confirmare" autocomplete="new-password" minlength="10" maxlength="256" required />
+        </label>
+        <p class="muted password-hint">Minimum 10 caractere, cu litere și cifre.</p>
+        <button class="btn btn-primary" type="submit">Schimbați parola</button>
+      </form>
+    </section>
+  </section>
+</AppLayout>
+
+<style>
+  .security-page { width: min(100%, 54rem); margin-inline: auto; display: grid; gap: 1.25rem; }
+  .security-heading { text-align: center; }
+  .security-heading :global(.section-heading) { margin-top: 0.2rem; }
+  .security-heading .eyebrow { margin: 0; color: var(--liturgic); font-size: 0.75rem; font-weight: 700; text-transform: uppercase; }
+  .back-link { display: inline-block; margin-bottom: 1rem; color: var(--text-muted); text-decoration: none; }
+  .back-link:hover { color: var(--accent-strong); }
+  .security-section { max-width: 36rem; width: 100%; margin-inline: auto; padding-top: 1rem; border-top: 1px solid var(--border); }
+  .security-section :global(.section-heading) { margin-bottom: 1rem; }
+  .password-form { display: grid; gap: 0.85rem; }
+  .password-hint { margin: -0.5rem 0 0; font-size: 0.85rem; }
+</style>

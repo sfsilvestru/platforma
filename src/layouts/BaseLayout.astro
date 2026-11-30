@@ -10,19 +10,80 @@ const currentYear = new Date().getFullYear();
 ---
 
 <!doctype html>
-<html lang="ro" data-theme="dark">
+<html lang="ro" data-theme="light">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="robots" content="noindex, nofollow" />
-    <meta name="color-scheme" content="dark light" />
+    <meta name="color-scheme" content="light dark" />
     <link rel="icon" href="/favicon.png" type="image/png" sizes="64x64" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <title>{title} · Biserica Sfântul Silvestru</title>
     <script is:inline>
       try {
-        if (localStorage.getItem('tema') === 'light') document.documentElement.dataset.theme = 'light';
+        const temaSalvata = localStorage.getItem('tema');
+        if (temaSalvata === 'light' || temaSalvata === 'dark') {
+          document.documentElement.dataset.theme = temaSalvata;
+        }
       } catch {}
+    </script>
+    <script is:inline>
+      const positionKey = `scroll-position:${location.pathname}${location.search}`;
+      const scrollElements = '[data-scroll-restoration]';
+      let saveScheduled = false;
+
+      if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+
+      function saveScrollPosition() {
+        const state = {
+          x: window.scrollX,
+          y: window.scrollY,
+          elements: Array.from(document.querySelectorAll(scrollElements), (element) => ({
+            id: element.getAttribute('data-scroll-restoration'),
+            x: element.scrollLeft,
+            y: element.scrollTop,
+          })),
+        };
+        try {
+          sessionStorage.setItem(positionKey, JSON.stringify(state));
+        } catch {}
+      }
+
+      function scheduleScrollSave() {
+        if (saveScheduled) return;
+        saveScheduled = true;
+        requestAnimationFrame(() => {
+          saveScheduled = false;
+          saveScrollPosition();
+        });
+      }
+
+      function restoreScrollPosition() {
+        if (location.hash) return;
+        let state;
+        try {
+          state = JSON.parse(sessionStorage.getItem(positionKey) ?? 'null');
+        } catch {
+          return;
+        }
+        if (!state || !Number.isFinite(state.x) || !Number.isFinite(state.y)) return;
+
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          for (const saved of state.elements ?? []) {
+            if (typeof saved.id !== 'string') continue;
+            const element = document.querySelector(`[data-scroll-restoration="${CSS.escape(saved.id)}"]`);
+            if (element && Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
+              element.scrollTo(saved.x, saved.y);
+            }
+          }
+          window.scrollTo(state.x, state.y);
+        }));
+      }
+
+      document.addEventListener('scroll', scheduleScrollSave, { capture: true, passive: true });
+      window.addEventListener('scroll', scheduleScrollSave, { passive: true });
+      window.addEventListener('pagehide', saveScrollPosition);
+      window.addEventListener('pageshow', restoreScrollPosition);
     </script>
   </head>
   <body>
@@ -39,7 +100,7 @@ const currentYear = new Date().getFullYear();
 
 <style>
   .site-footer {
-    width: min(100% - 2.5rem, 80rem);
+    width: min(100% - 2.5rem, 66.5rem);
     margin: auto auto 0;
     padding: 0.75rem 0 1.25rem;
     display: flex;

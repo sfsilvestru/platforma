@@ -33,7 +33,7 @@ Stare: **activ** = implementată; **planificat** = definită în catalog și în
 | Cheie | Funcție | Secțiune | Stare | Descriere |
 | --- | --- | --- | --- | --- |
 | `avizier.vizualizare` | Vizualizare avizier și program liturgic | Avizier | planificat | Pagina de după autentificare: anunțuri fixate (stânga) și programul liturgic al săptămânii (dreapta). Structura paginii există; conținutul nu. |
-| `spovedanie.programare` | Programare la spovedanie | Programator spovedanie | activ | Alegerea unuia dintre cei trei preoți și rezervarea/anularea propriului loc într-un interval liber. Identitatea enoriașilor programați este ascunsă celorlalți enoriași. |
+| `spovedanie.programare` | Programare la spovedanie | Programator spovedanie | activ | Un enoriaș este asignat unui duhovnic la prima rezervare sau din profil; schimbarea anulează rezervările viitoare la alți preoți. Poate rezerva/anula locuri la preotul asignat, respectând intervalul minim configurat de acesta. Identitatea altor enoriași rămâne ascunsă. |
 | `cateheza_copii.vizualizare` | Acces la Cateheza copii | Cateheza copii | planificat | Consultarea întâlnirilor și materialelor de cateheză pentru copii. |
 | `cateheza_adulti.vizualizare` | Acces la Cateheza adulți | Cateheza adulți | planificat | Consultarea întâlnirilor și materialelor de cateheză pentru adulți. |
 | `pomelnic.trimitere` | Trimitere formular pomelnic | Formulare pomelnic | planificat | Completarea și trimiterea unui pomelnic pentru vii sau adormiți. |

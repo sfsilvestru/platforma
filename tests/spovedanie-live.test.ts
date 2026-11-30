@@ -24,7 +24,8 @@ describe('endpoint live spovedanie', () => {
         },
       ], error: null })
       .mockResolvedValueOnce({ data: 4, error: null })
-      .mockResolvedValueOnce({ data: [{ priest_key: 'alexandru_gherasim', can_manage: false }], error: null });
+      .mockResolvedValueOnce({ data: [{ priest_key: 'alexandru_gherasim', can_manage: false }], error: null })
+      .mockResolvedValueOnce({ data: [{ blocked_day: '2026-12-03' }], error: null });
     const url = new URL('http://localhost:8787/api/spovedanie/live?preot=alexandru_gherasim&de_la=2026-11-30&pana=2026-12-06');
     const context = { url, locals: { supabase: { rpc } } } as unknown as Parameters<NonNullable<APIRoute>>[0];
 
@@ -40,6 +41,7 @@ describe('endpoint live spovedanie', () => {
       ],
       blocks: [{ id: 'block-a', startsAt: '2026-12-01 10:00:00', endsAt: '2026-12-01 11:00:00', label: 'Slujbă de probă' }],
       activeParishioners: 4,
+      restrictedDays: ['2026-12-03'],
     });
     expect(JSON.stringify(body)).not.toContain('seat_number');
     expect(JSON.stringify(body)).not.toContain('booked_by');

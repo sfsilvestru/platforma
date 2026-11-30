@@ -2,6 +2,10 @@
 import BaseLayout from './BaseLayout.astro';
 import ThemeToggle from '../components/ThemeToggle.astro';
 import ChurchLogo from '../components/ChurchLogo.astro';
+import {
+  Baby, BookOpen, CalendarDays, ChevronDown, HeartHandshake, ImagePlus,
+  LogOut, Newspaper, PanelsTopLeft, Settings2, ShieldCheck, UserRound,
+} from '@lucide/astro';
 import { SECTIONS, normalizePath } from '../lib/permissions/routes';
 import { profileTitle } from '../lib/permissions/profile';
 import { GRANTABLE_KINDS, getFunction } from '../lib/permissions/catalog';
@@ -9,12 +13,26 @@ import { GRANTABLE_KINDS, getFunction } from '../lib/permissions/catalog';
 interface Props {
   title: string;
 }
-
 const { title } = Astro.props;
 const { profile, functions, readOnly } = Astro.locals;
 const current = normalizePath(Astro.url.pathname);
 const nav = SECTIONS.filter((s) => !s.hidden && functions.has(s.requires));
 const showDeveloper = functions.has('dezvoltator.panou');
+const initials = profile?.display_name
+  .trim()
+  .split(/\s+/)
+  .slice(0, 2)
+  .map((part) => [...part][0] ?? '')
+  .join('')
+  .toLocaleUpperCase('ro-RO') ?? '?';
+const sectionIcons = {
+  '/avizier': Newspaper,
+  '/spovedanie': CalendarDays,
+  '/profil': UserRound,
+  '/cateheza-copii': Baby,
+  '/cateheza-adulti': BookOpen,
+  '/pomelnic': HeartHandshake,
+} as const;
 const grantedCount = [...functions].filter((key) => {
   const kind = getFunction(key)?.kind;
   return kind !== undefined && GRANTABLE_KINDS.includes(kind);
@@ -23,51 +41,71 @@ const grantedCount = [...functions].filter((key) => {
 
 <BaseLayout title={title}>
   <header class="app-header">
-    <a class="brand" href="/avizier">
-      <ChurchLogo size="sm" />
-      <span class="serif">Sfântul Silvestru</span>
-    </a>
+    <div class="app-header-inner">
+      <a class="brand" href="/avizier">
+        <ChurchLogo size="sm" />
+        <span class="serif">Sfântul Silvestru</span>
+      </a>
 
-    <nav aria-label="Secțiuni">
-      <ul>
-        {
-          nav.map((s) => (
-            <li>
-              <a href={s.href} aria-current={current === s.href ? 'page' : undefined}>
-                {s.label}
-              </a>
-            </li>
-          ))
-        }
-        {
-          showDeveloper && (
+      <nav class="section-nav" aria-label="Secțiuni">
+        <ul>
+          {nav.map((section) => {
+            const Icon = sectionIcons[section.href as keyof typeof sectionIcons] ?? PanelsTopLeft;
+            return (
+              <li>
+                <a href={section.href} aria-current={current === section.href ? 'page' : undefined}>
+                  <Icon size={17} stroke-width={1.8} aria-hidden="true" />
+                  <span>{section.label}</span>
+                </a>
+              </li>
+            );
+          })}
+          {showDeveloper && (
             <li>
               <a href="/admin/developer" aria-current={current === '/admin/developer' ? 'page' : undefined}>
-                Developer
+                <Settings2 size={17} stroke-width={1.8} aria-hidden="true" />
+                <span>Developer</span>
               </a>
             </li>
-          )
-        }
-      </ul>
-    </nav>
+          )}
+        </ul>
+      </nav>
 
-    <div class="user">
-      {
-        profile && (
-          <span class="who">
-            <span class="name">{profile.display_name}</span>
-            <span class="role muted">
-              {readOnly
-                ? 'Developer · mod doar citire'
-                : `${profile.is_developer ? 'Developer · ' : ''}${profileTitle(profile, grantedCount)} · ID ${profile.account_id}`}
-            </span>
-          </span>
-        )
-      }
-      <ThemeToggle />
-      <form method="post" action="/api/auth/logout">
-        <button type="submit" class="btn">Ieșire</button>
-      </form>
+      <div class="user-tools">
+        <ThemeToggle />
+        {profile && (
+          <details class="account-menu">
+            <summary class="account-trigger" aria-label="Deschide meniul utilizatorului">
+              <span class="avatar" aria-hidden="true">{initials}</span>
+              <span class="account-copy">
+                <strong>{profile.display_name}</strong>
+                <small>{readOnly ? 'Developer · doar citire' : `${profileTitle(profile, grantedCount)} · ID ${profile.account_id}`}</small>
+              </span>
+              <ChevronDown class="account-chevron" size={16} aria-hidden="true" />
+            </summary>
+            <div class="account-dropdown">
+              <div class="photo-slot">
+                <span class="avatar photo-avatar" aria-hidden="true">{initials}</span>
+                <span class="photo-copy"><strong>Fotografie de profil</strong><small>Încărcarea nu este activă</small></span>
+                <button class="photo-upload" type="button" disabled aria-label="Încărcarea fotografiei nu este disponibilă">
+                  <ImagePlus size={18} aria-hidden="true" />
+                </button>
+              </div>
+              <a class="account-menu-item" href="/profil">
+                <UserRound size={17} aria-hidden="true" /><span>Profil</span>
+              </a>
+              <a class="account-menu-item" href="/profil/securitate">
+                <ShieldCheck size={17} aria-hidden="true" /><span>Securitate</span>
+              </a>
+              <form method="post" action="/api/auth/logout">
+                <button class="account-menu-item logout-item" type="submit">
+                  <LogOut size={17} aria-hidden="true" /><span>Ieșire</span>
+                </button>
+              </form>
+            </div>
+          </details>
+        )}
+      </div>
     </div>
   </header>
 
@@ -86,73 +124,181 @@ const grantedCount = [...functions].filter((key) => {
 
 <style>
   .app-header {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.75rem 1.5rem;
-    padding: 0.75rem 1.25rem;
+    padding: 0.65rem 0;
     background: var(--surface);
     border-bottom: 1px solid var(--border);
   }
 
+  .app-header-inner {
+    width: min(calc(100% - 2.5rem), 66.5rem);
+    min-height: 4.5rem;
+    margin-inline: auto;
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr) 13.5rem;
+    grid-template-areas: 'brand nav user';
+    align-items: center;
+    gap: 0.65rem 1rem;
+  }
+
   .brand {
+    grid-area: brand;
     display: inline-flex;
     align-items: center;
-    gap: 0.6rem;
+    gap: 0.75rem;
     color: var(--accent-strong);
     text-decoration: none;
-    font-size: 1.2rem;
+    font-size: 1.35rem;
+    white-space: nowrap;
   }
 
-  nav {
-    flex: 1 1 auto;
+  .brand :global(.church-logo) {
+    height: 3.5rem;
+    filter: drop-shadow(0 0.18rem 0.2rem rgb(0 0 0 / 0.32));
+    transform: translateY(0.18rem);
   }
 
-  nav ul {
+  .section-nav {
+    grid-area: nav;
+    min-width: 0;
+  }
+
+  .section-nav ul {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.25rem;
+    justify-content: center;
+    gap: 0.2rem;
     margin: 0;
     padding: 0;
     list-style: none;
   }
 
-  nav a {
-    display: inline-block;
-    padding: 0.45rem 0.75rem;
-    border-radius: 0.5rem;
+  .section-nav a {
+    min-height: 2.5rem;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.4rem 0.55rem;
+    border-radius: 0.45rem;
     color: var(--text);
     text-decoration: none;
+    font-size: 0.88rem;
+    white-space: nowrap;
   }
 
-  nav a:hover {
+  .section-nav a:hover {
     background: var(--surface-2);
   }
 
-  nav a[aria-current='page'] {
+  .section-nav a[aria-current='page'] {
     background: var(--surface-2);
     color: var(--accent-strong);
     box-shadow: inset 0 -2px 0 var(--accent);
   }
 
-  .user {
-    display: flex;
-    align-items: center;
-    gap: 0.6rem;
-  }
-
-  .who {
+  .user-tools {
+    grid-area: user;
+    justify-self: end;
     display: grid;
-    line-height: 1.2;
-    text-align: right;
+    justify-items: end;
+    gap: 0.25rem;
   }
 
-  .role {
-    font-size: 0.8rem;
+  .user-tools :global(.theme-toggle) {
+    min-height: 1.8rem;
+    padding: 0.15rem 0.55rem;
+    border: 0;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 0.76rem;
   }
 
-  .user form {
-    margin: 0;
+  .account-menu { position: relative; z-index: 20; }
+  .account-trigger {
+    min-width: 11rem;
+    max-width: 13.5rem;
+    min-height: 3rem;
+    display: grid;
+    grid-template-columns: 2.65rem minmax(0, 1fr) 1rem;
+    align-items: center;
+    gap: 0.55rem;
+    padding: 0.15rem 0.65rem 0.15rem 0.15rem;
+    border: 1px solid var(--border);
+    border-radius: 2rem 0.55rem 0.55rem 2rem;
+    background: var(--surface-2);
+    color: var(--text);
+    cursor: pointer;
+    list-style: none;
+  }
+  .account-trigger::-webkit-details-marker { display: none; }
+  .account-menu[open] .account-trigger { border-color: var(--accent); }
+  .avatar {
+    width: 2.65rem;
+    aspect-ratio: 1;
+    display: grid;
+    place-items: center;
+    border: 1px solid color-mix(in srgb, var(--accent) 70%, var(--border));
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--accent) 20%, var(--surface));
+    color: var(--accent-strong);
+    font-family: Georgia, serif;
+    font-size: 0.95rem;
+    font-weight: 700;
+    line-height: 1;
+  }
+  .account-copy { min-width: 0; display: grid; gap: 0.1rem; text-align: left; line-height: 1.2; }
+  .account-copy strong, .photo-copy strong { overflow: hidden; font-size: 0.83rem; text-overflow: ellipsis; white-space: nowrap; }
+  .account-copy small, .photo-copy small { overflow: hidden; color: var(--text-muted); font-size: 0.67rem; text-overflow: ellipsis; white-space: nowrap; }
+  .account-chevron { color: var(--text-muted); transition: transform 120ms ease; }
+  .account-menu[open] .account-chevron { transform: rotate(180deg); }
+  .account-dropdown {
+    position: absolute;
+    top: calc(100% + 0.5rem);
+    right: 0;
+    width: min(18rem, calc(100vw - 2rem));
+    display: grid;
+    gap: 0.2rem;
+    padding: 0.55rem;
+    border: 1px solid var(--border);
+    border-radius: 0.65rem;
+    background: var(--surface);
+    box-shadow: var(--shadow);
+  }
+  .photo-slot { display: grid; grid-template-columns: 2.5rem minmax(0, 1fr) 2.1rem; align-items: center; gap: 0.55rem; padding: 0.45rem 0.35rem 0.65rem; border-bottom: 1px solid var(--border); }
+  .photo-avatar { width: 2.5rem; }
+  .photo-copy { min-width: 0; display: grid; gap: 0.1rem; }
+  .photo-upload { width: 2rem; height: 2rem; display: grid; place-items: center; border: 1px solid var(--border); border-radius: 0.4rem; background: var(--surface-2); color: var(--text-muted); }
+  .photo-upload:disabled { opacity: 0.5; cursor: not-allowed; }
+  .account-menu-item { width: 100%; min-height: 2.5rem; display: flex; align-items: center; gap: 0.65rem; padding: 0.45rem 0.55rem; border: 0; border-radius: 0.4rem; background: transparent; color: var(--text); font: inherit; text-align: left; text-decoration: none; cursor: pointer; }
+  .account-menu-item:hover { background: var(--surface-2); color: var(--accent-strong); }
+  .logout-item { color: var(--liturgic); }
+  .account-dropdown form { margin: 0; }
+
+  @media (max-width: 76rem) {
+    .app-header-inner { grid-template-columns: max-content minmax(0, 1fr) auto; gap: 0.55rem; }
+    .brand { font-size: 1.15rem; }
+    .section-nav a { gap: 0.3rem; padding-inline: 0.4rem; font-size: 0.8rem; }
+    .account-trigger { min-width: 9.5rem; grid-template-columns: 2.4rem minmax(0, 1fr) 0.9rem; }
+    .avatar { width: 2.4rem; }
+  }
+
+  @media (max-width: 58rem) {
+    .app-header-inner { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'brand user' 'nav nav'; }
+    .brand { grid-area: brand; }
+    .section-nav { grid-area: nav; }
+    .section-nav ul { justify-content: flex-start; }
+    .user-tools { grid-area: user; }
+  }
+
+  @media (max-width: 36rem) {
+    .app-header-inner { width: min(calc(100% - 1.5rem), 66.5rem); }
+    .brand { gap: 0.5rem; font-size: 1rem; }
+    .brand :global(.church-logo) { height: 3.25rem; }
+    .account-trigger { min-width: 0; grid-template-columns: 2.25rem 1rem; border-radius: 2rem; padding: 0.1rem; }
+    .account-copy { display: none; }
+    .avatar { width: 2.25rem; }
+    .section-nav ul { gap: 0.1rem; }
+    .section-nav a { min-height: 2.25rem; padding: 0.35rem; font-size: 0.75rem; }
+    .section-nav a span { max-width: 6rem; overflow: hidden; text-overflow: ellipsis; }
   }
 
   .readonly {
@@ -161,8 +307,12 @@ const grantedCount = [...functions].filter((key) => {
   }
 
   .app-main {
-    width: min(100%, 80rem);
+    flex: 1 0 auto;
+    width: min(100%, 69rem);
     margin: 0 auto;
     padding: 1.5rem 1.25rem 3rem;
+    background:
+      radial-gradient(circle at 50% -20%, var(--bg-ornament), transparent 60%),
+      var(--bg);
   }
 </style>

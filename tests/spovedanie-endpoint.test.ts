@@ -1,8 +1,42 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { APIRoute } from 'astro';
 import { POST } from '../src/pages/api/spovedanie/gestionare';
+import { POST as reserve } from '../src/pages/api/spovedanie/rezervare';
 
 describe('endpoint gestionare spovedanie', () => {
+  it('salvează intervalul minim de rezervare în politica preotului', async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: null, error: null });
+    const url = new URL('http://localhost:8787/api/spovedanie/gestionare');
+    const request = new Request(url, {
+      method: 'POST',
+      headers: {
+        Origin: url.origin,
+        Accept: 'text/html,application/xhtml+xml',
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: new URLSearchParams({
+        actiune: 'regula-programare',
+        preot: 'alexandru_gherasim',
+        de_la: '2026-11-30',
+        zile_minime: '7',
+      }),
+    });
+    const context = {
+      request,
+      url,
+      locals: { supabase: { rpc } },
+    } as unknown as Parameters<NonNullable<APIRoute>>[0];
+
+    const response = await POST?.(context);
+
+    expect(response?.status).toBe(303);
+    expect(response?.headers.get('Location')).toContain('stare=regula-salvata');
+    expect(rpc).toHaveBeenCalledWith('update_confession_priest_booking_policy', {
+      p_priest_key: 'alexandru_gherasim',
+      p_minimum_days: 7,
+    });
+  });
+
   it('întoarce redirect cu headere mutabile după salvarea unei sesiuni', async () => {
     const rpc = vi.fn().mockResolvedValue({ data: 'slot-id', error: null });
     const url = new URL('http://localhost:8787/api/spovedanie/gestionare');
@@ -109,5 +143,37 @@ describe('endpoint gestionare spovedanie', () => {
     expect(response?.status).toBe(303);
     expect(response?.headers.get('Location')).toContain('stare=invalid');
     expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it('explică intervalul minim dintre programări', async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: null, error: { code: '23514' } });
+    const url = new URL('http://localhost:8787/api/spovedanie/rezervare');
+    const request = new Request(url, {
+      method: 'POST',
+      headers: {
+        Origin: url.origin,
+        Accept: 'application/json',
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: new URLSearchParams({
+        actiune: 'rezervare',
+        interval: '11111111-1111-4111-8111-111111111111',
+        loc: '1',
+        preot: 'alexandru_gherasim',
+        de_la: '2026-11-30',
+      }),
+    });
+    const context = {
+      request,
+      url,
+      locals: { supabase: { rpc } },
+    } as unknown as Parameters<NonNullable<APIRoute>>[0];
+
+    const response = await reserve?.(context);
+
+    expect(response?.status).toBe(409);
+    expect(await response?.json()).toEqual({
+      error: 'Rezervarea trebuie făcută la duhovnicul ales și trebuie să respecte intervalul minim.',
+    });
   });
 });

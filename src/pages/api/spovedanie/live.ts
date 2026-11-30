@@ -34,17 +34,20 @@ export const GET: APIRoute = async ({ url, locals }) => {
     return jsonResponse({ error: 'Calendar invalid.' }, 400);
   }
 
-  const [calendarResult, presenceResult, optionsResult] = await Promise.all([
+  const [calendarResult, presenceResult, optionsResult, restrictionResult] = await Promise.all([
     locals.supabase.rpc('confession_calendar', { p_priest_key: priest, p_from: from, p_until: until }),
     locals.supabase.rpc('active_confession_visitors', { p_priest_key: priest }),
     locals.supabase.rpc('confession_priest_options'),
+    locals.supabase.rpc('confession_restricted_booking_days', { p_from: from, p_until: until }),
   ]);
-  if (calendarResult.error || presenceResult.error || optionsResult.error) {
+  if (calendarResult.error || presenceResult.error || optionsResult.error || restrictionResult.error) {
     return jsonResponse({ error: 'Disponibilitatea nu a putut fi actualizată.' }, 503);
   }
 
   const options = (optionsResult.data ?? []) as { priest_key: string; can_manage: boolean }[];
   const canManage = Boolean(options.find((option) => option.priest_key === priest)?.can_manage);
+  const restrictedDays = ((restrictionResult.data ?? []) as { blocked_day: string }[])
+    .map((row) => row.blocked_day);
   const slots: {
     id: string;
     sessionId: string;
@@ -79,6 +82,7 @@ export const GET: APIRoute = async ({ url, locals }) => {
     slots,
     blocks,
     activeParishioners: Number(presenceResult.data) || 0,
+    restrictedDays: canManage ? [] : restrictedDays,
   });
 };
 

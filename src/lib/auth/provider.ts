@@ -3,6 +3,7 @@
  * contul tehnic din furnizor (azi Supabase Auth) este un detaliu al adaptorului.
  */
 export type SignInResult = 'ok' | 'invalid' | 'unavailable';
+export type PasswordChangeResult = 'ok' | 'invalid' | 'unavailable';
 
 /** Eșec la crearea/actualizarea contului tehnic; `code` vine de la furnizor (ex. `weak_password`). */
 export class AccountError extends Error {
@@ -22,5 +23,7 @@ export interface AuthProvider {
   signIn(profileId: string, password: string): Promise<SignInResult>;
   /** Creează sau actualizează contul tehnic al profilului, cu parola dată. */
   ensureAccount(profileId: string, password: string, authUserId: string | null): Promise<void>;
+  /** Revalidează parola curentă și schimbă parola contului autentificat prin sesiunea utilizatorului. */
+  changePassword(currentPassword: string, newPassword: string): Promise<PasswordChangeResult>;
   signOut(): Promise<void>;
 }

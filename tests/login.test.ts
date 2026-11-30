@@ -60,6 +60,7 @@ function fake(developer: LoginDeps['developer'] = DEV): Fake {
         state.ensured.push(profileId);
         state.passwords.set(profileId, password);
       },
+      changePassword: async () => 'unavailable',
       signOut: async () => {},
     },
   };

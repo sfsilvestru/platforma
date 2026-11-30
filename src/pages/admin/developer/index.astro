@@ -1,5 +1,6 @@
 ---
 import AppLayout from '../../../layouts/AppLayout.astro';
+import SectionHeading from '../../../components/SectionHeading.astro';
 import PrivilegesPanel from '../../../components/developer/PrivilegesPanel.astro';
 import CreateUsersPanel from '../../../components/developer/CreateUsersPanel.astro';
 import FunctionsPanel from '../../../components/developer/FunctionsPanel.astro';
@@ -15,7 +16,7 @@ const { readOnly } = Astro.locals;
 <AppLayout title="Developer">
   <div class="dev">
     <header>
-      <h1>Consola developer</h1>
+      <SectionHeading title="Consola developer" icon="settings" />
       <p class="muted">
         Modificările se salvează imediat. Regulile de acces sunt aplicate în baza de date; consola doar le afișează.
       </p>
@@ -56,10 +57,7 @@ const { readOnly } = Astro.locals;
     gap: 1.25rem;
   }
 
-  h1 {
-    margin: 0 0 0.25rem;
-    color: var(--accent-strong);
-  }
+  header :global(.section-heading) { justify-content: flex-start; margin-bottom: 0.25rem; }
 
   header p {
     margin: 0;

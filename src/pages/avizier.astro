@@ -1,19 +1,20 @@
 ---
 import AppLayout from '../layouts/AppLayout.astro';
+import SectionHeading from '../components/SectionHeading.astro';
 ---
 
 <AppLayout title="Avizier">
   <h1 class="sr-only">Avizier</h1>
   <div class="avizier">
     <section class="board" aria-labelledby="titlu-anunturi">
-      <h2 id="titlu-anunturi">Anunțuri</h2>
+      <SectionHeading id="titlu-anunturi" level="h2" icon="news" title="Anunțuri" />
       <div class="board-surface">
         <p class="empty muted">Nu există anunțuri fixate deocamdată.</p>
       </div>
     </section>
 
     <aside class="card program" aria-labelledby="titlu-program">
-      <h2 id="titlu-program">Programul liturgic al săptămânii</h2>
+      <SectionHeading id="titlu-program" level="h2" icon="calendar" title="Programul liturgic al săptămânii" />
       <p class="empty muted">Programul săptămânii va fi publicat aici.</p>
     </aside>
   </div>
@@ -33,12 +34,6 @@ import AppLayout from '../layouts/AppLayout.astro';
     }
   }
 
-  h2 {
-    margin: 0 0 1rem;
-    font-size: 1.35rem;
-    color: var(--accent-strong);
-  }
-
   .board-surface {
     min-height: 24rem;
     padding: 1.5rem;
@@ -56,10 +51,6 @@ import AppLayout from '../layouts/AppLayout.astro';
   .program {
     padding: 1.5rem;
     border-top: 3px solid var(--liturgic);
-  }
-
-  .program h2 {
-    text-align: center;
   }
 
   .empty {

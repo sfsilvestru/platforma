@@ -54,6 +54,11 @@ export const POST: APIRoute = async ({ request, url, locals }) => {
   }
 
   if (result.error) {
+    if (result.error.code === '23514') {
+      const message = 'Rezervarea trebuie făcută la duhovnicul ales și trebuie să respecte intervalul minim.';
+      if (request.headers.get('Accept')?.includes('text/html')) return back(url, priest, date, 'regula');
+      return jsonResponse({ error: message }, 409);
+    }
     if (result.error.code === '23505' || result.error.code === '23P01') {
       if (request.headers.get('Accept')?.includes('text/html')) return back(url, priest, date, 'ocupat');
       return jsonResponse({ error: 'Intervalul nu mai are locuri disponibile.' }, 409);

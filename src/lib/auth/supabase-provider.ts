@@ -58,6 +58,23 @@ export function createSupabaseAuthProvider(session: SupabaseClient, admin: () =>
       if (linkError) throw accountError('Legarea', linkError);
     },
 
+    async changePassword(currentPassword, newPassword) {
+      const authUserId = await this.getSessionAuthUserId();
+      if (!authUserId) return 'unavailable';
+
+      const isUnavailable = (error: { status?: number }) =>
+        isAuthRetryableFetchError(error) || error.status === 429 || (error.status ?? 0) >= 500;
+      const { error: verificationError } = await session.auth.signInWithPassword({
+        email: technicalEmail(authUserId),
+        password: currentPassword,
+      });
+      if (verificationError) return isUnavailable(verificationError) ? 'unavailable' : 'invalid';
+
+      const { error: updateError } = await session.auth.updateUser({ password: newPassword });
+      if (updateError) return isUnavailable(updateError) ? 'unavailable' : 'invalid';
+      return 'ok';
+    },
+
     async signOut() {
       await session.auth.signOut({ scope: 'local' });
     },
