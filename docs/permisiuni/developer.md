@@ -11,6 +11,7 @@ Implicit **toate** funcțiile din [functii.md](functii.md) (de bază, moderare, 
 | `dezvoltator.panou` | Acces la consola /admin/developer | activ |
 | `dezvoltator.privilegii` | Matrice utilizatori × funcții, rol de bază și titlu de administrator | activ |
 | `dezvoltator.functii` | Activare și dezactivare globală a funcțiilor | activ |
+| `dezvoltator.corespondenta` | Configurare corespondență: domeniu, căsuțe, membri, redirecționări, șabloane | activ |
 
 Funcții folosite din consolă (implicite pentru developer):
 

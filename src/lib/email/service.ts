@@ -1,7 +1,9 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { decryptIntegrationConfig, integrationIsComplete, type IntegrationKey, type IntegrationValues } from '../integrations/config';
 import { brevoConfigFromValues, createBrevoProvider } from './brevo';
+import { cloudflareConfigFromValues, createCloudflareProvider } from './cloudflare';
 import { EmailNotConfiguredError, type EmailMessage, type EmailProvider } from './provider';
+import { loadCloudflareSend } from '../mail/runtime';
 
 /**
  * Furnizorii disponibili, după cheia integrării din consola developer. Pentru alt furnizor: adaptor nou
@@ -11,6 +13,10 @@ export const EMAIL_PROVIDERS: Partial<Record<IntegrationKey, (values: Integratio
   'email.brevo': (values) => {
     const config = brevoConfigFromValues(values);
     return config ? createBrevoProvider(config) : null;
+  },
+  'email.cloudflare': (values) => {
+    const config = cloudflareConfigFromValues(values);
+    return config ? createCloudflareProvider(config, loadCloudflareSend) : null;
   },
 };
 

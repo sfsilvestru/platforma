@@ -5,6 +5,7 @@ import PrivilegesPanel from '../../../components/developer/PrivilegesPanel.astro
 import CreateUsersPanel from '../../../components/developer/CreateUsersPanel.astro';
 import FunctionsPanel from '../../../components/developer/FunctionsPanel.astro';
 import IntegrationsPanel from '../../../components/developer/IntegrationsPanel.astro';
+import MailPanel from '../../../components/developer/MailPanel.astro';
 import PersonalDataPanel from '../../../components/developer/PersonalDataPanel.astro';
 import GuidesPanel from '../../../components/developer/GuidesPanel.astro';
 import { DEVELOPER_TABS, developerTab } from '../../../lib/developer/tabs';
@@ -50,6 +51,7 @@ const { readOnly } = Astro.locals;
     {active === 'creare' && <CreateUsersPanel />}
     {active === 'functii' && <FunctionsPanel />}
     {active === 'integrari' && <IntegrationsPanel />}
+    {active === 'corespondenta' && <MailPanel />}
     {active === 'date' && <PersonalDataPanel />}
     {active === 'ghiduri' && <GuidesPanel />}
   </div>

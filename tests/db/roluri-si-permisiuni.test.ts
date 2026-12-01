@@ -94,6 +94,7 @@ describe('evaluarea funcțiilor', () => {
       'avizier.vizualizare',
       'cateheza_adulti.vizualizare',
       'cateheza_copii.vizualizare',
+      'corespondenta.mesaje',
       'grupuri_sociale.solicitare',
       'pomelnic.trimitere',
       'spovedanie.programare',

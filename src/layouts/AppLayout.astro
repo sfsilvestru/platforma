@@ -4,7 +4,7 @@ import ThemeToggle from '../components/ThemeToggle.astro';
 import ChurchLogo from '../components/ChurchLogo.astro';
 import {
   Baby, BookOpen, CalendarDays, ChevronDown, HeartHandshake, ImagePlus,
-  LogOut, Menu, Newspaper, PanelsTopLeft, ReceiptText, Settings2, ShieldCheck, UserCog, UserRound, UsersRound, X,
+  LogOut, Mail, Menu, Newspaper, PanelsTopLeft, ReceiptText, Settings2, ShieldCheck, UserCog, UserRound, UsersRound, X,
 } from '@lucide/astro';
 import { SECTIONS, canAccessSection, normalizePath } from '../lib/permissions/routes';
 import { profileTitle } from '../lib/permissions/profile';
@@ -33,6 +33,7 @@ const sectionIcons = {
   '/cateheza-adulti': BookOpen,
   '/pomelnic': HeartHandshake,
   '/abonamente': ReceiptText,
+  '/corespondenta': Mail,
   '/grupuri': UsersRound,
   '/utilizatori': UserCog,
 } as const;

@@ -2,6 +2,17 @@
  * Contractul furnizorului de e-mail. Restul aplicației trimite mesaje doar prin `EmailService`
  * (`Astro.locals.email`); furnizorul concret (azi Brevo) este un detaliu al adaptorului.
  */
+export interface EmailAddress {
+  address: string;
+  name?: string;
+}
+
+export interface EmailAttachment {
+  filename: string;
+  contentType: string;
+  content: Uint8Array;
+}
+
 export interface EmailMessage {
   to: string;
   subject: string;
@@ -10,6 +21,11 @@ export interface EmailMessage {
   replyTo?: string;
   /** Categorii pentru statisticile furnizorului (ex. `invitatie`, `notificare`); fără date personale. */
   tags?: string[];
+  /** Expeditor diferit de cel implicit (ex. căsuța unui preot); domeniul trebuie autorizat la furnizor. */
+  from?: EmailAddress;
+  attachments?: readonly EmailAttachment[];
+  /** Antete de conversație: `Message-ID`, `In-Reply-To`, `References`. */
+  headers?: Record<string, string>;
 }
 
 export interface EmailProvider {

@@ -30,6 +30,7 @@ export const APP_FUNCTIONS = [
   { key: 'pomelnic.trimitere', title: 'Trimitere formular pomelnic', section: 'Formulare pomelnic', kind: 'baza', status: 'planificat' },
   { key: 'grupuri_sociale.solicitare', title: 'Solicitare și administrare grupuri sociale', section: 'Grupuri', kind: 'baza', status: 'activ' },
   { key: 'abonamente.vizualizare', title: 'Abonamente proprii și situația plăților', section: 'Abonamente', kind: 'baza', status: 'activ' },
+  { key: 'corespondenta.mesaje', title: 'Mesaje interne cu preoții și căsuțele de e-mail asignate', section: 'Corespondență', kind: 'baza', status: 'activ' },
 
   { key: 'avizier.anunturi_gestionare', title: 'Publicare, editare și fixare anunțuri', section: 'Avizier', kind: 'moderare', status: 'planificat' },
   { key: 'program.editare', title: 'Editare program liturgic (manual, calendar, import foto)', section: 'Program liturgic', kind: 'moderare', status: 'planificat' },
@@ -45,10 +46,12 @@ export const APP_FUNCTIONS = [
   { key: 'familie.acordare', title: 'Acordarea dreptului de administrare a familiei', section: 'Grupuri', kind: 'administrare', status: 'activ' },
   { key: 'grupuri.aprobare', title: 'Aprobare grupuri sociale, cote de membri și adăugări', section: 'Grupuri', kind: 'administrare', status: 'activ' },
   { key: 'utilizatori.stergere', title: 'Procesarea cererilor de ștergere a conturilor', section: 'Utilizatori', kind: 'administrare', status: 'activ' },
+  { key: 'corespondenta.anunturi', title: 'Anunțuri către toți enoriașii (intern și prin e-mail)', section: 'Corespondență', kind: 'administrare', status: 'activ' },
 
   { key: 'dezvoltator.panou', title: 'Acces la panoul /admin/developer', section: 'Dezvoltare', kind: 'dezvoltare', status: 'activ' },
   { key: 'dezvoltator.privilegii', title: 'Matrice utilizatori × funcții, rol de bază și titlu de administrator', section: 'Dezvoltare', kind: 'dezvoltare', status: 'activ' },
   { key: 'dezvoltator.functii', title: 'Activare și dezactivare globală a funcțiilor', section: 'Dezvoltare', kind: 'dezvoltare', status: 'activ' },
+  { key: 'dezvoltator.corespondenta', title: 'Configurare corespondență: domeniu, căsuțe, membri, redirecționări, șabloane', section: 'Dezvoltare', kind: 'dezvoltare', status: 'activ' },
 ] as const satisfies readonly AppFunction[];
 
 export type FunctionKey = (typeof APP_FUNCTIONS)[number]['key'];

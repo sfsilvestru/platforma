@@ -1,5 +1,15 @@
 /// <reference types="astro/client" />
 
+declare module 'cloudflare:workers' {
+  export const env: Record<string, unknown>;
+}
+
+declare module 'cloudflare:email' {
+  export class EmailMessage {
+    constructor(from: string, to: string, raw: ReadableStream | string);
+  }
+}
+
 declare namespace App {
   interface Locals {
     supabase: import('@supabase/supabase-js').SupabaseClient;

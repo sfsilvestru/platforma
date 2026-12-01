@@ -21,6 +21,7 @@ Toate funcțiile de [preot](preot.md), plus implicit toate funcțiile de moderar
 | `familie.acordare` | Acordarea dreptului de administrare a familiei | activ |
 | `grupuri.aprobare` | Aprobare grupuri sociale, cote de membri și adăugări | activ |
 | `utilizatori.stergere` | Procesarea cererilor de ștergere a conturilor (doar enoriași) | activ |
+| `corespondenta.anunturi` | Anunțuri către toți enoriașii (intern și prin e-mail) | activ |
 
 ## Note
 

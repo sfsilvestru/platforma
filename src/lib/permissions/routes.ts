@@ -32,6 +32,8 @@ export const SECTIONS: readonly Section[] = [
   { href: '/api/abonamente/gestionare', label: 'API gestionare abonamente', requires: 'abonamente.gestionare', hidden: true },
   { href: '/api/abonamente', label: 'API abonamente', requires: 'abonamente.vizualizare', hidden: true },
   { href: '/abonamente', label: 'Abonamente', requires: 'abonamente.vizualizare' },
+  { href: '/corespondenta', label: 'Corespondență', requires: 'corespondenta.mesaje' },
+  { href: '/api/corespondenta', label: 'API corespondență', requires: 'corespondenta.mesaje', hidden: true },
   { href: '/grupuri', label: 'Familie și grupuri', requires: GROUPS_FUNCTIONS },
   { href: '/api/grupuri', label: 'API grupuri', requires: GROUPS_FUNCTIONS, hidden: true },
   { href: '/utilizatori', label: 'Utilizatori', requires: USERS_PAGE_FUNCTIONS },
