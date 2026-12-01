@@ -4,6 +4,7 @@ import SectionHeading from '../../../components/SectionHeading.astro';
 import PrivilegesPanel from '../../../components/developer/PrivilegesPanel.astro';
 import CreateUsersPanel from '../../../components/developer/CreateUsersPanel.astro';
 import FunctionsPanel from '../../../components/developer/FunctionsPanel.astro';
+import ComponentsPanel from '../../../components/developer/ComponentsPanel.astro';
 import IntegrationsPanel from '../../../components/developer/IntegrationsPanel.astro';
 import MailPanel from '../../../components/developer/MailPanel.astro';
 import PersonalDataPanel from '../../../components/developer/PersonalDataPanel.astro';
@@ -49,6 +50,7 @@ const { readOnly } = Astro.locals;
 
     {active === 'privilegii' && <PrivilegesPanel />}
     {active === 'creare' && <CreateUsersPanel />}
+    {active === 'functii' && <ComponentsPanel />}
     {active === 'functii' && <FunctionsPanel />}
     {active === 'integrari' && <IntegrationsPanel />}
     {active === 'corespondenta' && <MailPanel />}
@@ -60,6 +62,8 @@ const { readOnly } = Astro.locals;
 <style>
   .dev {
     display: grid;
+    /* Fără minmax(0, …) tabelele late ar lărgi coloana grilei peste lățimea paginii. */
+    grid-template-columns: minmax(0, 1fr);
     gap: 1.25rem;
   }
 

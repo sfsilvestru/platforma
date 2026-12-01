@@ -9,14 +9,18 @@ import {
 import { SECTIONS, canAccessSection, normalizePath } from '../lib/permissions/routes';
 import { profileTitle } from '../lib/permissions/profile';
 import { GRANTABLE_KINDS, getFunction } from '../lib/permissions/catalog';
+import { headerComponentKey, loadHiddenComponents } from '../lib/ui/components';
 
 interface Props {
   title: string;
 }
 const { title } = Astro.props;
-const { profile, functions, readOnly } = Astro.locals;
+const { profile, functions, readOnly, supabase } = Astro.locals;
 const current = normalizePath(Astro.url.pathname);
-const nav = SECTIONS.filter((s) => !s.hidden && canAccessSection(s, functions));
+const hiddenComponents = readOnly ? new Set<string>() : await loadHiddenComponents(supabase);
+const nav = SECTIONS.filter(
+  (s) => !s.hidden && !hiddenComponents.has(headerComponentKey(s.href)) && canAccessSection(s, functions),
+);
 const showDeveloper = functions.has('dezvoltator.panou');
 const initials = profile?.display_name
   .trim()

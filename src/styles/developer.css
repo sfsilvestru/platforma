@@ -14,11 +14,17 @@
 }
 
 .dev-table-wrap {
-  overflow-x: auto;
+  /* Tabelul derulează în interiorul cadrului; antetul și prima coloană rămân fixate. */
+  max-height: 70vh;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 0.6rem;
 }
 
 .dev-table {
-  border-collapse: collapse;
+  /* `separate` păstrează bordurile pe celulele fixate (cu `collapse` ar derula odată cu conținutul). */
+  border-collapse: separate;
+  border-spacing: 0;
   width: 100%;
   font-size: 0.925rem;
 }
@@ -31,9 +37,30 @@
   vertical-align: middle;
 }
 
+.dev-table tbody tr:last-child > * {
+  border-bottom: 0;
+}
+
 .dev-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
   background: var(--surface-2);
   font-weight: 600;
+}
+
+.dev-table tbody th[scope='row'] {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+}
+
+.dev-table thead th:first-child {
+  left: 0;
+  z-index: 3;
+  border-right: 1px solid var(--border);
 }
 
 .dev-table code {

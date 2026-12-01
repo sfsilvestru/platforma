@@ -11,6 +11,7 @@ Implicit **toate** funcțiile din [functii.md](functii.md) (de bază, moderare, 
 | `dezvoltator.panou` | Acces la consola /admin/developer | activ |
 | `dezvoltator.privilegii` | Matrice utilizatori × funcții, rol de bază și titlu de administrator | activ |
 | `dezvoltator.functii` | Activare și dezactivare globală a funcțiilor | activ |
+| `dezvoltator.componente` | Afișarea sau ascunderea globală a componentelor vizuale | activ |
 | `dezvoltator.corespondenta` | Configurare corespondență: domeniu, căsuțe, membri, redirecționări, șabloane | activ |
 
 Funcții folosite din consolă (implicite pentru developer):
@@ -29,7 +30,7 @@ Instrumentele sunt grupate pe taburi (`/admin/developer?tab=…`):
 
 - **Utilizatori și privilegii** (`privilegii`): matricea utilizatori × funcții, rolul de bază, titlul de administrator și asocierea calendarelor de spovedanie cu profilurile preoților;
 - **Creare utilizatori** (`creare`): cont creat manual (nume vizual, e-mail, telefon, rol, parolă inițială) sau invitație doar cu e-mailul; lista și anularea invitațiilor în așteptare;
-- **Funcții platformă** (`functii`): activarea/dezactivarea globală a funcțiilor;
+- **Funcții platformă** (`functii`): afișarea/ascunderea componentelor vizuale (capitolele din antet, nota de informare privind datele personale pe pagina de autentificare și în profil) și activarea/dezactivarea globală a funcțiilor;
 - **Integrări** (`integrari`): configurările OAuth, Brevo, Cloudinary și R2; e-mail de test prin furnizorul activ;
 - **Date personale** (`date`): starea criptării și criptarea datelor rămase în clar după migrare;
 - **Ghiduri** (`ghiduri`): pașii de înrolare în servicii (Brevo, Cloudflare, Supabase) și schimbarea furnizorului de e-mail; disponibil și în modul doar citire.
