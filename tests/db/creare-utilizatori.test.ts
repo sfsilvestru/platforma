@@ -27,10 +27,34 @@ const createProfile = (actor: string, name: string, role = 'enorias', email: str
     )).rows[0],
   );
 
-const invite = (actor: string, email: string, hash = HASH, role = 'enorias') =>
+const enroll = (actor: string, email: string, name: string | null = null, role = 'enorias') =>
   asUser(db, actor, async (tx) =>
-    (await tx.query<{ invitation_id: string }>('select * from public.create_invitation($1, $2, $3, $4, 7)', [seal(email), lookup(email), hash, role])).rows[0],
+    (await tx.query<{ profile_id: string; account_id: string }>(
+      'select * from public.create_enrollment($1, $2, $3, $4, $5)', [seal(email), lookup(email), ...sealed(name), role],
+    )).rows[0],
   );
+
+const send = (actor: string, profileId: string, hash = HASH) =>
+  asUser(db, actor, async (tx) =>
+    (await tx.query<{ invitation_id: string; email: string; expires_at: Date }>(
+      'select * from public.send_enrollment_invitation($1, $2, 7)', [profileId, hash],
+    )).rows[0],
+  );
+
+const invite = async (actor: string, email: string, hash = HASH, role = 'enorias') => {
+  const enrollment = await enroll(actor, email, null, role);
+  return { ...enrollment, ...(await send(actor, enrollment.profile_id, hash)) };
+};
+
+const list = (actor: string) =>
+  asUser(db, actor, async (tx) =>
+    (await tx.query<{ profile_id: string | null; email: string; pending: boolean; suspended: boolean; expires_at: Date | null }>(
+      'select profile_id, email, pending, suspended, expires_at from public.enrollments_list()',
+    )).rows,
+  );
+
+const suspend = (actor: string, profileId: string, value = true) =>
+  asUser(db, actor, (tx) => tx.query('select public.set_account_suspended($1, $2)', [profileId, value]));
 
 const accept = (hash: string, name: string, phone: string | null = null) =>
   asServer(db, async (tx) =>
@@ -96,36 +120,117 @@ describe('creare manuală', () => {
   });
 });
 
-describe('invitații', () => {
-  it('developerul invită, iar invitatul acceptă o singură dată', async () => {
-    await invite(developer, 'nou@example.test');
-    const status = await asServer(db, async (tx) => (await tx.query('select email from public.invitation_status($1)', [HASH])).rows);
-    expect(status).toEqual([{ email: seal('nou@example.test') }]);
+describe('înrolare', () => {
+  it('adăugarea rezervă ID-ul într-un profil inactiv; numele este opțional', async () => {
+    const { profile_id, account_id } = await enroll(developer, 'rezervat@example.test');
+    expect(Number(account_id)).toBeGreaterThan(100000);
+    const { rows } = await db.query('select display_name, is_active, enrollment_pending, enrolled_by, auth_user_id from public.profiles where id = $1', [profile_id]);
+    expect(rows[0]).toEqual({ display_name: null, is_active: false, enrollment_pending: true, enrolled_by: developer, auth_user_id: null });
+    expect(await list(developer)).toEqual([
+      { profile_id, email: seal('rezervat@example.test'), pending: true, suspended: false, expires_at: null },
+    ]);
 
-    const profileId = await accept(HASH, 'Invitat Nou', '+40700000004');
-    const { rows } = await db.query('select email, email_lookup, role, display_name from public.profiles where id = $1', [profileId]);
+    const named = await enroll(developer, 'cu-nume@example.test', 'Nume Propus');
+    const status = await send(developer, named.profile_id);
+    const [pending] = await asServer(db, async (tx) => (await tx.query('select profile_id, display_name from public.invitation_status($1)', [HASH])).rows);
+    expect(pending).toEqual({ profile_id: named.profile_id, display_name: seal('Nume Propus') });
+    expect(status.email).toBe(seal('cu-nume@example.test'));
+  });
+
+  it('la acceptare profilul rezervat devine activ, cu numele ales de invitat', async () => {
+    const { profile_id } = await invite(developer, 'nou@example.test');
+    expect(await accept(HASH, 'Invitat Nou', '+40700000004')).toBe(profile_id);
+    const { rows } = await db.query('select email, display_name, phone, is_active, enrollment_pending from public.profiles where id = $1', [profile_id]);
     expect(rows[0]).toEqual({
-      email: seal('nou@example.test'),
-      email_lookup: lookup('nou@example.test'),
-      role: 'enorias',
-      display_name: seal('Invitat Nou'),
+      email: seal('nou@example.test'), display_name: seal('Invitat Nou'), phone: seal('+40700000004'), is_active: true, enrollment_pending: false,
     });
     await expect(accept(HASH, 'Altcineva')).rejects.toThrow(/expirată/);
+    expect((await list(developer))[0]).toMatchObject({ pending: false });
   });
 
-  it('o invitație nouă o revocă pe cea veche pentru aceeași adresă', async () => {
-    await invite(developer, 'dublu@example.test', 'c'.repeat(64));
-    await invite(developer, 'Dublu@example.test', 'd'.repeat(64));
-    const old = await asServer(db, async (tx) => (await tx.query('select * from public.invitation_status($1)', ['c'.repeat(64)])).rows);
-    expect(old).toEqual([]);
+  it('retrimiterea invalidează linkul anterior', async () => {
+    const { profile_id } = await invite(developer, 'dublu@example.test', 'c'.repeat(64));
+    await send(developer, profile_id, 'd'.repeat(64));
+    expect(await asServer(db, async (tx) => (await tx.query('select * from public.invitation_status($1)', ['c'.repeat(64)])).rows)).toEqual([]);
+    expect(await asServer(db, async (tx) => (await tx.query('select email from public.invitation_status($1)', ['d'.repeat(64)])).rows)).toHaveLength(1);
   });
 
-  it('respinge invitații pentru e-mailuri existente și fără drept', async () => {
+  it('respinge e-mailuri existente, e-mail lipsă și actori fără drept; doar developerul înrolează preoți', async () => {
     await db.query('update public.profiles set email = $2, email_lookup = $3 where id = $1', [enorias, seal('existent@example.test'), lookup('existent@example.test')]);
-    await expect(invite(developer, 'existent@example.test')).rejects.toThrow();
-    await expect(invite(moderator, 'oricine@example.test')).rejects.toThrow(/Neautorizat/);
+    await expect(enroll(developer, 'existent@example.test')).rejects.toThrow();
+    await expect(asUser(db, developer, (tx) => tx.query(`select * from public.create_enrollment(null, null, null, null, 'enorias')`))).rejects.toThrow(/necriptate/);
+    await expect(enroll(moderator, 'oricine@example.test')).rejects.toThrow(/Neautorizat/);
+    await db.query(`insert into public.user_functions (user_id, function_key) values ($1, 'utilizatori.invitare')`, [enorias]);
+    await expect(enroll(enorias, 'preot@example.test', null, 'preot')).rejects.toThrow(/Neautorizat/);
   });
 
+  it('suspendarea blochează acceptarea și trimiterea; reactivarea le permite din nou', async () => {
+    const { profile_id } = await invite(developer, 'suspendat@example.test');
+    await suspend(developer, profile_id);
+    await expect(accept(HASH, 'Suspendat')).rejects.toThrow();
+    await expect(send(developer, profile_id, 'e'.repeat(64))).rejects.toThrow(/invalidă/);
+    expect((await list(developer))[0]).toMatchObject({ suspended: true, expires_at: null });
+
+    await suspend(developer, profile_id, false);
+    await send(developer, profile_id, 'e'.repeat(64));
+    expect(await accept('e'.repeat(64), 'Reactivat')).toBe(profile_id);
+  });
+
+  it('un cont activ suspendat pierde accesul imediat', async () => {
+    const myProfile = () => asUser(db, enorias, async (tx) => (await tx.query('select id from public.my_profile()')).rows);
+    await suspend(developer, enorias);
+    expect(await myProfile()).toEqual([]);
+    await suspend(developer, enorias, false);
+    expect(await myProfile()).toEqual([{ id: enorias }]);
+  });
+
+  it('înrolarea neacceptată se poate șterge, iar ID-ul nu se refolosește', async () => {
+    const first = await invite(developer, 'sters@example.test');
+    await asUser(db, developer, (tx) => tx.query('select public.delete_enrollment($1)', [first.profile_id]));
+    expect((await db.query('select id from public.invitations where profile_id = $1', [first.profile_id])).rows).toEqual([]);
+    const second = await enroll(developer, 'sters@example.test');
+    expect(Number(second.account_id)).toBeGreaterThan(Number(first.account_id));
+
+    await send(developer, second.profile_id, '5'.repeat(64));
+    await accept('5'.repeat(64), 'Activat Deja');
+    await expect(asUser(db, developer, (tx) => tx.query('select public.delete_enrollment($1)', [second.profile_id]))).rejects.toThrow(/activat/);
+  });
+
+  it('cine invită gestionează doar înrolările proprii; administratorul pe toate', async () => {
+    const priest = await createUser(db, 'Pr. Invitator');
+    const admin = await createUser(db, 'Pr. Administrator');
+    await db.query(`update public.profiles set role = 'preot' where id = any($1::uuid[])`, [[priest, admin]]);
+    await db.query('update public.profiles set is_admin = true where id = $1', [admin]);
+    await db.query(`insert into public.user_functions (user_id, function_key) values ($1, 'utilizatori.invitare')`, [priest]);
+    const fromDeveloper = await invite(developer, 'dev@example.test', 'f'.repeat(64));
+    const fromPriest = await invite(priest, 'preot@example.test', '1'.repeat(64));
+
+    expect((await list(priest)).map((row) => row.profile_id)).toEqual([fromPriest.profile_id]);
+    expect(await list(admin)).toHaveLength(2);
+    await expect(suspend(priest, fromDeveloper.profile_id)).rejects.toThrow(/Neautorizat/);
+    await expect(send(priest, fromDeveloper.profile_id, '6'.repeat(64))).rejects.toThrow(/Neautorizat/);
+    await expect(suspend(priest, enorias)).rejects.toThrow(/Neautorizat/);
+    await asUser(db, priest, (tx) => tx.query('select public.revoke_invitation($1)', [fromDeveloper.invitation_id]));
+    expect(await asServer(db, async (tx) => (await tx.query('select email from public.invitation_status($1)', ['f'.repeat(64)])).rows)).toHaveLength(1);
+
+    await suspend(admin, fromDeveloper.profile_id);
+    await expect(asUser(db, enorias, (tx) => tx.query('select * from public.enrollments_list()'))).rejects.toThrow(/Neautorizat/);
+  });
+
+  it('invitațiile vechi (fără profil rezervat) apar în listă și se pot accepta sau anula', async () => {
+    await db.query(
+      `insert into public.invitations (email, email_lookup, token_hash, invited_by, expires_at) values ($1, $2, $3, $4, now() + interval '1 day')`,
+      [seal('vechi@example.test'), lookup('vechi@example.test'), HASH, developer],
+    );
+    expect(await list(developer)).toEqual([{ profile_id: null, email: seal('vechi@example.test'), pending: true, suspended: false, expires_at: expect.any(Date) }]);
+    const profileId = await accept(HASH, 'Reluare');
+    await asServer(db, (tx) => tx.query('select public.rollback_invitation_acceptance($1)', [profileId]));
+    expect(await asServer(db, async (tx) => (await tx.query('select email from public.invitation_status($1)', [HASH])).rows))
+      .toEqual([{ email: seal('vechi@example.test') }]);
+  });
+});
+
+describe('invitații', () => {
   it('invitațiile expirate sau revocate nu mai pot fi acceptate', async () => {
     const { invitation_id } = await invite(developer, 'expira@example.test');
     await db.query(`update public.invitations set expires_at = now() - interval '1 minute' where id = $1`, [invitation_id]);
@@ -136,15 +241,7 @@ describe('invitații', () => {
     await expect(accept('e'.repeat(64), 'Revocat')).rejects.toThrow();
   });
 
-  it('acceptarea anulată redeschide invitația', async () => {
-    await invite(developer, 'reluare@example.test');
-    const profileId = await accept(HASH, 'Reluare');
-    await asServer(db, (tx) => tx.query('select public.rollback_invitation_acceptance($1)', [profileId]));
-    const status = await asServer(db, async (tx) => (await tx.query('select email from public.invitation_status($1)', [HASH])).rows);
-    expect(status).toEqual([{ email: seal('reluare@example.test') }]);
-  });
-
-  it('lista invitațiilor este vizibilă doar cu funcția, fără hash-ul tokenului', async () => {
+  it('tabelul invitațiilor este vizibil doar cu funcția, fără hash-ul tokenului', async () => {
     await invite(developer, 'lista@example.test');
     const visible = await asUser(db, developer, async (tx) => (await tx.query('select email from public.invitations')).rows);
     expect(visible).toEqual([{ email: seal('lista@example.test') }]);
@@ -154,23 +251,7 @@ describe('invitații', () => {
     expect(hidden).toEqual([]);
   });
 
-  it('cine invită fără să fie administrator vede și anulează doar invitațiile proprii', async () => {
-    const priest = await createUser(db, 'Pr. Invitator');
-    await db.query(`update public.profiles set role = 'preot' where id = $1`, [priest]);
-    await db.query(`insert into public.user_functions (user_id, function_key) values ($1, 'utilizatori.invitare')`, [priest]);
-    const fromDeveloper = await invite(developer, 'dev@example.test', 'f'.repeat(64));
-    await invite(priest, 'preot@example.test', '1'.repeat(64));
-
-    const seen = await asUser(db, priest, async (tx) => (await tx.query('select email from public.invitations')).rows);
-    expect(seen).toEqual([{ email: seal('preot@example.test') }]);
-    await asUser(db, priest, (tx) => tx.query('select public.revoke_invitation($1)', [fromDeveloper.invitation_id]));
-    const stillOpen = await asServer(db, async (tx) => (await tx.query('select email from public.invitation_status($1)', ['f'.repeat(64)])).rows);
-    expect(stillOpen).toHaveLength(1);
-    const all = await asUser(db, developer, async (tx) => (await tx.query('select email from public.invitations')).rows);
-    expect(all).toHaveLength(2);
-  });
-
-  it('invitațiile închise de peste 30 de zile sunt șterse la următoarea invitație', async () => {
+  it('invitațiile închise de peste 30 de zile sunt șterse la următoarea trimitere', async () => {
     const { invitation_id } = await invite(developer, 'veche@example.test', '2'.repeat(64));
     await db.query(`update public.invitations set expires_at = now() - interval '31 days' where id = $1`, [invitation_id]);
     await invite(developer, 'noua@example.test', '3'.repeat(64));

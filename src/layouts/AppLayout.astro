@@ -4,7 +4,7 @@ import ThemeToggle from '../components/ThemeToggle.astro';
 import ChurchLogo from '../components/ChurchLogo.astro';
 import {
   Baby, BookOpen, CalendarDays, ChevronDown, HeartHandshake, ImagePlus,
-  LogOut, Newspaper, PanelsTopLeft, Settings2, ShieldCheck, UserCog, UserRound, UsersRound,
+  LogOut, Menu, Newspaper, PanelsTopLeft, ReceiptText, Settings2, ShieldCheck, UserCog, UserRound, UsersRound, X,
 } from '@lucide/astro';
 import { SECTIONS, canAccessSection, normalizePath } from '../lib/permissions/routes';
 import { profileTitle } from '../lib/permissions/profile';
@@ -32,6 +32,7 @@ const sectionIcons = {
   '/cateheza-copii': Baby,
   '/cateheza-adulti': BookOpen,
   '/pomelnic': HeartHandshake,
+  '/abonamente': ReceiptText,
   '/grupuri': UsersRound,
   '/utilizatori': UserCog,
 } as const;
@@ -42,21 +43,31 @@ const grantedCount = [...functions].filter((key) => {
 ---
 
 <BaseLayout title={title}>
-  <header class="app-header">
+  <header class="app-header" data-app-header>
     <div class="app-header-inner">
-      <a class="brand" href="/avizier">
+      <a class="brand" href="/" aria-label="Biserica Sfântul Silvestru – pagina principală">
         <ChurchLogo size="sm" />
-        <span class="serif">Sfântul Silvestru</span>
+        <span class="brand-name serif" aria-hidden="true">
+          <span class="brand-kicker">Biserica</span>
+          <span>Sfântul</span>
+          <span>Silvestru</span>
+        </span>
       </a>
 
-      <nav class="section-nav" aria-label="Secțiuni">
+      <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="meniu-sectiuni" data-nav-toggle>
+        <Menu class="icon-open" size={21} aria-hidden="true" />
+        <X class="icon-close" size={21} aria-hidden="true" />
+        <span>Meniu</span>
+      </button>
+
+      <nav id="meniu-sectiuni" class="section-nav" aria-label="Secțiuni">
         <ul>
           {nav.map((section) => {
             const Icon = sectionIcons[section.href as keyof typeof sectionIcons] ?? PanelsTopLeft;
             return (
               <li>
                 <a href={section.href} aria-current={current === section.href ? 'page' : undefined}>
-                  <Icon size={17} stroke-width={1.8} aria-hidden="true" />
+                  <Icon size={18} stroke-width={1.9} aria-hidden="true" />
                   <span>{section.label}</span>
                 </a>
               </li>
@@ -65,31 +76,37 @@ const grantedCount = [...functions].filter((key) => {
           {showDeveloper && (
             <li>
               <a href="/admin/developer" aria-current={current === '/admin/developer' ? 'page' : undefined}>
-                <Settings2 size={17} stroke-width={1.8} aria-hidden="true" />
+                <Settings2 size={18} stroke-width={1.9} aria-hidden="true" />
                 <span>Developer</span>
               </a>
             </li>
           )}
         </ul>
+        <div class="nav-extra">
+          <ThemeToggle />
+        </div>
       </nav>
 
       <div class="user-tools">
         <ThemeToggle />
         {profile && (
-          <details class="account-menu">
-            <summary class="account-trigger" aria-label="Deschide meniul utilizatorului">
+          <details class="account-menu" data-account-menu>
+            <summary class="account-trigger" aria-label="Contul meu – deschide meniul contului">
               <span class="avatar" aria-hidden="true">{initials}</span>
-              <span class="account-copy">
-                <strong>{profile.display_name}</strong>
-                <small>{readOnly ? 'Developer · doar citire' : `${profileTitle(profile, grantedCount)} · ID ${profile.account_id}`}</small>
+              <span class="account-copy" aria-hidden="true">
+                <strong>Contul meu</strong>
+                <small>{readOnly ? 'Doar citire' : 'Profil și securitate'}</small>
               </span>
               <ChevronDown class="account-chevron" size={16} aria-hidden="true" />
             </summary>
             <div class="account-dropdown">
               <div class="photo-slot">
                 <span class="avatar photo-avatar" aria-hidden="true">{initials}</span>
-                <span class="photo-copy"><strong>Fotografie de profil</strong><small>Încărcarea nu este activă</small></span>
-                <button class="photo-upload" type="button" disabled aria-label="Încărcarea fotografiei nu este disponibilă">
+                <span class="photo-copy">
+                  <strong>{profile.display_name}</strong>
+                  <small>{readOnly ? 'Developer · doar citire' : `${profileTitle(profile, grantedCount)} · ID ${profile.account_id}`}</small>
+                </span>
+                <button class="photo-upload" type="button" disabled aria-label="Încărcarea fotografiei de profil nu este disponibilă">
                   <ImagePlus size={18} aria-hidden="true" />
                 </button>
               </div>
@@ -124,39 +141,99 @@ const grantedCount = [...functions].filter((key) => {
   </main>
 </BaseLayout>
 
+<script>
+  const header = document.querySelector<HTMLElement>('[data-app-header]');
+  const toggle = header?.querySelector<HTMLButtonElement>('[data-nav-toggle]');
+  const nav = header?.querySelector<HTMLElement>('#meniu-sectiuni');
+  const account = header?.querySelector<HTMLDetailsElement>('[data-account-menu]');
+
+  if (header && toggle && nav) {
+    const isOpen = () => toggle.getAttribute('aria-expanded') === 'true';
+    const setNav = (open: boolean) => {
+      header.toggleAttribute('data-nav-open', open);
+      toggle.setAttribute('aria-expanded', String(open));
+    };
+
+    toggle.addEventListener('click', () => {
+      const open = !isOpen();
+      setNav(open);
+      if (open && account) account.open = false;
+    });
+    account?.addEventListener('toggle', () => {
+      if (account.open) setNav(false);
+    });
+    document.addEventListener('click', (event) => {
+      const target = event.target as Node;
+      if (isOpen() && !nav.contains(target) && !toggle.contains(target)) setNav(false);
+      if (account?.open && !account.contains(target)) account.open = false;
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape') return;
+      if (isOpen()) {
+        setNav(false);
+        toggle.focus();
+      } else if (account?.open) {
+        account.open = false;
+        account.querySelector('summary')?.focus();
+      }
+    });
+    matchMedia('(max-width: 68rem)').addEventListener('change', (event) => {
+      if (!event.matches) setNav(false);
+    });
+  }
+</script>
+
 <style>
   .app-header {
+    position: relative;
+    z-index: 30;
     padding: 0.65rem 0;
     background: var(--surface);
     border-bottom: 1px solid var(--border);
   }
 
   .app-header-inner {
-    width: min(calc(100% - 2.5rem), 66.5rem);
-    min-height: 4.5rem;
+    width: min(calc(100% - 2.5rem), 72rem);
     margin-inline: auto;
     display: grid;
-    grid-template-columns: max-content minmax(0, 1fr) 13.5rem;
+    grid-template-columns: max-content minmax(0, 1fr) auto;
     grid-template-areas: 'brand nav user';
     align-items: center;
-    gap: 0.65rem 1rem;
+    gap: 0.5rem 1.25rem;
   }
 
   .brand {
     grid-area: brand;
+    justify-self: start;
+    min-width: 0;
     display: inline-flex;
     align-items: center;
-    gap: 0.75rem;
+    gap: 0.85rem;
+    border-radius: 0.5rem;
     color: var(--accent-strong);
     text-decoration: none;
-    font-size: 1.35rem;
-    white-space: nowrap;
   }
 
   .brand :global(.church-logo) {
-    height: 3.5rem;
+    height: 4.75rem;
     filter: drop-shadow(0 0.18rem 0.2rem rgb(0 0 0 / 0.32));
-    transform: translateY(0.18rem);
+    transform: translateY(0.15rem);
+  }
+
+  .brand-name {
+    display: grid;
+    font-size: 1.65rem;
+    line-height: 1.04;
+    white-space: nowrap;
+  }
+
+  .brand-kicker {
+    margin-bottom: 0.2rem;
+    color: var(--text-muted);
+    font-size: 0.44em;
+    font-weight: 700;
+    letter-spacing: 0.24em;
+    text-transform: uppercase;
   }
 
   .section-nav {
@@ -168,7 +245,7 @@ const grantedCount = [...functions].filter((key) => {
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
-    gap: 0.2rem;
+    gap: 0.15rem 0.2rem;
     margin: 0;
     padding: 0;
     list-style: none;
@@ -178,63 +255,80 @@ const grantedCount = [...functions].filter((key) => {
     min-height: 2.5rem;
     display: inline-flex;
     align-items: center;
-    gap: 0.4rem;
-    padding: 0.4rem 0.55rem;
-    border-radius: 0.45rem;
+    gap: 0.45rem;
+    padding: 0.4rem 0.65rem;
+    border-radius: 0.5rem;
     color: var(--text);
+    font-size: 0.95rem;
+    font-weight: 550;
     text-decoration: none;
-    font-size: 0.88rem;
     white-space: nowrap;
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+
+  .section-nav a :global(svg) {
+    flex: none;
+    color: var(--accent);
   }
 
   .section-nav a:hover {
     background: var(--surface-2);
+    color: var(--accent-strong);
   }
 
   .section-nav a[aria-current='page'] {
     background: var(--surface-2);
     color: var(--accent-strong);
-    box-shadow: inset 0 -2px 0 var(--accent);
+    box-shadow: inset 0 -3px 0 var(--accent);
   }
 
   .user-tools {
     grid-area: user;
-    justify-self: end;
+    position: relative;
     display: grid;
     justify-items: end;
-    gap: 0.25rem;
+    gap: 0.2rem;
   }
 
   .user-tools :global(.theme-toggle) {
-    min-height: 1.8rem;
+    min-height: 1.9rem;
     padding: 0.15rem 0.55rem;
-    border: 0;
+    border-color: transparent;
     background: transparent;
     color: var(--text-muted);
-    font-size: 0.76rem;
+    font-size: 0.8rem;
   }
 
-  .account-menu { position: relative; z-index: 20; }
+  .user-tools :global(.theme-toggle:hover) {
+    background: var(--surface-2);
+    color: var(--text);
+  }
+
+  .nav-toggle,
+  .nav-extra {
+    display: none;
+  }
+
   .account-trigger {
-    min-width: 11rem;
-    max-width: 13.5rem;
     min-height: 3rem;
     display: grid;
-    grid-template-columns: 2.65rem minmax(0, 1fr) 1rem;
+    grid-template-columns: 2.5rem minmax(0, 1fr) 1rem;
     align-items: center;
-    gap: 0.55rem;
-    padding: 0.15rem 0.65rem 0.15rem 0.15rem;
+    gap: 0.6rem;
+    padding: 0.2rem 0.75rem 0.2rem 0.2rem;
     border: 1px solid var(--border);
-    border-radius: 2rem 0.55rem 0.55rem 2rem;
+    border-radius: 2rem;
     background: var(--surface-2);
     color: var(--text);
     cursor: pointer;
     list-style: none;
+    transition: border-color 120ms ease;
   }
   .account-trigger::-webkit-details-marker { display: none; }
+  .account-trigger:hover,
   .account-menu[open] .account-trigger { border-color: var(--accent); }
   .avatar {
-    width: 2.65rem;
+    width: 2.5rem;
     aspect-ratio: 1;
     display: grid;
     place-items: center;
@@ -247,16 +341,19 @@ const grantedCount = [...functions].filter((key) => {
     font-weight: 700;
     line-height: 1;
   }
-  .account-copy { min-width: 0; display: grid; gap: 0.1rem; text-align: left; line-height: 1.2; }
-  .account-copy strong, .photo-copy strong { overflow: hidden; font-size: 0.83rem; text-overflow: ellipsis; white-space: nowrap; }
-  .account-copy small, .photo-copy small { overflow: hidden; color: var(--text-muted); font-size: 0.67rem; text-overflow: ellipsis; white-space: nowrap; }
+  .account-copy { min-width: 0; display: grid; gap: 0.05rem; text-align: left; line-height: 1.2; }
+  .account-copy strong { font-size: 0.92rem; white-space: nowrap; }
+  .account-copy small { color: var(--text-muted); font-size: 0.74rem; white-space: nowrap; }
+  .photo-copy strong { overflow: hidden; font-size: 0.88rem; text-overflow: ellipsis; white-space: nowrap; }
+  .photo-copy small { overflow: hidden; color: var(--text-muted); font-size: 0.72rem; text-overflow: ellipsis; white-space: nowrap; }
   .account-chevron { color: var(--text-muted); transition: transform 120ms ease; }
   .account-menu[open] .account-chevron { transform: rotate(180deg); }
   .account-dropdown {
     position: absolute;
     top: calc(100% + 0.5rem);
     right: 0;
-    width: min(18rem, calc(100vw - 2rem));
+    z-index: 2;
+    width: min(18rem, calc(100vw - 1.5rem));
     display: grid;
     gap: 0.2rem;
     padding: 0.55rem;
@@ -275,32 +372,132 @@ const grantedCount = [...functions].filter((key) => {
   .logout-item { color: var(--liturgic); }
   .account-dropdown form { margin: 0; }
 
-  @media (max-width: 76rem) {
-    .app-header-inner { grid-template-columns: max-content minmax(0, 1fr) auto; gap: 0.55rem; }
-    .brand { font-size: 1.15rem; }
-    .section-nav a { gap: 0.3rem; padding-inline: 0.4rem; font-size: 0.8rem; }
-    .account-trigger { min-width: 9.5rem; grid-template-columns: 2.4rem minmax(0, 1fr) 0.9rem; }
-    .avatar { width: 2.4rem; }
+  @media (max-width: 68rem) {
+    .app-header { padding-block: 0.6rem; }
+    .app-header-inner {
+      grid-template-columns: auto auto minmax(0, 1fr) auto;
+      grid-template-areas: 'brand toggle . user';
+      gap: 0.5rem 1rem;
+    }
+    .brand :global(.church-logo) { height: 4rem; }
+    .brand-name { font-size: 1.4rem; }
+    .user-tools { display: flex; align-items: center; gap: 0.5rem; }
+    .user-tools :global(.theme-toggle) { width: 2.75rem; min-height: 2.75rem; padding: 0; }
+    .user-tools :global(.theme-toggle .label) {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+    }
+
+    .nav-toggle {
+      grid-area: toggle;
+      min-height: 2.75rem;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      padding: 0.4rem 0.85rem 0.4rem 0.7rem;
+      border: 1px solid var(--border);
+      border-radius: 0.7rem;
+      background: var(--surface-2);
+      color: var(--text);
+      font: inherit;
+      font-size: 0.95rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .nav-toggle:hover,
+    .nav-toggle[aria-expanded='true'] { border-color: var(--accent); color: var(--accent-strong); }
+    .nav-toggle :global(.icon-close),
+    .nav-toggle[aria-expanded='true'] :global(.icon-open) { display: none; }
+    .nav-toggle[aria-expanded='true'] :global(.icon-close) { display: block; }
+
+    .section-nav {
+      position: absolute;
+      top: 100%;
+      inset-inline: 0;
+      max-height: calc(100dvh - 5.5rem);
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      padding: 0.85rem max(1.25rem, calc((100% - 72rem) / 2)) 1.1rem;
+      border-top: 0;
+      border-bottom: 1px solid var(--border);
+      background: color-mix(in srgb, var(--surface) 78%, transparent);
+      -webkit-backdrop-filter: blur(18px) saturate(1.4);
+      backdrop-filter: blur(18px) saturate(1.4);
+      box-shadow: var(--shadow);
+      opacity: 0;
+      visibility: hidden;
+      transform: translateY(-0.5rem);
+      transition: opacity 160ms ease, transform 160ms ease, visibility 0s linear 160ms;
+    }
+    .app-header[data-nav-open] .section-nav {
+      opacity: 1;
+      visibility: visible;
+      transform: none;
+      transition: opacity 160ms ease, transform 160ms ease;
+    }
+    .section-nav ul {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+      gap: 0.4rem;
+      padding: 0;
+    }
+    .section-nav a {
+      width: 100%;
+      min-height: 3.1rem;
+      padding: 0.6rem 0.9rem;
+      border: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+      border-radius: 0.7rem;
+      background: color-mix(in srgb, var(--surface-2) 55%, transparent);
+      font-size: 1.05rem;
+    }
+    .section-nav a[aria-current='page'] {
+      border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+      background: color-mix(in srgb, var(--accent) 14%, transparent);
+      box-shadow: none;
+    }
   }
 
-  @media (max-width: 58rem) {
-    .app-header-inner { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'brand user' 'nav nav'; }
-    .brand { grid-area: brand; }
-    .section-nav { grid-area: nav; }
-    .section-nav ul { justify-content: flex-start; }
-    .user-tools { grid-area: user; }
+  @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .section-nav { background: var(--surface); }
   }
 
-  @media (max-width: 36rem) {
-    .app-header-inner { width: min(calc(100% - 1.5rem), 66.5rem); }
-    .brand { gap: 0.5rem; font-size: 1rem; }
-    .brand :global(.church-logo) { height: 3.25rem; }
-    .account-trigger { min-width: 0; grid-template-columns: 2.25rem 1rem; border-radius: 2rem; padding: 0.1rem; }
-    .account-copy { display: none; }
+  @media (max-width: 40rem) {
+    .app-header-inner { width: min(calc(100% - 1.5rem), 66.5rem); gap: 0.5rem; }
+    .section-nav { padding-inline: 0.75rem; }
+    .section-nav ul { grid-template-columns: minmax(0, 1fr); }
+    .brand { gap: 0.6rem; }
+    .brand :global(.church-logo) { height: 3.4rem; }
+    .brand-name { font-size: 1.12rem; }
+    .brand-kicker { margin-bottom: 0.1rem; }
+    .user-tools { gap: 0.35rem; }
+    .user-tools :global(.theme-toggle) { display: none; }
+    .nav-extra {
+      display: block;
+      margin-top: 0.6rem;
+      padding-top: 0.6rem;
+      border-top: 1px solid var(--border);
+    }
+    .nav-extra :global(.theme-toggle) { width: 100%; min-height: 3rem; justify-content: flex-start; }
+    .nav-extra :global(.theme-toggle .label) { position: static; width: auto; height: auto; overflow: visible; clip: auto; }
+    .account-trigger { grid-template-columns: 2.25rem; gap: 0; padding: 0.15rem; }
+    .account-copy, .account-trigger :global(.account-chevron) { display: none; }
     .avatar { width: 2.25rem; }
-    .section-nav ul { gap: 0.1rem; }
-    .section-nav a { min-height: 2.25rem; padding: 0.35rem; font-size: 0.75rem; }
-    .section-nav a span { max-width: 6rem; overflow: hidden; text-overflow: ellipsis; }
+    .photo-avatar { width: 2.5rem; }
+    .nav-toggle { min-height: 2.6rem; gap: 0.35rem; padding: 0.35rem 0.7rem 0.35rem 0.55rem; }
+  }
+
+  @media (max-width: 22.5rem) {
+    .brand :global(.church-logo) { height: 3rem; }
+    .brand-name { font-size: 1rem; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .section-nav,
+    .app-header[data-nav-open] .section-nav { transition: none; }
   }
 
   .readonly {

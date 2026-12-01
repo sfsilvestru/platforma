@@ -115,5 +115,6 @@ describe('rute pentru crearea utilizatorilor', () => {
     expect(sectionFor('/api/utilizatori/creare')?.requires).toBe('utilizatori.creare_manuala');
     expect(sectionFor('/api/utilizatori/invitatie')?.requires).toBe('utilizatori.invitare');
     expect(sectionFor('/api/utilizatori/invitatie-revocare')?.requires).toBe('utilizatori.invitare');
+    expect(sectionFor('/api/utilizatori/inrolare')?.requires).toBe('utilizatori.invitare');
   });
 });

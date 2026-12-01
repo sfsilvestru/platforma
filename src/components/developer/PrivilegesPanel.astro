@@ -30,7 +30,8 @@ const [profilesResult, grantsResult, linksResult] = results ?? [null, null, null
 const loadError = profilesResult?.error || grantsResult?.error || linksResult?.error;
 if (loadError) console.error('Panou developer: încărcare eșuată', { code: loadError.code });
 
-const profiles = await revealRows(personalData, profilesResult?.data ?? [], 'display_name', 'display_name', { sort: true });
+const profiles = (await revealRows(personalData, profilesResult?.data ?? [], 'display_name', 'display_name', { sort: true }))
+  .map((p) => ({ ...p, display_name: p.display_name ?? '(înrolare în așteptare)' }));
 const links = await revealRows(personalData, (linksResult?.data ?? []) as PriestLink[], 'profile_display_name', 'display_name');
 const priestProfiles = profiles.filter((p) => p.role === 'preot' && p.is_active);
 const grants = new Set((grantsResult?.data ?? []).map((g) => `${g.user_id}:${g.function_key}`));

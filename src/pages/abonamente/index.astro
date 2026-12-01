@@ -1,0 +1,325 @@
+---
+import AppLayout from '../../layouts/AppLayout.astro';
+import SectionHeading from '../../components/SectionHeading.astro';
+import { Settings2 } from '@lucide/astro';
+import { revealRows } from '../../lib/personal-data/cipher';
+import {
+  MAX_COPIES,
+  PAYMENT_METHOD_LABELS,
+  PERIOD_UNITS,
+  STATUS_LABELS,
+  formatDay,
+  formatMoney,
+  formatMonth,
+  overduePeriods,
+  periodsLabel,
+  type MySubscription,
+  type PaymentRow,
+  type ServiceRow,
+} from '../../lib/subscriptions';
+import '../../styles/developer.css';
+
+const { supabase, functions, personalData, readOnly } = Astro.locals;
+const canManage = functions.has('abonamente.gestionare');
+const empty = { data: [], error: null };
+
+const [servicesResult, subscriptionsResult, paymentsResult] = readOnly
+  ? [empty, empty, empty]
+  : await Promise.all([
+    supabase.rpc('subscription_services_list'),
+    supabase.rpc('my_subscriptions'),
+    supabase.rpc('my_subscription_payments'),
+  ]);
+const loadError = servicesResult.error || subscriptionsResult.error || paymentsResult.error;
+if (loadError) console.error('Abonamentele nu au putut fi încărcate', { code: loadError.code });
+
+const services = (servicesResult.data ?? []) as ServiceRow[];
+const subscriptions = await revealRows(personalData, (subscriptionsResult.data ?? []) as MySubscription[], 'delivery_address', 'address');
+const payments = (paymentsResult.data ?? []) as PaymentRow[];
+const paymentsBySubscription = new Map<string, PaymentRow[]>();
+for (const payment of payments) {
+  paymentsBySubscription.set(payment.subscription_id, [...(paymentsBySubscription.get(payment.subscription_id) ?? []), payment]);
+}
+const openServiceIds = new Set(subscriptions.filter((s) => s.status !== 'incheiat').map((s) => s.service_id));
+const available = services.filter((service) => !openServiceIds.has(service.service_id));
+
+const priceLabel = (cents: number, period: MySubscription['period']) => `${formatMoney(cents)} / ${PERIOD_UNITS[period].one}`;
+---
+
+<AppLayout title="Abonamente">
+  <div class="subs-page" data-subs-page>
+    <header>
+      <SectionHeading title="Abonamente" icon="receipt" />
+      <p class="muted">
+        Abonamentele la publicațiile și serviciile parohiei (de exemplu ziarul „Lumina”) și situația plăților. Plata se face
+        la parohie, în numerar sau prin transfer, și este înregistrată aici de parohie.
+      </p>
+    </header>
+
+    {canManage && (
+      <a class="card manage-link" href="/abonamente/gestionare">
+        <Settings2 size={22} aria-hidden="true" />
+        <span>
+          <strong>Gestionare servicii cu abonare</strong>
+          <small class="muted">Servicii și prețuri, cereri de abonare, abonați, plăți și reamintiri</small>
+        </span>
+      </a>
+    )}
+
+    {loadError && <p class="alert alert-error" role="alert">Datele nu au putut fi încărcate. Reîncărcați pagina.</p>}
+    {readOnly && <p class="muted">Indisponibil în modul doar citire.</p>}
+
+    <section class="card dev-block" aria-labelledby="titlu-abonamentele-mele">
+      <h2 id="titlu-abonamentele-mele">Abonamentele mele</h2>
+      {subscriptions.length === 0 ? (
+        <p class="muted">Nu aveți niciun abonament. Puteți cere abonarea la unul dintre serviciile de mai jos.</p>
+      ) : (
+        <div class="sub-list">
+          {subscriptions.map((sub) => {
+            const overdue = overduePeriods(sub);
+            const history = paymentsBySubscription.get(sub.subscription_id) ?? [];
+            return (
+              <article class="sub-card" data-subscription={sub.subscription_id} aria-labelledby={`abonament-${sub.subscription_id}`}>
+                <div class="sub-head">
+                  <h3 id={`abonament-${sub.subscription_id}`}>{sub.service_name}</h3>
+                  <span class:list={['badge', `badge-${sub.status}`]}>{STATUS_LABELS[sub.status]}</span>
+                </div>
+                <p class="alert dev-feedback" role="status" aria-live="polite" hidden data-feedback></p>
+
+                {sub.status !== 'cerere' && (
+                  <p class:list={['alert', 'balance', overdue > 0 ? 'alert-error' : 'alert-success']}>
+                    {overdue > 0
+                      ? `Restanță: ${periodsLabel(sub.period, overdue)} · ${formatMoney(Number(sub.owed_cents))}`
+                      : sub.status === 'activ' ? 'Plățile sunt la zi.' : 'Nu există restanțe.'}
+                  </p>
+                )}
+
+                <dl class="facts">
+                  <div><dt>Cost</dt><dd>{priceLabel(sub.price_cents, sub.period)} · {sub.copies} {sub.copies === 1 ? 'exemplar' : 'exemplare'}</dd></div>
+                  <div>
+                    <dt>Livrare</dt>
+                    <dd>{sub.delivery === 'domiciliu' ? (sub.delivery_address ? `la domiciliu: ${sub.delivery_address}` : 'la domiciliu') : 'ridicare de la biserică'}</dd>
+                  </div>
+                  {sub.status === 'cerere' ? (
+                    <div><dt>Cerere trimisă</dt><dd>{formatDay(sub.requested_at)} · așteaptă confirmarea parohiei</dd></div>
+                  ) : (
+                    <>
+                      <div><dt>Început</dt><dd>{formatMonth(sub.starts_on)}</dd></div>
+                      {sub.ends_on && <div><dt>Încheiat de la</dt><dd>{formatMonth(sub.ends_on)}</dd></div>}
+                      <div><dt>Plătit până la</dt><dd>{sub.paid_until ? formatDay(sub.paid_until) : 'nicio plată înregistrată'}</dd></div>
+                      {sub.next_due && <div><dt>Următoarea perioadă de plată</dt><dd>începe la {formatDay(sub.next_due)}</dd></div>}
+                    </>
+                  )}
+                </dl>
+
+                {history.length > 0 && (
+                  <details class="history">
+                    <summary>Istoricul plăților ({history.length})</summary>
+                    <div class="dev-table-wrap">
+                      <table class="dev-table">
+                        <thead>
+                          <tr><th scope="col">Plătit la</th><th scope="col">Perioada acoperită</th><th scope="col">Sumă</th><th scope="col">Modalitate</th></tr>
+                        </thead>
+                        <tbody>
+                          {history.map((payment) => (
+                            <tr>
+                              <td>{formatDay(payment.paid_on)}</td>
+                              <td>{formatDay(payment.covers_from)} – {formatDay(payment.covers_to)}</td>
+                              <td>{formatMoney(payment.amount_cents)}</td>
+                              <td>{PAYMENT_METHOD_LABELS[payment.method]}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </details>
+                )}
+
+                {sub.status !== 'incheiat' && !readOnly && (
+                  <div class="sub-actions">
+                    {(sub.home_delivery || sub.delivery === 'domiciliu' || sub.status === 'cerere') && (
+                      <details class="edit">
+                        <summary class="btn small-btn">Modifică {sub.status === 'cerere' ? 'cererea' : 'livrarea'}</summary>
+                        <form class="sub-form" data-action="livrare" data-subscription-id={sub.subscription_id} novalidate>
+                          {sub.status === 'cerere' ? (
+                            <div class="field">
+                              <label for={`exemplare-${sub.subscription_id}`}>Exemplare</label>
+                              <input class="input" id={`exemplare-${sub.subscription_id}`} name="copies" type="number" min="1" max={MAX_COPIES} value={sub.copies} required />
+                            </div>
+                          ) : (
+                            <input type="hidden" name="copies" value={sub.copies} />
+                          )}
+                          <fieldset class="delivery" data-delivery>
+                            <legend>Livrare</legend>
+                            <label class="check"><input type="radio" name="delivery" value="ridicare" checked={sub.delivery === 'ridicare'} /> <span>Ridicare de la biserică</span></label>
+                            {(sub.home_delivery || sub.delivery === 'domiciliu') && (
+                              <label class="check"><input type="radio" name="delivery" value="domiciliu" checked={sub.delivery === 'domiciliu'} /> <span>La domiciliu</span></label>
+                            )}
+                          </fieldset>
+                          <div class="field" data-address-field hidden={sub.delivery !== 'domiciliu'}>
+                            <label for={`adresa-${sub.subscription_id}`}>Adresa de livrare *</label>
+                            <textarea class="input" id={`adresa-${sub.subscription_id}`} name="address" rows="3" maxlength="300" autocomplete="street-address">{sub.delivery_address ?? ''}</textarea>
+                          </div>
+                          <button type="submit" class="btn btn-primary">Salvează</button>
+                        </form>
+                      </details>
+                    )}
+                    {sub.status === 'cerere' && (
+                      <button type="button" class="btn small-btn" data-withdraw={sub.subscription_id} data-name={sub.service_name}>Retrage cererea</button>
+                    )}
+                  </div>
+                )}
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </section>
+
+    <section class="card dev-block" aria-labelledby="titlu-servicii">
+      <h2 id="titlu-servicii">Servicii disponibile</h2>
+      {available.length === 0 ? (
+        <p class="muted">{services.length === 0 ? 'Parohia nu are deocamdată servicii cu abonare.' : 'Sunteți deja abonat(ă) la toate serviciile disponibile.'}</p>
+      ) : (
+        <div class="sub-list">
+          {available.map((service) => (
+            <article class="sub-card" data-service={service.service_id} aria-labelledby={`serviciu-${service.service_id}`}>
+              <div class="sub-head">
+                <h3 id={`serviciu-${service.service_id}`}>{service.name}</h3>
+                <strong class="price">{formatMoney(service.price_cents)} / {PERIOD_UNITS[service.period].one}</strong>
+              </div>
+              {service.description && <p class="description">{service.description}</p>}
+              <p class="muted">Plata se face {service.period === 'lunar' ? 'lunar' : `pe ${PERIOD_UNITS[service.period].one}`}, pentru fiecare exemplar.{service.home_delivery ? ' Se poate livra la domiciliu.' : ''}</p>
+              <p class="alert dev-feedback" role="status" aria-live="polite" hidden data-feedback></p>
+              {!readOnly && (
+                <form class="sub-form" data-action="cere" data-service-id={service.service_id} novalidate>
+                  <div class="field">
+                    <label for={`nou-exemplare-${service.service_id}`}>Exemplare</label>
+                    <input class="input narrow" id={`nou-exemplare-${service.service_id}`} name="copies" type="number" min="1" max={MAX_COPIES} value="1" required />
+                  </div>
+                  {service.home_delivery ? (
+                    <>
+                      <fieldset class="delivery" data-delivery>
+                        <legend>Livrare</legend>
+                        <label class="check"><input type="radio" name="delivery" value="ridicare" checked /> <span>Ridicare de la biserică</span></label>
+                        <label class="check"><input type="radio" name="delivery" value="domiciliu" /> <span>La domiciliu</span></label>
+                      </fieldset>
+                      <div class="field" data-address-field hidden>
+                        <label for={`nou-adresa-${service.service_id}`}>Adresa de livrare *</label>
+                        <textarea class="input" id={`nou-adresa-${service.service_id}`} name="address" rows="3" maxlength="300" autocomplete="street-address"></textarea>
+                        <span class="hint">Adresa se păstrează criptat și este vizibilă doar celor care gestionează abonamentele.</span>
+                      </div>
+                    </>
+                  ) : (
+                    <input type="hidden" name="delivery" value="ridicare" />
+                  )}
+                  <button type="submit" class="btn btn-primary">Cere abonarea</button>
+                </form>
+              )}
+            </article>
+          ))}
+        </div>
+      )}
+    </section>
+  </div>
+</AppLayout>
+
+<style>
+  .subs-page { display: grid; gap: 1.25rem; }
+  header :global(.section-heading) { justify-content: flex-start; margin-bottom: 0.25rem; }
+  header p { margin: 0; }
+  .manage-link { display: flex; align-items: center; gap: 0.85rem; padding: 1rem 1.25rem; color: var(--text); text-decoration: none; border-color: var(--accent); }
+  .manage-link :global(svg) { flex: 0 0 auto; color: var(--accent); }
+  .manage-link span { display: grid; gap: 0.15rem; }
+  .manage-link strong { color: var(--accent-strong); }
+  .manage-link:hover { background: var(--surface-2); }
+  .sub-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 1rem; }
+  .sub-card { display: grid; gap: 0.65rem; align-content: start; padding: 1rem; border: 1px solid var(--border); border-radius: 0.6rem; min-width: 0; }
+  .sub-card p { margin: 0; }
+  .sub-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0.5rem; }
+  .sub-head h3 { margin: 0; font-size: 1.1rem; }
+  .price { color: var(--accent-strong); }
+  .description { white-space: pre-line; }
+  .badge { padding: 0.1rem 0.55rem; border: 1px solid currentColor; border-radius: 999px; font-size: 0.8rem; font-weight: 600; }
+  .badge-cerere { color: var(--text-muted); }
+  .badge-activ { color: var(--success); }
+  .badge-incheiat { color: var(--text-muted); }
+  .balance { font-weight: 600; }
+  .facts { display: grid; gap: 0.4rem; margin: 0; }
+  .facts div { display: grid; grid-template-columns: minmax(7rem, 11rem) 1fr; gap: 0.5rem; }
+  .facts dt { color: var(--text-muted); }
+  .facts dd { margin: 0; overflow-wrap: anywhere; white-space: pre-line; }
+  .history summary, .edit summary { cursor: pointer; }
+  .history .dev-table-wrap { margin-top: 0.5rem; }
+  .sub-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: flex-start; }
+  .edit { flex: 1 1 100%; }
+  .edit summary { list-style: none; width: fit-content; }
+  .edit summary::-webkit-details-marker { display: none; }
+  .edit[open] summary { margin-bottom: 0.65rem; }
+  .sub-form { display: grid; gap: 0.65rem; max-width: 28rem; }
+  .delivery { display: grid; gap: 0.35rem; margin: 0; padding: 0; border: 0; }
+  .delivery legend { padding: 0; margin-bottom: 0.25rem; font-weight: 600; }
+  .check { display: flex; gap: 0.5rem; align-items: center; }
+  .check input { accent-color: var(--accent); }
+  .narrow { max-width: 8rem; }
+  .small-btn { min-height: 2.25rem; padding: 0.3rem 0.75rem; font-weight: 500; }
+  @media (max-width: 30rem) {
+    .facts div { grid-template-columns: 1fr; gap: 0; }
+  }
+</style>
+
+<script>
+  import { postJson } from '../../lib/client/post-json';
+
+  function show(box: HTMLElement | null | undefined, message: string, ok: boolean) {
+    if (!box) return;
+    box.textContent = message;
+    box.classList.toggle('alert-error', !ok);
+    box.classList.toggle('alert-success', ok);
+    box.hidden = false;
+  }
+
+  const page = document.querySelector<HTMLElement>('[data-subs-page]');
+
+  for (const form of page?.querySelectorAll<HTMLFormElement>('form[data-action]') ?? []) {
+    const card = form.closest<HTMLElement>('.sub-card');
+    const feedback = card?.querySelector<HTMLElement>('[data-feedback]');
+    const addressField = form.querySelector<HTMLElement>('[data-address-field]');
+    form.querySelector('[data-delivery]')?.addEventListener('change', () => {
+      if (addressField) addressField.hidden = new FormData(form).get('delivery') !== 'domiciliu';
+    });
+
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const data = Object.fromEntries([...new FormData(form).entries()].map(([key, value]) => [key, String(value).trim()]));
+      const submit = form.querySelector<HTMLButtonElement>('button[type="submit"]');
+      if (submit) submit.disabled = true;
+      const result = await postJson('/api/abonamente', {
+        ...data,
+        action: form.dataset.action,
+        serviceId: form.dataset.serviceId,
+        subscriptionId: form.dataset.subscriptionId,
+      });
+      if (submit) submit.disabled = false;
+      if (!result.ok) {
+        show(feedback, result.error, false);
+        return;
+      }
+      show(feedback, form.dataset.action === 'cere' ? 'Cererea a fost trimisă parohiei.' : 'Salvat.', true);
+      window.location.reload();
+    });
+  }
+
+  for (const button of page?.querySelectorAll<HTMLButtonElement>('[data-withdraw]') ?? []) {
+    button.addEventListener('click', async () => {
+      if (!window.confirm(`Retrageți cererea de abonare la ${button.dataset.name ?? 'acest serviciu'}?`)) return;
+      button.disabled = true;
+      const result = await postJson('/api/abonamente', { action: 'retrage', subscriptionId: button.dataset.withdraw });
+      if (result.ok) window.location.reload();
+      else {
+        show(button.closest('.sub-card')?.querySelector<HTMLElement>('[data-feedback]'), result.error, false);
+        button.disabled = false;
+      }
+    });
+  }
+</script>

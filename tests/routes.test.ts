@@ -39,6 +39,14 @@ describe('rute', () => {
     expect(sectionFor('/api/utilizatori/aprobari')?.requires).toBe('grupuri.aprobare');
     expect(sectionFor('/api/cont/export')).toBeUndefined();
   });
+
+  it('abonamentele: pagina e în meniu, gestionarea este ascunsă și cere funcția proprie', () => {
+    expect(sectionFor('/abonamente')).toMatchObject({ requires: 'abonamente.vizualizare' });
+    expect(sectionFor('/abonamente')?.hidden).toBeUndefined();
+    expect(sectionFor('/abonamente/gestionare')).toMatchObject({ requires: 'abonamente.gestionare', hidden: true });
+    expect(sectionFor('/api/abonamente')?.requires).toBe('abonamente.vizualizare');
+    expect(sectionFor('/api/abonamente/gestionare')?.requires).toBe('abonamente.gestionare');
+  });
 });
 
 describe('titulatură', () => {
