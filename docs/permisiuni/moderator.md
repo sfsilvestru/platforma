@@ -17,6 +17,7 @@ Toate funcțiile de [enoriaș](enorias.md), plus funcțiile acordate individual 
 | `pomelnic.gestionare` | Vizualizare și procesare pomelnice | developer, administrator | planificat |
 | `utilizatori.creare_manuala` | Creare manuală de conturi (doar enoriași) | developer, administrator | activ |
 | `familie.administrare` | Administrare familie (membri existenți și conturi noi) | developer, preot cu `familie.acordare` | activ |
+| `abonamente.gestionare` | Gestionare servicii cu abonare, abonați și plăți | developer, administrator | activ |
 
 Funcțiile de administrare (`utilizatori.invitare`, `privilegii.delegare_moderare`, `grupuri.aprobare`, `utilizatori.stergere`) pot fi acordate unui enoriaș doar de developer.
 

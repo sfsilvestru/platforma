@@ -1,48 +1,53 @@
 ---
-import { APP_CONFIG_ENCRYPTION_KEY } from 'astro:env/server';
 import { ROLE_LABELS } from '../../lib/permissions/profile';
 import { INVITATION_VALID_DAYS } from '../../lib/users/invitation';
 import { MIN_PASSWORD_LENGTH } from '../../lib/users/validation';
-import { integrationIsComplete, loadIntegrationConfig } from '../../lib/integrations/config';
 import { revealRows } from '../../lib/personal-data/cipher';
 
-const { supabase, readOnly, functions, profile, personalData } = Astro.locals;
+const { supabase, readOnly, functions, profile, personalData, email } = Astro.locals;
 const canCreate = !readOnly && functions.has('utilizatori.creare_manuala');
 const canInvite = !readOnly && functions.has('utilizatori.invitare');
 const canChooseRole = Boolean(profile?.is_developer);
-let emailConfigured = false;
-if (canInvite && APP_CONFIG_ENCRYPTION_KEY) {
-  const emailConfig = await loadIntegrationConfig(supabase, 'email.brevo', APP_CONFIG_ENCRYPTION_KEY)
-    .catch((error: unknown) => {
-      console.error('Configurarea Brevo nu a putut fi verificată', { message: error instanceof Error ? error.message : 'necunoscut' });
-      return null;
-    });
-  emailConfigured = Boolean(emailConfig && integrationIsComplete('email.brevo', emailConfig));
-}
+const emailConfigured = canInvite && (await email.isConfigured());
+const canDeleteActive = !readOnly && functions.has('utilizatori.stergere');
 
-interface PendingInvitation {
-  id: string;
-  email: string;
+interface Enrollment {
+  profile_id: string | null;
+  account_id: number | null;
+  invitation_id: string | null;
+  display_name: string | null;
+  email: string | null;
   role: keyof typeof ROLE_LABELS;
-  created_at: string;
-  expires_at: string;
+  pending: boolean;
+  suspended: boolean;
+  is_active: boolean;
+  sent_at: string | null;
+  expires_at: string | null;
 }
 
-const pendingResult = canInvite
-  ? await supabase
-      .from('invitations')
-      .select('id, email, role, created_at, expires_at')
-      .is('accepted_at', null)
-      .is('revoked_at', null)
-      .gt('expires_at', new Date().toISOString())
-      .order('created_at', { ascending: false })
-      .limit(50)
-      .overrideTypes<PendingInvitation[], { merge: false }>()
-  : null;
-if (pendingResult?.error) console.error('Invitațiile nu au putut fi încărcate', { code: pendingResult.error.code });
-const pending = await revealRows(personalData, pendingResult?.data ?? [], 'email', 'email');
+const enrollmentsResult = canInvite ? await supabase.rpc('enrollments_list') : null;
+if (enrollmentsResult?.error) console.error('Înrolările nu au putut fi încărcate', { code: enrollmentsResult.error.code });
+const enrollments = await revealRows(
+  personalData,
+  await revealRows(personalData, (enrollmentsResult?.data ?? []) as Enrollment[], 'email', 'email'),
+  'display_name',
+  'display_name',
+);
 
-const dateFormat = new Intl.DateTimeFormat('ro-RO', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Bucharest' });
+const DAY_MS = 86_400_000;
+const now = Date.now();
+function isOpen(row: Enrollment): boolean {
+  return Boolean(row.expires_at && Date.parse(row.expires_at) > now);
+}
+function validity(row: Enrollment): string {
+  if (!row.pending) return row.is_active ? 'acceptată' : row.suspended ? 'acceptată · cont suspendat' : 'acceptată · cont inactiv';
+  const suffix = row.suspended ? ' · suspendată' : '';
+  if (!row.expires_at) return `netrimisă${suffix}`;
+  const remaining = Date.parse(row.expires_at) - now;
+  if (remaining <= 0) return `expirată${suffix}`;
+  const days = Math.ceil(remaining / DAY_MS);
+  return `${remaining < DAY_MS ? 'expiră azi' : `${days} ${days === 1 ? 'zi' : 'zile'} până expiră`}${suffix}`;
+}
 ---
 
 <div class="create-grid" data-create-users>
@@ -102,81 +107,136 @@ const dateFormat = new Intl.DateTimeFormat('ro-RO', { dateStyle: 'medium', timeS
     </form>
   </section>
 
-  <section class="card dev-block" aria-labelledby="titlu-invitatie">
-    <h2 id="titlu-invitatie">Invitație prin e-mail</h2>
+  <section class="card dev-block enroll-card" aria-labelledby="titlu-invitatie">
+    <h2 id="titlu-invitatie">Înrolare prin invitație</h2>
     <p class="muted intro">
-      Introduceți doar adresa de e-mail. Persoana primește un link valabil {INVITATION_VALID_DAYS} zile, prin care își
-      alege numele vizual și parola.
+      Introduceți adresa de e-mail (și, opțional, numele). Persoana apare în lista de mai jos cu ID-ul contului rezervat;
+      de acolo trimiteți invitația. Linkul este valabil {INVITATION_VALID_DAYS} zile, iar la acceptare persoana își alege
+      numele vizual și parola.
     </p>
     {
-      !emailConfigured && (
+      canInvite && !emailConfigured && (
         <p class="alert alert-error dev-feedback" role="alert">
-          Trimiterea e-mailurilor nu este configurată sau activată. Verificați setările Brevo din consola developer → Integrări.
+          Trimiterea e-mailurilor nu este configurată sau activată: puteți adăuga persoane, dar invitațiile se trimit după
+          configurare (consola developer → Integrări; ghid în tabul „Ghiduri”).
         </p>
       )
     }
     <p class="alert dev-feedback" role="status" aria-live="polite" hidden data-feedback="invite"></p>
 
-    <form class="stack" data-form="invite" novalidate>
-      <fieldset disabled={!canInvite || !emailConfigured}>
+    <form class="enroll-form" data-form="enroll" novalidate>
+      <fieldset disabled={!canInvite}>
         <div class="field">
-          <label for="invitatie-email">E-mail *</label>
-          <input class="input" id="invitatie-email" name="email" type="email" required maxlength="254" autocomplete="off" />
+          <label for="inrolare-email">E-mail *</label>
+          <input class="input" id="inrolare-email" name="email" type="email" required maxlength="254" autocomplete="off" />
         </div>
         <div class="field">
-          <label for="invitatie-rol">Rol de bază</label>
-          <select class="input" id="invitatie-rol" name="role" disabled={!canChooseRole}>
+          <label for="inrolare-nume">Nume (opțional)</label>
+          <input class="input" id="inrolare-nume" name="displayName" minlength="2" maxlength="80" autocomplete="off" />
+        </div>
+        <div class="field">
+          <label for="inrolare-rol">Rol de bază</label>
+          <select class="input" id="inrolare-rol" name="role" disabled={!canChooseRole}>
             {Object.entries(ROLE_LABELS).map(([value, label]) => <option value={value}>{label}</option>)}
           </select>
         </div>
         <div class="actions">
-          <button type="submit" class="btn btn-primary">Trimite invitația</button>
+          <button type="submit" class="btn btn-primary" disabled data-enroll-submit>Adaugă pentru înrolare</button>
         </div>
       </fieldset>
     </form>
 
-    <h3>Invitații în așteptare</h3>
+    <h3>Persoane înrolate</h3>
     {
-      pendingResult?.error && (
+      enrollmentsResult?.error && (
         <p class="alert alert-error dev-feedback" role="alert">
           Lista nu a putut fi încărcată.
         </p>
       )
     }
     {
-      pending.length === 0 ? (
-        <p class="muted">{readOnly ? 'Indisponibil în modul doar citire.' : 'Nu există invitații în așteptare.'}</p>
+      enrollments.length === 0 ? (
+        <p class="muted">{readOnly ? 'Indisponibil în modul doar citire.' : 'Nu există înrolări.'}</p>
       ) : (
         <div class="dev-table-wrap">
           <table class="dev-table">
             <thead>
               <tr>
+                <th scope="col">ID cont</th>
+                <th scope="col">Nume</th>
                 <th scope="col">E-mail</th>
-                <th scope="col">Rol</th>
-                <th scope="col">Expiră</th>
-                <th scope="col">
-                  <span class="sr-only">Acțiuni</span>
-                </th>
+                <th scope="col">Invitație</th>
+                <th scope="col"><span class="sr-only">Acțiuni</span></th>
               </tr>
             </thead>
             <tbody>
-              {pending.map((i) => (
-                <tr>
-                  <td>{i.email}</td>
-                  <td>{ROLE_LABELS[i.role]}</td>
-                  <td>{dateFormat.format(new Date(i.expires_at))}</td>
-                  <td class="center">
-                    <button type="button" class="btn small-btn" data-revoke={i.id} aria-label={`Anulează invitația pentru ${i.email}`}>
-                      Anulează
-                    </button>
-                  </td>
-                </tr>
-              ))}
+              {enrollments.map((row) => {
+                const who = row.display_name ?? row.email ?? 'această persoană';
+                return (
+                  <tr data-enrollment={row.profile_id ?? ''}>
+                    <th scope="row">
+                      {row.account_id ?? '—'}
+                      {row.pending && row.account_id && <span class="muted reserved">rezervat</span>}
+                    </th>
+                    <td>{row.display_name ?? '—'}{row.role === 'preot' && <span class="muted"> · {ROLE_LABELS.preot}</span>}</td>
+                    <td class="email">{row.email ?? '—'}</td>
+                    <td>{validity(row)}</td>
+                    <td>
+                      <div class="row-actions">
+                        {row.profile_id ? (
+                          <>
+                            {row.pending && (
+                              <button
+                                type="button"
+                                class="btn btn-primary small-btn"
+                                data-send
+                                disabled={readOnly || row.suspended || !emailConfigured}
+                                aria-label={`${isOpen(row) ? 'Retrimite' : 'Trimite'} invitația pentru ${who}`}
+                              >
+                                {isOpen(row) ? 'Retrimite invitația' : 'Trimite invitația'}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              class="btn small-btn"
+                              data-suspend={row.suspended ? 'reactiveaza' : 'suspenda'}
+                              disabled={readOnly}
+                              aria-label={`${row.suspended ? 'Reactivează' : 'Suspendă'} contul ${who}`}
+                            >
+                              {row.suspended ? 'Reactivează' : 'Suspendă cont'}
+                            </button>
+                            <button
+                              type="button"
+                              class="btn small-btn danger-btn"
+                              data-delete={row.pending ? 'inrolare' : 'cont'}
+                              data-name={who}
+                              disabled={readOnly || (!row.pending && !canDeleteActive)}
+                              title={!row.pending && !canDeleteActive ? 'Conturile activate se șterg prin cererea titularului, de un administrator.' : undefined}
+                              aria-label={`Șterge contul ${who}`}
+                            >
+                              Șterge cont
+                            </button>
+                          </>
+                        ) : (
+                          <button type="button" class="btn small-btn" data-revoke={row.invitation_id} aria-label={`Anulează invitația pentru ${who}`}>
+                            Anulează invitația
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
       )
     }
+    <p class="muted dev-note">
+      ID-ul rămâne rezervat până la acceptare și nu se refolosește după ștergere. Un cont suspendat nu se poate autentifica
+      și nu poate accepta invitația. Retrimiterea invalidează linkul anterior. Pe rândurile fără ID sunt invitații vechi,
+      trimise înainte de înrolarea în doi pași.
+    </p>
   </section>
 </div>
 
@@ -222,6 +282,35 @@ const dateFormat = new Intl.DateTimeFormat('ro-RO', { dateStyle: 'medium', timeS
     min-height: 2.25rem;
     padding: 0.3rem 0.75rem;
     font-weight: 500;
+  }
+
+  .enroll-card {
+    grid-column: 1 / -1;
+  }
+
+  .enroll-form fieldset {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+    align-items: end;
+  }
+
+  .reserved {
+    display: block;
+    font-size: 0.75rem;
+    font-weight: 400;
+  }
+
+  .email {
+    overflow-wrap: anywhere;
+  }
+
+  .row-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+  }
+
+  .danger-btn {
+    color: var(--liturgic);
   }
 </style>
 
@@ -278,12 +367,73 @@ const dateFormat = new Intl.DateTimeFormat('ro-RO', { dateStyle: 'medium', timeS
     );
   });
 
-  root?.querySelector<HTMLFormElement>('[data-form="invite"]')?.addEventListener('submit', async (event) => {
+  const enrollForm = root?.querySelector<HTMLFormElement>('[data-form="enroll"]');
+  const enrollEmail = enrollForm?.querySelector<HTMLInputElement>('input[name="email"]');
+  const enrollSubmit = enrollForm?.querySelector<HTMLButtonElement>('[data-enroll-submit]');
+  const updateEnrollSubmit = () => {
+    if (enrollSubmit && enrollEmail) enrollSubmit.disabled = !enrollEmail.value.trim() || !enrollEmail.checkValidity();
+  };
+  enrollEmail?.addEventListener('input', updateEnrollSubmit);
+  updateEnrollSubmit();
+
+  enrollForm?.addEventListener('submit', async (event) => {
     event.preventDefault();
-    const form = event.currentTarget as HTMLFormElement;
-    const ok = await submit(form, 'invite', '/api/utilizatori/invitatie', (data) => `Invitație trimisă către ${String(data.email)}.`);
-    if (ok) setTimeout(() => window.location.reload(), 1500);
+    updateEnrollSubmit();
+    if (enrollSubmit?.disabled) return;
+    const role = enrollForm.querySelector<HTMLSelectElement>('select[name="role"]');
+    const fieldset = enrollForm.querySelector('fieldset');
+    if (fieldset) fieldset.disabled = true;
+    const result = await postJson('/api/utilizatori/inrolare', { ...fields(enrollForm), role: role?.value ?? 'enorias', action: 'adauga' });
+    if (fieldset) fieldset.disabled = false;
+    if (!result.ok) {
+      feedback('invite', result.error, false);
+      updateEnrollSubmit();
+      return;
+    }
+    feedback('invite', `Adăugat în lista de înrolare cu ID-ul ${String(result.data.accountId)}. Trimiteți invitația din listă.`, true);
+    setTimeout(() => window.location.reload(), 1200);
   });
+
+  async function rowAction(button: HTMLButtonElement, path: string, body: Record<string, unknown>, success: string) {
+    button.disabled = true;
+    const result = await postJson(path, body);
+    if (result.ok) {
+      feedback('invite', success, true);
+      setTimeout(() => window.location.reload(), 800);
+      return;
+    }
+    feedback('invite', result.error, false);
+    button.disabled = false;
+  }
+
+  for (const row of root?.querySelectorAll<HTMLTableRowElement>('tr[data-enrollment]') ?? []) {
+    const profileId = row.dataset.enrollment;
+    if (!profileId) continue;
+    const send = row.querySelector<HTMLButtonElement>('[data-send]');
+    send?.addEventListener('click', () => rowAction(send, '/api/utilizatori/invitatie', { profileId }, 'Invitația a fost trimisă.'));
+
+    const suspend = row.querySelector<HTMLButtonElement>('[data-suspend]');
+    suspend?.addEventListener('click', () => {
+      const action = suspend.dataset.suspend;
+      if (action === 'suspenda' && !window.confirm('Suspendați contul? Persoana nu se va mai putea autentifica, iar invitația trimisă nu mai funcționează.')) return;
+      void rowAction(suspend, '/api/utilizatori/inrolare', { action, profileId }, action === 'suspenda' ? 'Contul a fost suspendat.' : 'Contul a fost reactivat.');
+    });
+
+    const remove = row.querySelector<HTMLButtonElement>('[data-delete]');
+    remove?.addEventListener('click', () => {
+      const pending = remove.dataset.delete === 'inrolare';
+      const question = pending
+        ? `Ștergeți înrolarea pentru ${remove.dataset.name ?? ''}? ID-ul rezervat nu se va refolosi.`
+        : `Ștergeți definitiv contul ${remove.dataset.name ?? ''} și toate datele asociate? Operația nu poate fi anulată.`;
+      if (!window.confirm(question)) return;
+      void rowAction(
+        remove,
+        pending ? '/api/utilizatori/inrolare' : '/api/utilizatori/stergere',
+        pending ? { action: 'sterge', profileId } : { profileId },
+        'Contul a fost șters.',
+      );
+    });
+  }
 
   for (const button of root?.querySelectorAll<HTMLButtonElement>('[data-revoke]') ?? []) {
     button.addEventListener('click', async () => {

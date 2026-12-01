@@ -7,6 +7,8 @@ vi.mock('../src/lib/supabase/server', () => ({ createSupabaseAdminClient: vi.fn(
 const { POST: createUser } = await import('../src/pages/api/utilizatori/creare');
 const { POST: groupAction } = await import('../src/pages/api/grupuri/index');
 const { GET: exportData } = await import('../src/pages/api/cont/export');
+const { POST: enrollment } = await import('../src/pages/api/utilizatori/inrolare');
+const { POST: sendInvitation } = await import('../src/pages/api/utilizatori/invitatie');
 
 // Cheie fictivă, doar pentru teste.
 const cipher = createPersonalDataCipher(Buffer.alloc(32, 3).toString('base64'));
@@ -81,5 +83,39 @@ describe('endpointuri cu date personale', () => {
     const body = await response.json() as { profil: { nume_vizual: string }; grupuri: { nume: string }[] };
     expect(body.profil.nume_vizual).toBe('Ana Test');
     expect(body.grupuri[0].nume).toBe('Familia Ana');
+  });
+
+  it('adăugarea pentru înrolare cere doar e-mailul și îl trimite criptat', async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: [{ profile_id: 'p2', account_id: 100012 }], error: null });
+    const response = await enrollment(jsonContext('/api/utilizatori/inrolare', { action: 'adauga', email: 'Nou@Example.test', displayName: '' }, {
+      supabase: { rpc }, personalData: cipher,
+    }));
+    expect(await response.json()).toEqual({ ok: true, accountId: 100012 });
+    const [name, params] = rpc.mock.calls[0] as [string, Record<string, string | null>];
+    expect(name).toBe('create_enrollment');
+    expect(await cipher.open('email', params.p_email ?? '')).toBe('nou@example.test');
+    expect(params.p_display_name).toBeNull();
+    expect(params.p_role).toBe('enorias');
+
+    const invalid = await enrollment(jsonContext('/api/utilizatori/inrolare', { action: 'adauga', email: 'nu-e-email' }, { supabase: { rpc }, personalData: cipher }));
+    expect(invalid.status).toBe(400);
+  });
+
+  it('trimiterea invitației decriptează adresa doar pentru furnizorul de e-mail și anulează la eșec', async () => {
+    const profileId = '00000000-0000-4000-8000-000000000002';
+    const rpc = vi.fn().mockResolvedValueOnce({
+      data: [{ invitation_id: 'i1', email: await cipher.seal('email', 'invitat@example.test'), expires_at: '2026-12-07T10:00:00Z' }],
+      error: null,
+    }).mockResolvedValue({ data: null, error: null });
+    const send = vi.fn().mockRejectedValue(new Error('respins'));
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const response = await sendInvitation(jsonContext('/api/utilizatori/invitatie', { profileId }, {
+      supabase: { rpc }, personalData: cipher, email: { isConfigured: async () => true, send },
+    }));
+
+    expect(rpc.mock.calls[0][0]).toBe('send_enrollment_invitation');
+    expect(send.mock.calls[0][0]).toMatchObject({ to: 'invitat@example.test', tags: ['invitatie'] });
+    expect(response.status).toBe(502);
+    expect(rpc).toHaveBeenLastCalledWith('revoke_invitation', { p_invitation: 'i1' });
   });
 });

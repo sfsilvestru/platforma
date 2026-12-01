@@ -90,6 +90,7 @@ describe('profiluri', () => {
 describe('evaluarea funcțiilor', () => {
   it('enoriașul are doar funcțiile de bază', async () => {
     expect(await myFunctions(enorias)).toEqual([
+      'abonamente.vizualizare',
       'avizier.vizualizare',
       'cateheza_adulti.vizualizare',
       'cateheza_copii.vizualizare',

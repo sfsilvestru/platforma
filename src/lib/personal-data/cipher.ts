@@ -1,11 +1,11 @@
 /**
- * Protecția datelor personale la nivel de aplicație. Numele vizual, e-mailul, telefonul și numele grupurilor
- * se stochează în baza de date doar criptate (AES-256-GCM, IV aleator, câmpul ca date asociate). Căutarea exactă
+ * Protecția datelor personale la nivel de aplicație. Numele vizual, e-mailul, telefonul, numele grupurilor și adresele
+ * de livrare se stochează în baza de date doar criptate (AES-256-GCM, IV aleator, câmpul ca date asociate). Căutarea exactă
  * (autentificare, unicitate) folosește un index HMAC-SHA-256 al valorii normalizate. Toate cheile sunt derivate
  * (HKDF-SHA-256) din secretul Workerului `PERSONAL_DATA_ENCRYPTION_KEY`; baza de date nu le primește niciodată.
  */
-export type PersonalField = 'display_name' | 'email' | 'phone' | 'group_name';
-export type LookupField = Exclude<PersonalField, 'group_name'>;
+export type PersonalField = 'display_name' | 'email' | 'phone' | 'group_name' | 'address';
+export type LookupField = Exclude<PersonalField, 'group_name' | 'address'>;
 
 export interface PersonalDataCipher {
   seal(field: PersonalField, plaintext: string): Promise<string>;

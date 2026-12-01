@@ -14,6 +14,7 @@ Implicit, aceleași funcții de bază ca un [enoriaș](enorias.md):
 | `cateheza_adulti.vizualizare` | Acces la Cateheza adulți | planificat |
 | `pomelnic.trimitere` | Trimitere formular pomelnic | planificat |
 | `grupuri_sociale.solicitare` | Solicitare grupuri sociale (doar conturile de enoriaș pot crea grupuri) | activ |
+| `abonamente.vizualizare` | Abonamente proprii și situația plăților | activ |
 
 Developerul poate acorda individual orice funcție de moderare sau administrare (ex. `program.editare`, `spovedanie.gestionare`) sau poate da titlul de [administrator](administrator.md). Funcții relevante pentru gestionarea utilizatorilor:
 
@@ -21,6 +22,12 @@ Developerul poate acorda individual orice funcție de moderare sau administrare 
 | --- | --- | --- |
 | `utilizatori.invitare` | Invitare enoriași prin e-mail, din pagina `/utilizatori` | activ |
 | `familie.acordare` | Acordarea dreptului de administrare a familiei | activ |
+
+Pentru evidența abonamentelor (de exemplu ziarul „Lumina”), developerul îi poate acorda:
+
+| Cheie | Funcție | Stare |
+| --- | --- | --- |
+| `abonamente.gestionare` | Gestionare servicii cu abonare, abonați și plăți (`/abonamente/gestionare`) | activ |
 
 ## Note
 

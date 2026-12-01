@@ -27,8 +27,30 @@ export const POST: APIRoute = async ({ request, locals, redirect }) => {
     return back('serviciu');
   }
   const identity = await sealedIdentityParams(locals.personalData, { displayName: name.value, phone: phone.value });
+  const tokenHash = await hashInvitationToken(token);
+  const { data: statusRows, error: statusError } = await admin.rpc('invitation_status', { p_token_hash: tokenHash });
+  if (statusError) {
+    console.error('Verificarea invitației a eșuat', { code: statusError.code });
+    return back('serviciu');
+  }
+  const status = (statusRows as { profile_id: string | null }[] | null)?.[0];
+  if (!status) return redirect('/invitatie?eroare=expirata', 303);
+
+  // Înrolare: profilul (și ID-ul) există deja, deci contul tehnic se creează înainte de activare; profilul rămâne inactiv la eșec.
+  if (status.profile_id) {
+    try {
+      await locals.auth.ensureAccount(status.profile_id, password as string, null);
+    } catch (accountError) {
+      if (accountError instanceof AccountError && accountError.code === 'weak_password') return back('parola');
+      console.error('Crearea contului tehnic la înrolare a eșuat', {
+        message: accountError instanceof Error ? accountError.message : 'necunoscut',
+      });
+      return back('serviciu');
+    }
+  }
+
   const { data: profileId, error } = await admin.rpc('accept_invitation', {
-    p_token_hash: await hashInvitationToken(token),
+    p_token_hash: tokenHash,
     p_display_name: identity.p_display_name,
     p_display_name_lookup: identity.p_display_name_lookup,
     p_phone: identity.p_phone,
@@ -41,16 +63,18 @@ export const POST: APIRoute = async ({ request, locals, redirect }) => {
     return back('serviciu');
   }
 
-  try {
-    await locals.auth.ensureAccount(profileId as string, password as string, null);
-  } catch (accountError) {
-    const { error: rollbackError } = await admin.rpc('rollback_invitation_acceptance', { p_profile: profileId });
-    if (rollbackError) console.error('Anularea acceptării a eșuat', { code: rollbackError.code });
-    if (accountError instanceof AccountError && accountError.code === 'weak_password') return back('parola');
-    console.error('Crearea contului tehnic la invitație a eșuat', {
-      message: accountError instanceof Error ? accountError.message : 'necunoscut',
-    });
-    return back('serviciu');
+  if (!status.profile_id) {
+    try {
+      await locals.auth.ensureAccount(profileId as string, password as string, null);
+    } catch (accountError) {
+      const { error: rollbackError } = await admin.rpc('rollback_invitation_acceptance', { p_profile: profileId });
+      if (rollbackError) console.error('Anularea acceptării a eșuat', { code: rollbackError.code });
+      if (accountError instanceof AccountError && accountError.code === 'weak_password') return back('parola');
+      console.error('Crearea contului tehnic la invitație a eșuat', {
+        message: accountError instanceof Error ? accountError.message : 'necunoscut',
+      });
+      return back('serviciu');
+    }
   }
 
   const result = await locals.auth.signIn(profileId as string, password as string);

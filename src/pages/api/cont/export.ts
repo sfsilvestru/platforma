@@ -5,6 +5,7 @@ import { reveal } from '../../../lib/personal-data/cipher';
 interface ExportData {
   profil: { id_cont: number; nume_vizual: string | null; email: string | null; telefon: string | null } | null;
   grupuri: { nume: string | null }[];
+  abonamente?: { adresa_livrare: string | null }[];
   [section: string]: unknown;
 }
 
@@ -29,6 +30,9 @@ export const GET: APIRoute = async ({ url, locals }) => {
     exported.profil.telefon = await reveal(cipher, 'phone', exported.profil.telefon);
   }
   for (const group of exported.grupuri ?? []) group.nume = await reveal(cipher, 'group_name', group.nume);
+  for (const subscription of exported.abonamente ?? []) {
+    subscription.adresa_livrare = await reveal(cipher, 'address', subscription.adresa_livrare);
+  }
 
   const body = JSON.stringify({ platforma: 'Parohia Sfântul Silvestru', ...exported }, null, 2);
   return new Response(body, {

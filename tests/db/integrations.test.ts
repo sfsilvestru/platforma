@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { PGlite } from '@electric-sql/pglite';
-import { asUser, createTestDatabase, createUser } from './harness';
+import { asServer, asUser, createTestDatabase, createUser } from './harness';
 
 const ciphertext = 'v1.AAAAAAAAAAAAAAAA.AA==';
 let db: PGlite;
@@ -84,6 +84,18 @@ describe('configurări integrări', () => {
       ['email.brevo'],
     );
     expect(disabled.rows[0].get_integration_config).toBeNull();
+  });
+
+  it('configurația e-mailului activ este disponibilă doar serverului', async () => {
+    const active = () => asServer(db, async (tx) => (await tx.query('select * from public.active_email_integration()')).rows);
+    expect(await active()).toEqual([]);
+    await as(developer, 'select public.set_integration_config($1, true, $2)', ['email.brevo', ciphertext]);
+    expect(await active()).toEqual([{ key: 'email.brevo', encrypted_config: ciphertext }]);
+    for (const actor of [null, parishioner, developer]) {
+      await expect(as(actor, 'select * from public.active_email_integration()')).rejects.toThrow();
+    }
+    await as(developer, 'select public.set_integration_enabled($1, false)', ['email.brevo']);
+    expect(await active()).toEqual([]);
   });
 
   it('nu permite activarea fără setare și șterge configurarea fără a dezvălui valorile', async () => {

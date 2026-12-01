@@ -1,41 +1,49 @@
+import { EmailDeliveryError, type EmailProvider } from './provider';
+
 const BREVO_ENDPOINT = 'https://api.brevo.com/v3/smtp/email';
 const TIMEOUT_MS = 10_000;
+export const DEFAULT_SENDER_NAME = 'Parohia Sfântul Silvestru';
 
-export interface EmailConfig {
+export interface BrevoConfig {
   apiKey: string;
   fromAddress: string;
   fromName: string;
 }
 
-export interface EmailMessage {
-  to: string;
-  subject: string;
-  html: string;
-  text: string;
-}
-
-/** Trimite un e-mail tranzacțional prin Brevo. Acceptarea de către Brevo nu garantează livrarea. */
-export async function sendEmail(config: EmailConfig, message: EmailMessage, fetchImpl: typeof fetch = fetch): Promise<void> {
-  const response = await fetchImpl(BREVO_ENDPOINT, {
-    method: 'POST',
-    headers: { 'api-key': config.apiKey, 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify({
-      sender: { email: config.fromAddress, name: config.fromName },
-      to: [{ email: message.to }],
-      subject: message.subject,
-      htmlContent: message.html,
-      textContent: message.text,
-    }),
-    signal: AbortSignal.timeout(TIMEOUT_MS),
-  });
-  if (!response.ok) throw new Error(`Brevo a respins mesajul (HTTP ${response.status})`);
-}
-
-export function emailConfigFromValues(values: Record<string, string> | null): EmailConfig | null {
+export function brevoConfigFromValues(values: Record<string, string> | null): BrevoConfig | null {
   if (!values?.apiKey || !values.fromAddress) return null;
   return {
     apiKey: values.apiKey,
     fromAddress: values.fromAddress,
-    fromName: values.fromName?.trim() || 'Parohia Sfântul Silvestru',
+    fromName: values.fromName?.trim() || DEFAULT_SENDER_NAME,
+  };
+}
+
+/** Adaptor pentru API-ul tranzacțional Brevo (`POST /v3/smtp/email`). */
+export function createBrevoProvider(config: BrevoConfig, fetchImpl: typeof fetch = fetch): EmailProvider {
+  return {
+    name: 'Brevo',
+    async send(message) {
+      let response: Response;
+      try {
+        response = await fetchImpl(BREVO_ENDPOINT, {
+          method: 'POST',
+          headers: { 'api-key': config.apiKey, 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({
+            sender: { email: config.fromAddress, name: config.fromName },
+            to: [{ email: message.to }],
+            ...(message.replyTo ? { replyTo: { email: message.replyTo } } : {}),
+            subject: message.subject,
+            htmlContent: message.html,
+            textContent: message.text,
+            ...(message.tags?.length ? { tags: message.tags } : {}),
+          }),
+          signal: AbortSignal.timeout(TIMEOUT_MS),
+        });
+      } catch {
+        throw new EmailDeliveryError('Brevo', null, true);
+      }
+      if (!response.ok) throw new EmailDeliveryError('Brevo', response.status, response.status === 429 || response.status >= 500);
+    },
   };
 }

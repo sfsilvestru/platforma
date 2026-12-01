@@ -15,12 +15,15 @@ Platformă web privată pentru comunitatea Parohiei Sfântul Silvestru din Bucur
 | Roluri, titluri și funcții în baza de date (RLS + RPC) | gata, testat pe PGlite |
 | Consola ascunsă `/admin/developer`, pe taburi: privilegii, creare utilizatori, funcții, integrări | gata |
 | Creare manuală de conturi și invitații prin e-mail (Brevo) | gata, netestată cu Brevo real |
+| Strat de e-mail independent de furnizor (`Astro.locals.email`), adaptor Brevo, șabloane comune, e-mail de test din consolă | gata, netestat cu Brevo real; notificările concrete (ce și când se trimite) rămân de stabilit |
+| Tabul „Ghiduri” în consola developer (ordinea de lucru, Brevo, Cloudflare, Supabase, schimbarea furnizorului de e-mail) | gata |
 | Configurări OAuth, Brevo, Cloudinary și R2 în panoul developer, secrete criptate în DB | gata; necesită cheia master Worker; conexiunile OAuth și foto rămân de integrat |
 | Criptarea datelor personale (nume vizual, e-mail, telefon, nume de grupuri) în Worker, cu index HMAC pentru autentificare și unicitate | gata, testat pe PGlite; necesită `PERSONAL_DATA_ENCRYPTION_KEY` și criptarea datelor existente din consolă |
 | Grupuri Familie și Social: acord al membrilor, cote și aprobări, conturi noi cu sau fără acces propriu, programare la spovedanie în numele membrilor | gata, testat pe PGlite |
 | Pagina `/utilizatori` (invitații pentru preoții cu funcția, administratori de familie, aprobări, cereri de ștergere) | gata |
 | Drepturi GDPR: export JSON al datelor proprii, cerere și procesare a ștergerii contului, notă de informare | gata; textul notei este un proiect de aprobat de Parohie |
 | Avizier (structura paginii: anunțuri stânga, program liturgic dreapta) | doar structura |
+| Abonamente (`/abonamente`, gestionare în `/abonamente/gestionare`): servicii cu abonare (ex. ziarul „Lumina”), cereri și confirmare, plăți înregistrate manual pe perioade, restanțe, livrare la domiciliu cu adresă criptată, e-mail la confirmare și reamintiri de plată | gata, testat pe PGlite; e-mailurile netestate cu Brevo real |
 | Programator spovedanie: grilă săptămânală, sloturi individuale grupate sub sesiuni, rezervare atomică și ocupare live | gata; asignare de un singur duhovnic per enoriaș, schimbare din profil cu anularea rezervărilor viitoare la alți preoți; interval minim configurabil per preot (implicit 5 zile); polling 2s cu locuri libere / 60s după rezervare sau când toate sunt ocupate, cu pauză după 15s desktop sau 20s mobil fără activitate |
 | Cateheza copii/adulți, Formulare pomelnic | pagini de așteptare |
 | Autentificare Google/Facebook | provider-ele se configurează și se afișează din DB; fluxul OAuth este planificat |
@@ -40,7 +43,8 @@ Lista completă a funcțiilor și a stării lor: [docs/permisiuni/functii.md](do
 - **Middleware** ([src/middleware.ts](src/middleware.ts)): validează sesiunea, încarcă profilul (`my_profile()`) și funcțiile utilizatorului (`my_functions()`), protejează rutele și adaugă antete de securitate. Orice rută este privată, cu excepția `/` (autentificare) și `/api/auth/login`.
 - **Securitate**: CSP generat de Astro (hash-uri pentru scripturi/stiluri), verificare de origine pentru formulare și endpointuri, `X-Frame-Options: DENY`, `noindex` în toate mediile.
 - **Integrări**: configurațiile OAuth, Brevo, Cloudinary și R2 sunt gestionate în consola developer, criptate AES-GCM în Supabase. `APP_CONFIG_ENCRYPTION_KEY` rămâne un secret Cloudflare separat pentru fiecare mediu. OAuth-ul și adaptorul de upload foto nu sunt încă implementate; configurarea lor nu activează singură aceste fluxuri.
-- **Date personale** ([src/lib/personal-data/cipher.ts](src/lib/personal-data/cipher.ts)): stratul `PersonalDataCipher` criptează în Worker numele vizual, e-mailul, telefonul și numele grupurilor (AES-256-GCM, IV aleator, câmpul ca date asociate, format `pd1.<iv>.<text cifrat>`) și calculează indexuri HMAC-SHA-256 (`*_lookup`) pentru autentificare și unicitate. Cheile sunt derivate HKDF din secretul `PERSONAL_DATA_ENCRYPTION_KEY`; baza de date nu le primește. Funcțiile SQL refuză valorile necriptate (`public.is_sealed_pair`). Paginile decriptează cu `reveal`/`revealRows`; o cheie lipsă sau greșită afișează „[date indisponibile]”, fără erori. Înlocuirea cu un KMS se face doar în acest modul.
+- **E-mail** ([src/lib/email/](src/lib/email/service.ts)): toate e-mailurile (invitații, notificări, alte comunicări) se trimit prin `Astro.locals.email` (`EmailService`), cu șabloanele comune din [templates.ts](src/lib/email/templates.ts). Furnizorul este un adaptor al interfeței `EmailProvider` ([provider.ts](src/lib/email/provider.ts)); azi Brevo ([brevo.ts](src/lib/email/brevo.ts)). Se folosește integrarea `email.*` activă salvată cel mai recent, citită pe server (`public.active_email_integration`, doar cu cheia secretă): trimiterea este o acțiune a platformei, autorizată de operația care o declanșează. Pașii pentru alt furnizor sunt în consola developer → **Ghiduri**.
+- **Date personale** ([src/lib/personal-data/cipher.ts](src/lib/personal-data/cipher.ts)): stratul `PersonalDataCipher` criptează în Worker numele vizual, e-mailul, telefonul, numele grupurilor și adresele de livrare ale abonamentelor (AES-256-GCM, IV aleator, câmpul ca date asociate, format `pd1.<iv>.<text cifrat>`) și calculează indexuri HMAC-SHA-256 (`*_lookup`) pentru autentificare și unicitate. Cheile sunt derivate HKDF din secretul `PERSONAL_DATA_ENCRYPTION_KEY`; baza de date nu le primește. Funcțiile SQL refuză valorile necriptate (`public.is_sealed_pair`). Paginile decriptează cu `reveal`/`revealRows`; o cheie lipsă sau greșită afișează „[date indisponibile]”, fără erori. Înlocuirea cu un KMS se face doar în acest modul.
 
 ### Roluri, titluri și funcții
 
@@ -66,9 +70,9 @@ Detalii pe roluri în [docs/permisiuni/](docs/permisiuni/functii.md). Sursa cano
 Din consola developer, tabul **Creare utilizatori** (`/admin/developer?tab=creare`):
 
 - **Manual:** nume vizual și parolă inițială obligatorii (buton de generare), e-mail și telefon opționale, rol de bază. Contul primește imediat ID-ul unic, afișat o singură dată împreună cu parola, pentru a fi comunicate personal.
-- **Invitație:** doar adresa de e-mail (și rolul). Se trimite prin Brevo un link `/invitatie?token=…`, valabil 7 zile și de unică folosință; în baza de date se păstrează doar hash-ul tokenului. Invitatul își alege numele vizual, telefonul (opțional) și parola și este autentificat automat. O invitație nouă pentru aceeași adresă o anulează pe cea veche; invitațiile în așteptare pot fi anulate din consolă. Dacă trimiterea e-mailului eșuează, invitația este anulată automat.
+- **Înrolare prin invitație:** se completează e-mailul (obligatoriu; butonul „Adaugă pentru înrolare” devine activ doar cu o adresă validă), opțional numele și rolul. Persoana apare în lista „Persoane înrolate” cu ID-ul contului deja rezervat (profil inactiv, `enrollment_pending`), numele, e-mailul și starea invitației: netrimisă, „N zile până expiră”, expirată sau acceptată. Din listă: **Trimite/Retrimite invitația** (link nou `/invitatie?token=…`, valabil 7 zile, de unică folosință; retrimiterea îl invalidează pe cel vechi; în baza de date se păstrează doar hash-ul tokenului), **Suspendă/Reactivează** (contul suspendat nu se autentifică și nu poate accepta invitația) și **Șterge cont** (înrolările neacceptate de cine le-a creat; conturile activate doar prin procedura `utilizatori.stergere`). Invitatul își alege numele vizual (precompletat, dacă a fost introdus), telefonul (opțional) și parola, iar profilul rezervat devine activ și autentificat automat. ID-urile nu se refolosesc. Dacă trimiterea e-mailului eșuează, invitația nouă este anulată. Invitațiile trimise înainte de această schimbare apar în listă fără ID și pot fi acceptate sau anulate până la expirare.
 
-Regulile sunt aplicate în baza de date (`public.create_profile`, `public.create_invitation`): sunt necesare funcțiile `utilizatori.creare_manuala`, respectiv `utilizatori.invitare`, iar rolul de preot poate fi ales doar de developer.
+Regulile sunt aplicate în baza de date (`public.create_profile`, `public.create_enrollment`, `public.send_enrollment_invitation`, `public.set_account_suspended`, `public.delete_enrollment`): sunt necesare funcțiile `utilizatori.creare_manuala`, respectiv `utilizatori.invitare`, iar rolul de preot poate fi ales doar de developer.
 
 Aceeași interfață există și în pagina `/utilizatori`, pentru cei care au funcțiile fără a fi developeri (de exemplu un preot căruia developerul i-a acordat `utilizatori.invitare` poate invita enoriași). Fiecare vede și anulează doar invitațiile trimise de el; administratorii și developerul le văd pe toate. Invitațiile folosite, anulate sau expirate se șterg după 30 de zile.
 
@@ -85,6 +89,16 @@ Pagina `/grupuri`; regulile sunt în [supabase/migrations/20261201110000_grupuri
 | Apartenență | o singură familie pe persoană | oricâte grupuri |
 
 Administratorul grupului își poate programa la spovedanie membrii activi (`/grupuri/spovedanie?membru=…`): alege duhovnicul membrului, rezervă primul loc liber și anulează; se aplică aceleași reguli ca pentru membru (duhovnic asignat, interval minim). Membrii pot părăsi oricând grupul. Membrii creați fără acces propriu nu pot fi eliminați din grup (ar rămâne fără reprezentant); pentru ei administratorul grupului poate cere ștergerea contului și le poate exporta datele. Retragerea `familie.administrare` dezactivează familia (rămâne în baza de date, dar nu mai poate fi gestionată). Titlul „Moderator” apare și pentru administratorii de familie, ca pentru orice funcție acordată.
+
+### Abonamente
+
+Pagina `/abonamente` (meniul „Abonamente”, `abonamente.vizualizare`) și pagina de gestionare `/abonamente/gestionare` (`abonamente.gestionare`, implicită pentru administratori, acordabilă unui preot sau voluntar), legată din prima. Regulile sunt în [supabase/migrations/20261201150000_abonamente.sql](supabase/migrations/20261201150000_abonamente.sql).
+
+- **Servicii:** nume, descriere, perioadă de plată (lunar, trimestrial, semestrial, anual), preț pe perioadă pentru un exemplar, livrare la domiciliu permisă sau nu, activ/inactiv (inactivul nu mai primește abonări noi). Perioada nu se mai poate schimba după prima abonare.
+- **Abonare:** enoriașul cere abonarea (exemplare, ridicare de la biserică sau livrare la domiciliu), iar gestionarul o confirmă, alegând luna de început (cel mult 36 de luni în urmă, pentru evidența abonamentelor existente) sau o respinge. Gestionarul poate abona și direct, după ID-ul contului. Un abonament este per cont; o persoană are cel mult o cerere sau un abonament activ la același serviciu.
+- **Plăți:** se înregistrează manual (număr de perioade, sumă încasată, numerar/transfer/altă modalitate, data plății) și acoperă perioade consecutive de la începutul abonamentului. Se poate anula doar ultima plată. Restanța este numărul de perioade începute și neplătite × prețul **curent** × exemplarele **curente** (o schimbare de preț se aplică și restanțelor).
+- **Încheiere:** de la prima zi a unei luni (cel târziu luna viitoare); perioadele începute până atunci rămân de plată, iar adresa de livrare se șterge.
+- **E-mailuri** (prin `Astro.locals.email`, fără nume de serviciu sau sume, doar cu link spre platformă): la confirmarea abonamentului și, la apăsarea butonului „Trimite reamintirile”, către abonații cu restanță care au e-mail (cel mult o dată la 7 zile pe abonament, maximum 40 de mesaje pe apăsare). Eșecul trimiterii nu anulează operația.
 
 ### Contul developer
 
@@ -188,7 +202,7 @@ Migrarea [20261201100000_criptare_date_personale.sql](supabase/migrations/202612
 
 - Authentication → Sign In / Providers: **Allow new users to sign up = dezactivat**; providerul Email activ (conturile tehnice sunt create deja confirmate, deci nu se trimit e-mailuri); parolă minim 10 caractere cu litere și cifre.
 - URL Configuration: Site URL = domeniul mediului.
-- E-mailurile Supabase Auth nu se folosesc; invitațiile vor fi trimise prin Brevo de către platformă.
+- E-mailurile Supabase Auth nu se folosesc; e-mailurile sunt trimise de platformă prin serviciul de e-mail (Brevo).
 - Chei API: se folosesc cheile `sb_publishable_…` / `sb_secret_…`.
 
 ## Teste și verificări
@@ -229,7 +243,7 @@ Platforma prelucrează date care pot dezvălui convingeri religioase (programăr
 | --- | --- |
 | Securitate (art. 32) | criptare în aplicație a numelor, e-mailurilor, telefoanelor și numelor de grupuri (cheie în afara bazei de date); TLS; RLS și RPC `security definer`; parole doar în Supabase Auth; blocare după încercări eșuate; CSP și antete de securitate; tokenuri de invitație păstrate doar ca hash |
 | Minimizare și confidențialitate | enoriașii nu văd cine este programat; invitațiile sunt vizibile doar celui care le-a trimis (și administratorilor); membrii se adaugă în grupuri după ID-ul contului, fără căutare în lista utilizatorilor; adresa IP nu se stochează (doar HMAC) |
-| Limitarea stocării | invitațiile închise se șterg după 30 de zile; rândurile de blocare după o zi |
+| Limitarea stocării | invitațiile închise se șterg după 30 de zile; rândurile de blocare după o zi; adresa de livrare a unui abonament se șterge la încheierea lui |
 | Acord și retragerea lui | intrarea într-un grup (și reprezentarea) doar după acceptare din profil; părăsirea grupului oricând |
 | Acces și portabilitate (art. 15, 20) | Profil → „Descarcă datele mele (JSON)” (`/api/cont/export`) |
 | Ștergere (art. 17) | cerere din profil, procesată de un administrator (`utilizatori.stergere`) din `/utilizatori`; se șterg profilul, datele legate și contul tehnic |
@@ -252,3 +266,7 @@ Rămân în sarcina Parohiei (nu se pot rezolva din cod): textul final al notei 
 10. **Autentificare în doi pași** pentru developer și administratori (acces la date sensibile): recomandată, neimplementată.
 11. **Rectificarea datelor** (nume, e-mail, telefon) din profil: deocamdată doar prin Parohie/developer.
 12. **Activarea accesului propriu** ulterior pentru un membru creat fără acces: neimplementată (se creează doar la adăugare).
+13. **Abonamente – plăți online**: azi plățile se înregistrează doar manual; plata online ar necesita un procesator de plăți (serviciu nou).
+14. **Abonamente – reamintiri automate**: reamintirile se trimit la apăsarea unui buton; trimiterea periodică ar necesita un Cron Trigger Cloudflare.
+15. **Abonamente – evidența contabilă**: la ștergerea unui cont se șterg și abonamentele și plățile lui; dacă Parohia trebuie să păstreze evidența încasărilor, trebuie stabilită o formă anonimizată și durata de păstrare. Prețul nu este istoric: restanțele se calculează cu prețul curent.
+16. **Abonamente pentru membrii unei familii**: deocamdată abonamentul este per cont; administratorul familiei nu îi poate abona pe membri.

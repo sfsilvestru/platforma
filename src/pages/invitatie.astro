@@ -19,7 +19,7 @@ const ERRORS: Record<string, string> = {
 
 const token = Astro.url.searchParams.get('token');
 const errorCode = Astro.url.searchParams.get('eroare') ?? '';
-let invitation: { email: string; expires_at: string } | null = null;
+let invitation: { email: string; expires_at: string; display_name: string | null } | null = null;
 let unavailable = false;
 
 if (isInvitationToken(token)) {
@@ -30,9 +30,13 @@ if (isInvitationToken(token)) {
     console.error('Verificarea invitației a eșuat', { code: error.code });
     unavailable = true;
   } else {
-    invitation = (data as { email: string; expires_at: string }[] | null)?.[0] ?? null;
+    invitation = (data as { email: string; expires_at: string; display_name: string | null }[] | null)?.[0] ?? null;
     if (invitation) {
-      invitation = { ...invitation, email: (await reveal(Astro.locals.personalData, 'email', invitation.email)) ?? '' };
+      invitation = {
+        ...invitation,
+        email: (await reveal(Astro.locals.personalData, 'email', invitation.email)) ?? '',
+        display_name: await reveal(Astro.locals.personalData, 'display_name', invitation.display_name),
+      };
     }
   }
 }
@@ -85,7 +89,7 @@ const error = ERRORS[errorCode];
               <input type="hidden" name="token" value={token} />
               <div class="field">
                 <label for="nume">Nume vizual</label>
-                <input class="input" id="nume" name="nume" required minlength="2" maxlength="80" autocomplete="nickname" aria-describedby="nume-hint" />
+                <input class="input" id="nume" name="nume" required minlength="2" maxlength="80" autocomplete="nickname" aria-describedby="nume-hint" value={invitation.display_name ?? undefined} />
                 <span class="hint" id="nume-hint">Îl puteți folosi și la autentificare. Ex.: Maria P.</span>
               </div>
               <div class="field">

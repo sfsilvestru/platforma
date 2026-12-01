@@ -28,6 +28,7 @@ const canSave = !readOnly && Boolean(APP_CONFIG_ENCRYPTION_KEY);
       const status = statuses.get(integration.key);
       const isOAuth = integration.key.startsWith('oauth.');
       const isStorage = integration.key.startsWith('storage.');
+      const isEmail = integration.key.startsWith('email.');
       return (
         <article class="integration" data-integration={integration.key}>
           <header class="integration-heading">
@@ -73,6 +74,18 @@ const canSave = !readOnly && Boolean(APP_CONFIG_ENCRYPTION_KEY);
 
           {isOAuth && <p class="muted note">Comutatorul controlează afișarea providerului pe login. Fluxul OAuth complet nu este încă implementat.</p>}
           {isStorage && <p class="muted note">Credențialele sunt păstrate criptat; adaptorul de upload pentru acest serviciu se activează odată cu funcția foto.</p>}
+          {isEmail && (
+            <form class="email-test" data-email-test>
+              <label class="field">
+                <span>Trimite un e-mail de test către</span>
+                <input class="input" type="email" name="to" required maxlength="254" autocomplete="email" disabled={readOnly || !status?.enabled} />
+              </label>
+              <button type="submit" class="btn" disabled={readOnly || !status?.enabled}>Trimite test</button>
+              <p class="muted note" role="status" aria-live="polite" data-email-test-status>
+                {status?.enabled ? 'Folosește furnizorul de e-mail activ.' : 'Activați integrarea pentru a trimite un test.'}
+              </p>
+            </form>
+          )}
         </article>
       );
     })}
@@ -93,6 +106,9 @@ const canSave = !readOnly && Boolean(APP_CONFIG_ENCRYPTION_KEY);
   .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.5rem; margin-top: 0.8rem; }
   .feedback { margin: 0 0 0.75rem; }
   .note { margin-top: 0.7rem; }
+  .email-test { display: flex; flex-wrap: wrap; align-items: end; gap: 0.5rem; margin-top: 0.9rem; padding-top: 0.8rem; border-top: 1px solid var(--border); }
+  .email-test .field { flex: 1 1 14rem; display: grid; gap: 0.3rem; }
+  .email-test .note { flex-basis: 100%; }
   @media (max-width: 520px) {
     .integration-heading { align-items: flex-start; }
     .actions { justify-content: stretch; }
@@ -168,6 +184,19 @@ const canSave = !readOnly && Boolean(APP_CONFIG_ENCRYPTION_KEY);
       }
       button.disabled = false;
       showFeedback(result.error);
+    });
+  }
+
+  for (const form of panel?.querySelectorAll<HTMLFormElement>('[data-email-test]') ?? []) {
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const status = form.querySelector<HTMLElement>('[data-email-test-status]');
+      const button = form.querySelector<HTMLButtonElement>('button[type="submit"]');
+      const to = form.querySelector<HTMLInputElement>('input[name="to"]')?.value.trim() ?? '';
+      if (button) button.disabled = true;
+      const result = await postJson('/api/developer/email-test', { to });
+      if (button) button.disabled = false;
+      if (status) status.textContent = result.ok ? `Mesaj acceptat de furnizor pentru ${to}. Verificați căsuța (și folderul Spam).` : result.error;
     });
   }
 </script>

@@ -1,12 +1,12 @@
 ---
 import {
   Baby, BookOpen, CalendarDays, HeartHandshake, KeyRound, Newspaper,
-  Settings2, ShieldCheck, UserRound, UsersRound,
+  ReceiptText, Settings2, ShieldCheck, UserRound, UsersRound,
 } from '@lucide/astro';
 
 interface Props {
   title: string;
-  icon: 'baby' | 'book' | 'calendar' | 'heart' | 'key' | 'news' | 'settings' | 'shield' | 'user' | 'users';
+  icon: 'baby' | 'book' | 'calendar' | 'heart' | 'key' | 'news' | 'receipt' | 'settings' | 'shield' | 'user' | 'users';
   level?: 'h1' | 'h2';
   id?: string;
 }
@@ -19,6 +19,7 @@ const icons = {
   heart: HeartHandshake,
   key: KeyRound,
   news: Newspaper,
+  receipt: ReceiptText,
   settings: Settings2,
   shield: ShieldCheck,
   user: UserRound,
