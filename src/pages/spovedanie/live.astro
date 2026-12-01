@@ -1,0 +1,662 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import { Activity, Bell } from '@lucide/astro';
+import { revealRows } from '../../lib/personal-data/cipher';
+
+interface PriestOption {
+  priest_key: string;
+  display_name: string;
+  can_manage: boolean;
+}
+
+type NoticeKind = 'intarziere' | 'absenta' | 'sosire';
+
+interface SessionBase {
+  slot_id: string;
+  slot_starts_at: string;
+  slot_ends_at: string;
+  seat_number: number;
+  seat_starts_at: string;
+  seat_ends_at: string;
+}
+
+interface PriestSeat extends SessionBase {
+  booking_id: string | null;
+  booked_by: string | null;
+  status: 'prezent' | 'absent' | null;
+  attendee_name: string | null;
+  attendee_external: boolean;
+  notice_kind: NoticeKind | null;
+  notice_delay: number | null;
+  notice_at: string | null;
+  notice_seen: boolean;
+  call_at: string | null;
+  call_seen: boolean;
+}
+
+interface PublicSeat extends SessionBase {
+  minutes_per_seat: number;
+  occupied: boolean;
+  done: boolean;
+  mine: boolean;
+  my_booking_id: string | null;
+  my_status: 'prezent' | 'absent' | null;
+  my_replaced: boolean;
+  call_at: string | null;
+  notice_kind: NoticeKind | null;
+  notice_delay: number | null;
+  notice_at: string | null;
+}
+
+interface Candidate {
+  profile_id: string;
+  display_name: string;
+  account_id: number;
+  assigned: boolean;
+}
+
+interface Session<T> {
+  id: string;
+  starts_at: string;
+  ends_at: string;
+  seats: T[];
+}
+
+function bucharestNow(): { date: string; stamp: string } {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Europe/Bucharest', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).formatToParts(new Date());
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  const date = `${values.year}-${values.month}-${values.day}`;
+  return { date, stamp: `${date} ${values.hour}:${values.minute}:00` };
+}
+
+function dayName(value: string): string {
+  const formatted = new Intl.DateTimeFormat('ro-RO', {
+    timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long',
+  }).format(new Date(`${value}T12:00:00Z`));
+  return formatted.charAt(0).toLocaleUpperCase('ro-RO') + formatted.slice(1);
+}
+
+function addMinutes(value: string, minutes: number): string {
+  const date = new Date(`${value.slice(0, 19).replace(' ', 'T')}Z`);
+  date.setUTCMinutes(date.getUTCMinutes() + minutes);
+  return date.toISOString().slice(0, 19).replace('T', ' ');
+}
+
+function groupSessions<T extends SessionBase>(rows: T[]): Session<T>[] {
+  const sessions = new Map<string, Session<T>>();
+  for (const row of rows) {
+    const session = sessions.get(row.slot_id) ?? { id: row.slot_id, starts_at: row.slot_starts_at, ends_at: row.slot_ends_at, seats: [] };
+    session.seats.push(row);
+    sessions.set(row.slot_id, session);
+  }
+  return [...sessions.values()];
+}
+
+/** Amprentă scurtă a stării unui element, pentru actualizarea live doar a ce s-a schimbat. */
+function fingerprint(value: unknown): string {
+  let hash = 0x811c9dc5;
+  for (const char of JSON.stringify(value)) {
+    hash ^= char.codePointAt(0) ?? 0;
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+const time = (value: string) => value.slice(11, 16);
+/** PostgREST întoarce `timestamp` cu „T”; comparațiile se fac pe forma „YYYY-MM-DD HH:MM:SS”. */
+const stamp = (value: string) => value.slice(0, 19).replace('T', ' ');
+const clockFormat = new Intl.DateTimeFormat('ro-RO', { timeZone: 'Europe/Bucharest', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const clock = (value: string) => clockFormat.format(new Date(value));
+const PRIEST_NOTICES = { intarziere: 'Întârzie', absenta: 'Nu poate veni', sosire: 'Este în biserică' } as const;
+const OWN_NOTICES = { intarziere: 'Întârzii', absenta: 'Nu pot veni', sosire: 'Sunt în biserică' } as const;
+const noticeText = (labels: Record<NoticeKind, string>, kind: NoticeKind, delay: number | null) =>
+  kind === 'intarziere' && delay ? `${labels[kind]} ~${delay} min` : labels[kind];
+const STATUS_LABELS = { prezent: 'Prezent', absent: 'Absent' } as const;
+
+const { supabase, personalData, readOnly, profile } = Astro.locals;
+const now = bucharestNow();
+const today = now.date;
+
+const optionsResult = await supabase.rpc('confession_priest_options');
+const priests = (optionsResult.data ?? []) as PriestOption[];
+let assignedKey: string | null = null;
+if (profile?.role === 'enorias') {
+  const assignmentResult = await supabase.rpc('confession_my_assignment');
+  assignedKey = ((assignmentResult.data ?? []) as { assigned_priest_key: string | null }[])[0]?.assigned_priest_key ?? null;
+  if (!assignmentResult.error && !assignedKey) return Astro.redirect('/profil?stare=duhovnic-neales');
+}
+const requestedPriest = Astro.url.searchParams.get('preot');
+const selected = priests.find((option) => option.priest_key === requestedPriest)
+  ?? priests.find((option) => option.priest_key === assignedKey)
+  ?? priests.find((option) => option.can_manage)
+  ?? priests[0];
+if (!selected) Astro.response.status = 404;
+const manager = Boolean(selected?.can_manage);
+
+const [seatsResult, candidatesResult] = !selected
+  ? [{ data: [], error: null }, { data: [], error: null }]
+  : manager
+    ? await Promise.all([
+        supabase.rpc('confession_session_seats', { p_priest_key: selected.priest_key, p_day: today }),
+        readOnly
+          ? Promise.resolve({ data: [], error: null })
+          : supabase.rpc('confession_attendee_candidates', { p_priest_key: selected.priest_key }),
+      ])
+    : [await supabase.rpc('confession_live_seats', { p_priest_key: selected.priest_key, p_day: today }), { data: [], error: null }];
+
+const priestSessions = manager
+  ? groupSessions(await revealRows(
+      personalData,
+      await revealRows(personalData, (seatsResult.data ?? []) as PriestSeat[], 'booked_by', 'display_name'),
+      'attendee_name',
+      'display_name',
+    ))
+  : [];
+const candidates = (await revealRows(personalData, (candidatesResult.data ?? []) as Candidate[], 'display_name', 'display_name', { sort: true }))
+  .sort((left, right) => Number(right.assigned) - Number(left.assigned));
+const publicSessions = manager ? [] : groupSessions((seatsResult.data ?? []) as PublicSeat[]);
+const sessionCount = manager ? priestSessions.length : publicSessions.length;
+
+const myPlace = publicSessions.flatMap((session) => session.seats.map((seat) => ({ session, seat }))).find(({ seat }) => seat.mine);
+const myCard = myPlace && (() => {
+  const { session, seat } = myPlace;
+  const pending = session.seats.filter((other) => other.seat_number < seat.seat_number && other.occupied && !other.done).length;
+  const base = now.stamp > stamp(session.starts_at) ? now.stamp : stamp(session.starts_at);
+  const ended = now.stamp >= stamp(session.ends_at);
+  const settled = Boolean(seat.my_status) || seat.my_replaced;
+  const arrivalFrom = addMinutes(seat.seat_starts_at, -60);
+  return {
+    bookingId: seat.my_booking_id ?? '',
+    interval: `${time(seat.seat_starts_at)}–${time(seat.seat_ends_at)}`,
+    status: seat.my_status,
+    replaced: seat.my_replaced,
+    pending,
+    estimate: time(addMinutes(base, pending * seat.minutes_per_seat)),
+    started: now.stamp >= stamp(session.starts_at),
+    canNotify: !readOnly && !ended && !settled,
+    canArrive: now.stamp >= arrivalFrom,
+    arrivalFrom: time(arrivalFrom),
+    callAt: seat.call_at ? clock(seat.call_at) : null,
+    notice: seat.notice_kind ? `${noticeText(OWN_NOTICES, seat.notice_kind, seat.notice_delay)} (${clock(seat.notice_at ?? '')})` : null,
+  };
+})();
+
+const exitHref = !selected
+  ? '/spovedanie'
+  : manager ? `/spovedanie/gestionare?preot=${selected.priest_key}&de_la=${today}` : `/spovedanie?preot=${selected.priest_key}`;
+const NOTICES: Record<string, { text: string; error?: boolean }> = {
+  salvat: { text: 'Modificarea a fost salvată.' },
+  chemat: { text: 'Enoriașul a fost chemat.' },
+  anuntat: { text: 'Preotul a fost anunțat.' },
+  'nume-invalid': { text: 'Numele trebuie să aibă între 2 și 80 de caractere și să conțină litere.', error: true },
+  invalid: { text: 'Acțiunea nu mai este posibilă sau datele nu sunt valide.', error: true },
+  interzis: { text: 'Nu aveți permisiunea pentru această acțiune.', error: true },
+  eroare: { text: 'Operația nu a putut fi efectuată. Încercați din nou.', error: true },
+};
+const notice = NOTICES[Astro.url.searchParams.get('stare') ?? ''];
+---
+
+<BaseLayout title="Spovedanie Live">
+  <header class="live-header">
+    <h1>
+      <span class="live-pulse" aria-hidden="true" data-live-pulse><Activity size={22} stroke-width={2.2} /></span>
+      Spovedanie Live
+    </h1>
+    <a class="btn" href={exitHref}>Ieșire</a>
+  </header>
+
+  <main
+    id="continut"
+    class="live-main"
+    data-live-session
+    data-mode={manager ? 'preot' : 'enorias'}
+    data-has-booking={myCard ? 'true' : 'false'}
+    data-refresh-url={selected ? `/spovedanie/live?preot=${selected.priest_key}` : ''}
+  >
+    {selected && <p class="live-meta">{selected.display_name} · {dayName(today)} <span class="live-state" data-live-state></span></p>}
+    {notice && <p class:list={['alert', { 'alert-error': notice.error }]} role={notice.error ? 'alert' : 'status'}>{notice.text}</p>}
+    {!selected && <p class="alert alert-error" role="alert">Programul de spovedanie nu este disponibil.</p>}
+    {seatsResult.error && <p class="alert alert-error" role="alert">Programul zilei nu a putut fi încărcat.</p>}
+    {selected && !seatsResult.error && sessionCount === 0 && (
+      <p class="live-empty">Astăzi nu există sesiuni de spovedanie la {selected.display_name}.</p>
+    )}
+
+    {selected && !manager && myCard && (
+      <section id="programarea-mea" class="my-card" aria-labelledby="my-card-title" data-live-patch data-fp={fingerprint(myCard)} data-call-at={myCard.callAt ?? ''}>
+        {myCard.callAt && (
+          <div class="call-banner" role="alert">
+            <Bell size={22} aria-hidden="true" />
+            <p><strong>Preotul vă cheamă</strong> ({myCard.callAt}): urmează rândul dumneavoastră.</p>
+            {!readOnly && (
+              <form method="post" action="/api/spovedanie/sesiune" data-live-form>
+                <input type="hidden" name="actiune" value="vazut" />
+                <input type="hidden" name="preot" value={selected.priest_key} />
+                <input type="hidden" name="programare" value={myCard.bookingId} />
+                <button class="btn btn-primary" type="submit">Am înțeles</button>
+              </form>
+            )}
+          </div>
+        )}
+        <h2 id="my-card-title">Programarea dumneavoastră · {myCard.interval}</h2>
+        {myCard.replaced ? (
+          <p class="my-progress">Locul dumneavoastră a fost preluat de altă persoană.</p>
+        ) : myCard.status ? (
+          <p class="my-progress">{myCard.status === 'prezent' ? 'Ați fost bifat prezent.' : 'Ați fost consemnat absent.'}</p>
+        ) : (
+          <p class="my-progress">
+            {myCard.pending === 0
+              ? (myCard.started ? 'Urmează rândul dumneavoastră.' : 'Sunteți primul la rând în această sesiune.')
+              : `Înaintea dumneavoastră: ${myCard.pending} ${myCard.pending === 1 ? 'persoană' : 'persoane'}.`}
+            <span class="my-estimate">Estimare: ≈ {myCard.estimate}</span>
+          </p>
+        )}
+        {myCard.notice && <p class="my-notice">Ați anunțat: {myCard.notice}</p>}
+        {myCard.canNotify && (
+          <div class="my-actions">
+            <form method="post" action="/api/spovedanie/sesiune" data-live-form>
+              <input type="hidden" name="actiune" value="anunta" />
+              <input type="hidden" name="preot" value={selected.priest_key} />
+              <input type="hidden" name="programare" value={myCard.bookingId} />
+              <input type="hidden" name="tip" value="sosire" />
+              <button class="btn btn-primary" type="submit" disabled={!myCard.canArrive}>Sunt în biserică</button>
+            </form>
+            <form class="delay-form" method="post" action="/api/spovedanie/sesiune" data-live-form>
+              <input type="hidden" name="actiune" value="anunta" />
+              <input type="hidden" name="preot" value={selected.priest_key} />
+              <input type="hidden" name="programare" value={myCard.bookingId} />
+              <input type="hidden" name="tip" value="intarziere" />
+              <select class="input" name="minute" aria-label="Minute de întârziere">
+                {[5, 10, 15, 30].map((minutes) => <option value={minutes} selected={minutes === 10}>~{minutes} min</option>)}
+              </select>
+              <button class="btn" type="submit">Întârzii</button>
+            </form>
+            <form method="post" action="/api/spovedanie/sesiune" data-live-form data-confirm="Anunțați preotul că nu puteți veni?">
+              <input type="hidden" name="actiune" value="anunta" />
+              <input type="hidden" name="preot" value={selected.priest_key} />
+              <input type="hidden" name="programare" value={myCard.bookingId} />
+              <input type="hidden" name="tip" value="absenta" />
+              <button class="btn" type="submit">Nu pot veni</button>
+            </form>
+            {!myCard.canArrive && <p class="my-hint">„Sunt în biserică” devine disponibil de la {myCard.arrivalFrom}.</p>}
+          </div>
+        )}
+        <p class="live-error" role="alert" data-live-error hidden></p>
+      </section>
+    )}
+    {selected && !manager && !myCard && sessionCount > 0 && (
+      <p class="live-meta">Nu aveți programare astăzi la acest preot; puteți urmări desfășurarea sesiunii.</p>
+    )}
+
+    {publicSessions.map((session) => (
+      <section class="live-session" aria-label={`Sesiunea ${time(session.starts_at)}–${time(session.ends_at)}`}>
+        <h2>
+          <span>Sesiunea {time(session.starts_at)}–{time(session.ends_at)}</span>
+          <small id={`progres-${session.id}`} data-live-patch data-fp={fingerprint(session.seats.map((seat) => [seat.occupied, seat.done]))}>
+            {session.seats.filter((seat) => seat.done).length}/{session.seats.filter((seat) => seat.occupied).length} bifate
+          </small>
+        </h2>
+        <ol class="seat-list">
+          {session.seats.map((seat) => (
+            <li
+              id={`loc-${seat.slot_id}-${seat.seat_number}`}
+              class:list={['seat', 'public-seat', { free: !seat.occupied, done: seat.done, mine: seat.mine }]}
+              data-seat
+              data-live-patch
+              data-fp={fingerprint([seat.occupied, seat.done, seat.mine])}
+              data-start={time(seat.seat_starts_at)}
+              data-end={time(seat.seat_ends_at)}
+            >
+              <time class="seat-time" datetime={seat.seat_starts_at.replace(' ', 'T')}>{time(seat.seat_starts_at)}–{time(seat.seat_ends_at)}</time>
+              <span class="seat-state">
+                {seat.mine ? 'Programarea dumneavoastră' : seat.done ? '✓ Bifat' : seat.occupied ? 'Ocupat' : 'Liber'}
+              </span>
+            </li>
+          ))}
+        </ol>
+      </section>
+    ))}
+
+    {selected && priestSessions.map((session) => {
+      const occupied = session.seats.filter((seat) => seat.booking_id || seat.attendee_name).length;
+      return (
+        <section class="live-session" aria-label={`Sesiunea ${time(session.starts_at)}–${time(session.ends_at)}`}>
+          <h2>
+            <span>Sesiunea {time(session.starts_at)}–{time(session.ends_at)}</span>
+            <small>{occupied}/{session.seats.length} locuri ocupate</small>
+          </h2>
+          <ol class="seat-list">
+            {session.seats.map((seat) => {
+              const replaced = Boolean(seat.attendee_name);
+              const taken = Boolean(seat.booking_id) || replaced;
+              const name = seat.attendee_name ?? seat.booked_by ?? 'Loc liber';
+              return (
+                <li
+                  id={`loc-${seat.slot_id}-${seat.seat_number}`}
+                  class:list={['seat', { free: !taken }]}
+                  data-seat
+                  data-live-patch
+                  data-fp={fingerprint(seat)}
+                  data-start={time(seat.seat_starts_at)}
+                  data-end={time(seat.seat_ends_at)}
+                  data-status={seat.status ?? ''}
+                >
+                  <div class="seat-info">
+                    <time class="seat-time" datetime={seat.seat_starts_at.replace(' ', 'T')}>{time(seat.seat_starts_at)}–{time(seat.seat_ends_at)}</time>
+                    <span class="seat-name">{name}</span>
+                    {replaced && (
+                      <small class="seat-note">
+                        {seat.attendee_external ? 'Nume extern' : 'Enoriaș înlocuitor'}{seat.booked_by && ` · programat: ${seat.booked_by}`}
+                      </small>
+                    )}
+                    <span class="seat-status">{seat.status ? STATUS_LABELS[seat.status] : ''}</span>
+                  </div>
+                  {seat.booking_id && seat.notice_kind && (
+                    <form class="notice-form" method="post" action="/api/spovedanie/sesiune" data-live-form>
+                      <input type="hidden" name="actiune" value="vazut" />
+                      <input type="hidden" name="preot" value={selected.priest_key} />
+                      <input type="hidden" name="programare" value={seat.booking_id} />
+                      <button
+                        class:list={['notice-badge', `notice-${seat.notice_kind}`, { unseen: !seat.notice_seen }]}
+                        type="submit"
+                        disabled={seat.notice_seen || readOnly}
+                        aria-label={`${noticeText(PRIEST_NOTICES, seat.notice_kind, seat.notice_delay)}, ${clock(seat.notice_at ?? '')}${seat.notice_seen ? '' : ' – notificare nouă, apăsați pentru a confirma'}`}
+                      >
+                        {!seat.notice_seen && <span class="notice-dot" aria-hidden="true"></span>}
+                        {noticeText(PRIEST_NOTICES, seat.notice_kind, seat.notice_delay)} · {clock(seat.notice_at ?? '')}
+                      </button>
+                    </form>
+                  )}
+                  {!readOnly && (
+                    <div class="seat-actions">
+                      {taken && (
+                        <form class="attendance-form" method="post" action="/api/spovedanie/sesiune" data-live-form>
+                          <input type="hidden" name="preot" value={selected.priest_key} />
+                          <input type="hidden" name="interval" value={seat.slot_id} />
+                          <input type="hidden" name="loc" value={seat.seat_number} />
+                          <button class="mark mark-present" type="submit" name="actiune" value={seat.status === 'prezent' ? 'neconsemnat' : 'prezent'} aria-pressed={seat.status === 'prezent'}>Prezent</button>
+                          <button class="mark mark-absent" type="submit" name="actiune" value={seat.status === 'absent' ? 'neconsemnat' : 'absent'} aria-pressed={seat.status === 'absent'}>Absent</button>
+                        </form>
+                      )}
+                      {seat.booking_id && !replaced && (
+                        <form class="attendance-form" method="post" action="/api/spovedanie/sesiune" data-live-form>
+                          <input type="hidden" name="actiune" value="cheama" />
+                          <input type="hidden" name="preot" value={selected.priest_key} />
+                          <input type="hidden" name="interval" value={seat.slot_id} />
+                          <input type="hidden" name="loc" value={seat.seat_number} />
+                          <button
+                            class:list={['mark', 'mark-call', { called: Boolean(seat.call_at) }]}
+                            type="submit"
+                            aria-label={seat.call_at ? `Cheamă din nou (chemat la ${clock(seat.call_at)}${seat.call_seen ? ', văzut' : ''})` : 'Cheamă enoriașul'}
+                          >
+                            <Bell size={18} aria-hidden="true" />
+                            {seat.call_at ? `${clock(seat.call_at)}${seat.call_seen ? ' ✓' : ''}` : 'Cheamă'}
+                          </button>
+                        </form>
+                      )}
+                      <details class="replace">
+                        <summary class="mark">{taken ? 'Schimbă enoriaș' : 'Adaugă enoriaș'}</summary>
+                        <form method="post" action="/api/spovedanie/sesiune">
+                          <input type="hidden" name="actiune" value="inlocuire" />
+                          <input type="hidden" name="preot" value={selected.priest_key} />
+                          <input type="hidden" name="interval" value={seat.slot_id} />
+                          <input type="hidden" name="loc" value={seat.seat_number} />
+                          <label class="field">
+                            <span>Enoriaș din listă sau nume extern</span>
+                            <input class="input" type="text" name="inlocuitor" list="enoriasi" required minlength="2" maxlength="120" autocomplete="off" />
+                          </label>
+                          <button class="btn btn-primary" type="submit">Confirmă</button>
+                        </form>
+                        {replaced && (
+                          <form method="post" action="/api/spovedanie/sesiune">
+                            <input type="hidden" name="actiune" value="revenire" />
+                            <input type="hidden" name="preot" value={selected.priest_key} />
+                            <input type="hidden" name="interval" value={seat.slot_id} />
+                            <input type="hidden" name="loc" value={seat.seat_number} />
+                            <button class="btn" type="submit">{seat.booking_id ? 'Revino la programarea inițială' : 'Eliberează locul'}</button>
+                          </form>
+                        )}
+                      </details>
+                      <p class="live-error" role="alert" data-live-error hidden></p>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ol>
+        </section>
+      );
+    })}
+
+    {manager && (
+      <datalist id="enoriasi">
+        {candidates.map((candidate) => <option value={`${candidate.display_name} · ID ${candidate.account_id}`}></option>)}
+      </datalist>
+    )}
+  </main>
+</BaseLayout>
+
+<style>
+  .live-header { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.6rem max(1rem, env(safe-area-inset-left)); border-bottom: 1px solid var(--border); background: var(--surface); }
+  .live-header h1 { margin: 0; display: flex; align-items: center; gap: 0.55rem; font-size: 1.3rem; }
+  .live-pulse { position: relative; display: inline-grid; place-items: center; width: 2.1rem; height: 2.1rem; border-radius: 50%; background: color-mix(in srgb, var(--success) 18%, var(--surface)); color: var(--success); }
+  .live-pulse::after { content: ''; position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--success); animation: live-pulse 1.8s ease-out infinite; }
+  .live-pulse.offline { background: var(--surface-2); color: var(--text-muted); }
+  .live-pulse.offline::after { display: none; }
+  @keyframes live-pulse { from { transform: scale(0.9); opacity: 0.9; } to { transform: scale(1.6); opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { .live-pulse::after { animation: none; opacity: 0.5; } }
+  .live-main { width: min(100% - 1.5rem, 46rem); margin: 0 auto; padding: 0.75rem 0 40vh; display: grid; gap: 1rem; }
+  .live-meta { margin: 0; color: var(--text-muted); font-size: 0.95rem; }
+  .live-state { font-size: 0.8rem; }
+  .live-empty { padding: 2rem 0; color: var(--text-muted); font-size: 1.1rem; text-align: center; }
+  .live-session { display: grid; gap: 0.5rem; }
+  .live-session h2 { margin: 0.5rem 0 0; display: flex; align-items: baseline; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; font-size: 1.1rem; }
+  .live-session h2 small { color: var(--text-muted); font-family: system-ui, sans-serif; font-size: 0.85rem; font-weight: 500; }
+  .seat-list { margin: 0; padding: 0; display: grid; gap: 0.6rem; list-style: none; }
+  .seat { display: grid; gap: 0.65rem; padding: 0.85rem; border: 2px solid var(--border); border-left-width: 0.45rem; border-radius: 0.6rem; background: var(--surface); scroll-margin: 5rem 0 2rem; }
+  .seat.free { background: color-mix(in srgb, var(--text-muted) 8%, var(--surface)); }
+  .seat[data-status='prezent'], .seat.done { border-left-color: var(--success); }
+  .seat[data-status='absent'] { border-left-color: var(--danger); }
+  .seat.current { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent); }
+  .seat-info { display: grid; grid-template-columns: auto 1fr auto; align-items: baseline; gap: 0.2rem 0.75rem; }
+  .seat-time { font-size: 1.15rem; font-weight: 750; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .seat-name { min-width: 0; overflow-wrap: anywhere; font-size: 1.15rem; font-weight: 650; }
+  .seat.free .seat-name { color: var(--text-muted); font-weight: 500; }
+  .seat-note { grid-column: 2 / -1; color: var(--text-muted); font-size: 0.85rem; }
+  .seat-status { grid-column: 3; grid-row: 1; font-size: 0.85rem; font-weight: 700; text-transform: uppercase; }
+  .seat[data-status='prezent'] .seat-status { color: var(--success); }
+  .seat[data-status='absent'] .seat-status { color: var(--danger); }
+  .public-seat { grid-template-columns: auto 1fr; align-items: center; padding: 0.6rem 0.85rem; }
+  .public-seat .seat-state { justify-self: end; color: var(--text-muted); font-weight: 650; }
+  .public-seat.done .seat-state { color: var(--success); }
+  .public-seat.mine { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
+  .public-seat.mine .seat-state { color: var(--accent-strong); }
+  .seat-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+  .attendance-form { display: contents; }
+  .mark { min-height: 2.75rem; padding: 0.45rem 0.9rem; display: inline-flex; align-items: center; justify-content: center; gap: 0.35rem; border: 1px solid var(--border); border-radius: 0.5rem; background: var(--surface-2); color: var(--text); font: inherit; font-size: 0.95rem; font-weight: 650; cursor: pointer; list-style: none; }
+  .mark::-webkit-details-marker { display: none; }
+  .mark:hover { border-color: var(--accent); }
+  .mark-present[aria-pressed='true'] { border-color: var(--success); background: var(--success); color: var(--surface); }
+  .mark-absent[aria-pressed='true'] { border-color: var(--danger); background: var(--danger); color: var(--surface); }
+  .mark-call { color: var(--accent-strong); }
+  .mark-call.called { border-color: var(--accent); font-variant-numeric: tabular-nums; }
+  .mark:disabled { opacity: 0.6; cursor: wait; }
+  .replace[open] { flex-basis: 100%; display: grid; gap: 0.5rem; }
+  .replace[open] > summary { justify-self: start; border-color: var(--accent); }
+  .replace > form { display: grid; gap: 0.5rem; margin: 0; }
+  .replace > form .btn { width: 100%; }
+  .notice-form { margin: 0; }
+  .notice-badge { position: relative; min-height: 2.25rem; padding: 0.3rem 0.75rem; display: inline-flex; align-items: center; gap: 0.45rem; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-2); color: var(--text); font: inherit; font-size: 0.9rem; font-weight: 650; cursor: pointer; }
+  .notice-badge:disabled { cursor: default; color: var(--text-muted); }
+  .notice-badge.unseen { border-color: var(--danger); }
+  .notice-badge.notice-sosire.unseen { border-color: var(--success); }
+  .notice-dot { width: 0.7rem; height: 0.7rem; border-radius: 50%; background: var(--danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 25%, transparent); }
+  .notice-sosire .notice-dot { background: var(--success); box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 25%, transparent); }
+  .live-error { flex-basis: 100%; margin: 0; color: var(--danger); font-size: 0.85rem; }
+  .my-card { display: grid; gap: 0.6rem; padding: 1rem; border: 2px solid var(--accent); border-radius: 0.7rem; background: var(--surface); scroll-margin-top: 5rem; }
+  .my-card h2 { margin: 0; font-size: 1.15rem; }
+  .my-progress { margin: 0; display: grid; gap: 0.15rem; font-size: 1.1rem; font-weight: 650; }
+  .my-estimate { color: var(--text-muted); font-size: 0.95rem; font-weight: 500; }
+  .my-notice, .my-hint { margin: 0; color: var(--text-muted); font-size: 0.88rem; }
+  .my-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+  .my-actions form { margin: 0; }
+  .delay-form { display: flex; gap: 0.35rem; }
+  .delay-form .input { width: auto; }
+  .my-hint { flex-basis: 100%; }
+  .call-banner { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 0.5rem 0.75rem; padding: 0.8rem; border-radius: 0.55rem; background: var(--accent); color: var(--accent-contrast); }
+  .call-banner p { margin: 0; font-size: 1.05rem; }
+  .call-banner form { grid-column: 1 / -1; margin: 0; }
+  .call-banner .btn { width: 100%; background: var(--accent-contrast); border-color: var(--accent-contrast); color: var(--accent); }
+  @media (min-width: 720px) {
+    .live-header { padding-inline: max(1.5rem, calc((100% - 46rem) / 2)); }
+    .seat:not(.public-seat) { grid-template-columns: 1fr auto; align-items: center; }
+    .seat-actions { justify-content: flex-end; }
+    .seat:has(.replace[open]) .seat-actions, .seat .notice-form { grid-column: 1 / -1; }
+  }
+</style>
+
+<script>
+  const main = document.querySelector<HTMLElement>('[data-live-session]');
+  const pulse = document.querySelector<HTMLElement>('[data-live-pulse]');
+  const refreshUrl = main?.dataset.refreshUrl ?? '';
+  const baseTitle = document.title;
+  const POLL_MS = 10_000;
+  let pollTimer: number | undefined;
+  let refreshing = false;
+  let knownCall = main?.querySelector<HTMLElement>('#programarea-mea')?.dataset.callAt ?? '';
+
+  try {
+    sessionStorage.removeItem(`scroll-position:${location.pathname}${location.search}`);
+  } catch {}
+
+  function seats(): HTMLElement[] {
+    return [...(main?.querySelectorAll<HTMLElement>('[data-seat]') ?? [])];
+  }
+
+  function bucharestTime(): string {
+    return new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Europe/Bucharest', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    }).format(new Date());
+  }
+
+  function highlightCurrent(): HTMLElement | undefined {
+    const now = bucharestTime();
+    const all = seats();
+    const current = all.find((seat) => (seat.dataset.start ?? '') <= now && now < (seat.dataset.end ?? ''))
+      ?? all.find((seat) => (seat.dataset.start ?? '') > now)
+      ?? all.at(-1);
+    for (const seat of all) {
+      seat.classList.toggle('current', seat === current);
+      if (seat === current) seat.setAttribute('aria-current', 'time');
+      else seat.removeAttribute('aria-current');
+    }
+    return current;
+  }
+
+  function centerOnLoad() {
+    const target = location.hash ? document.getElementById(decodeURIComponent(location.hash.slice(1))) : null;
+    const current = highlightCurrent();
+    if (!target && main?.dataset.hasBooking === 'true') return;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      (target ?? current)?.scrollIntoView({ block: 'center' });
+    }));
+  }
+
+  function announceCall() {
+    const callAt = main?.querySelector<HTMLElement>('#programarea-mea')?.dataset.callAt ?? '';
+    if (callAt && callAt !== knownCall) {
+      navigator.vibrate?.([300, 150, 300, 150, 300]);
+      document.title = `🔔 ${baseTitle}`;
+      main?.querySelector('#programarea-mea')?.scrollIntoView({ block: 'start' });
+    }
+    if (!callAt) document.title = baseTitle;
+    knownCall = callAt;
+  }
+
+  function isBusy(element: Element): boolean {
+    return element.contains(document.activeElement) || Boolean(element.querySelector('details[open]'));
+  }
+
+  function setOnline(online: boolean) {
+    pulse?.classList.toggle('offline', !online);
+    const state = main?.querySelector<HTMLElement>('[data-live-state]');
+    if (state) state.textContent = online ? '' : '· reconectare…';
+  }
+
+  async function refresh() {
+    if (!main || !refreshUrl || refreshing || document.hidden) return;
+    refreshing = true;
+    try {
+      const response = await fetch(refreshUrl, { headers: { Accept: 'text/html' }, cache: 'no-store' });
+      if (!response.ok) throw new Error('refresh-failed');
+      const next = new DOMParser().parseFromString(await response.text(), 'text/html').querySelector<HTMLElement>('[data-live-session]');
+      if (!next) throw new Error('refresh-failed');
+      const ids = (root: Element) => [...root.querySelectorAll('[data-live-patch]')].map((element) => element.id).join('|');
+      if (ids(main) !== ids(next)) {
+        if (!isBusy(main)) {
+          main.replaceChildren(...[...next.childNodes].map((node) => document.importNode(node, true)));
+          main.dataset.hasBooking = next.dataset.hasBooking;
+        }
+      } else {
+        for (const fresh of next.querySelectorAll<HTMLElement>('[data-live-patch]')) {
+          const current = document.getElementById(fresh.id);
+          if (!current || current.dataset.fp === fresh.dataset.fp || isBusy(current)) continue;
+          current.replaceWith(document.importNode(fresh, true));
+        }
+      }
+      highlightCurrent();
+      announceCall();
+      setOnline(true);
+    } catch {
+      setOnline(false);
+    } finally {
+      refreshing = false;
+    }
+  }
+
+  function schedulePoll() {
+    if (pollTimer !== undefined) window.clearTimeout(pollTimer);
+    if (document.hidden) return;
+    pollTimer = window.setTimeout(async () => {
+      await refresh();
+      schedulePoll();
+    }, POLL_MS);
+  }
+
+  main?.addEventListener('submit', (event) => {
+    const form = event.target;
+    if (!(form instanceof HTMLFormElement) || !form.matches('[data-live-form]')) return;
+    event.preventDefault();
+    if (form.dataset.confirm && !window.confirm(form.dataset.confirm)) return;
+    const submitter = event.submitter instanceof HTMLButtonElement ? event.submitter : null;
+    const buttons = [...form.querySelectorAll<HTMLButtonElement>('button')];
+    const error = form.closest('[data-seat], #programarea-mea')?.querySelector<HTMLElement>('[data-live-error]');
+    const body = new FormData(form, submitter);
+    for (const button of buttons) button.disabled = true;
+    if (error) error.hidden = true;
+    void fetch(form.action, { method: 'POST', headers: { Accept: 'application/json' }, body })
+      .then(async (response) => {
+        const result = await response.json().catch(() => ({})) as { ok?: boolean; error?: string };
+        if (!response.ok || !result.ok) throw new Error(result.error ?? 'Operația nu a putut fi efectuată.');
+        (document.activeElement as HTMLElement | null)?.blur();
+        await refresh();
+        for (const button of buttons) if (button.isConnected) button.disabled = false;
+      })
+      .catch((reason: unknown) => {
+        for (const button of buttons) button.disabled = false;
+        if (!error) return;
+        error.textContent = reason instanceof Error ? reason.message : 'Operația nu a putut fi efectuată.';
+        error.hidden = false;
+      });
+  });
+
+  window.addEventListener('pageshow', centerOnLoad);
+  window.setInterval(highlightCurrent, 30_000);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    void refresh().then(schedulePoll);
+  });
+  schedulePoll();
+</script>

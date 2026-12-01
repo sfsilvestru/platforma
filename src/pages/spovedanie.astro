@@ -123,6 +123,16 @@ const restrictionResult = selected && !selected.can_manage
     p_until: endDate,
   })
   : { data: [], error: null };
+const myBookingsResult = selected && !selected.can_manage
+  ? await Astro.locals.supabase.rpc('confession_my_bookings')
+  : { data: [], error: null };
+const myBookings = (myBookingsResult.data ?? []) as {
+  booking_id: string;
+  priest_name: string | null;
+  starts_at: string;
+  ends_at: string;
+  active: boolean;
+}[];
 const restrictionsUnavailable = Boolean(selected && !selected.can_manage && restrictionResult.error);
 const restrictedBookingDays = new Set(
   ((restrictionResult.data ?? []) as { blocked_day: string }[]).map((row) => row.blocked_day),
@@ -200,6 +210,7 @@ const visibleWeekDays = weekDays.filter((day) => day.slots.length > 0);
 const notices: Record<string, string> = {
   rezervare: 'Locul a fost rezervat.',
   anulare: 'Programarea a fost anulată.',
+  stearsa: 'Programarea inactivă a fost ștearsă.',
   ocupat: 'Locul nu mai este disponibil. Alegeți alt loc.',
   regula: 'Rezervarea trebuie făcută la duhovnicul ales și trebuie să respecte intervalul minim.',
   invalid: 'Datele trimise nu sunt valide.',
@@ -214,12 +225,47 @@ const notices: Record<string, string> = {
       <p class="eyebrow">Programări la spovedanie</p>
       <SectionHeading id="page-title" title={selected?.display_name ?? 'Program indisponibil'} icon="calendar" />
       {Astro.locals.profile?.role === 'enorias' && <p class="profile-hint">Duhovnicul se alege din profilul de utilizator.</p>}
-      {selected?.can_manage && <a class="btn" href={`/spovedanie/gestionare?preot=${selected.priest_key}&de_la=${startDate}`}>Gestionează programul</a>}
+      {selected && (
+        <div class="heading-actions">
+          <a class="btn btn-primary live-link" href={`/spovedanie/live?preot=${selected.priest_key}`}><span class="live-link-dot" aria-hidden="true"></span>Spovedanie Live</a>
+          {selected.can_manage && <a class="btn" href={`/spovedanie/gestionare?preot=${selected.priest_key}&de_la=${startDate}`}>Gestionează programul</a>}
+        </div>
+      )}
     </header>
 
-    {feedback && notices[feedback] && <p class={`alert ${feedback === 'rezervare' || feedback === 'anulare' ? 'success' : 'alert-error'}`} role="status">{notices[feedback]}</p>}
+    {feedback && notices[feedback] && <p class={`alert ${feedback === 'rezervare' || feedback === 'anulare' || feedback === 'stearsa' ? 'success' : 'alert-error'}`} role="status">{notices[feedback]}</p>}
     {optionsResult.error && <p class="alert alert-error" role="alert">Programul nu este disponibil momentan.</p>}
     {assignmentResult.error && Astro.locals.profile?.role === 'enorias' && <p class="alert alert-error" role="alert">Duhovnicul asignat nu a putut fi încărcat. Încercați din nou.</p>}
+
+    {selected && myBookings.length > 0 && (
+      <section class="my-bookings" aria-labelledby="my-bookings-title">
+        <h2 id="my-bookings-title">Programările mele</h2>
+        <ul>
+          {myBookings.map((booking) => (
+            <li class:list={['my-booking', { inactive: !booking.active }]}>
+              <span class="my-booking-when">{dayName(booking.starts_at)}, {booking.starts_at.slice(11, 16)}–{booking.ends_at.slice(11, 16)}</span>
+              <span class="my-booking-priest">{booking.priest_name}</span>
+              {!booking.active && <span class="my-booking-state">Inactivă – sesiunea a fost anulată de preot</span>}
+              {booking.active && booking.starts_at.slice(0, 10) === localDate() && (
+                <a class="my-booking-live" href={`/spovedanie/live?preot=${selected.priest_key}#programarea-mea`}>Urmărește live</a>
+              )}
+              {!booking.active && !Astro.locals.readOnly && (
+                <form method="post" action="/api/spovedanie/rezervare" data-confirm="Ștergeți definitiv această programare inactivă?">
+                  <input type="hidden" name="actiune" value="stergere" />
+                  <input type="hidden" name="programare" value={booking.booking_id} />
+                  <input type="hidden" name="preot" value={selected.priest_key} />
+                  <input type="hidden" name="de_la" value={startDate} />
+                  <button class="my-booking-delete" type="submit">Șterge</button>
+                </form>
+              )}
+            </li>
+          ))}
+        </ul>
+        {myBookings.some((booking) => !booking.active) && (
+          <p class="my-bookings-hint">Programările inactive nu mai ocupă un loc și nu contează la intervalul minim dintre programări. Le puteți păstra ca referință sau le puteți șterge.</p>
+        )}
+      </section>
+    )}
 
     {selected && (
       <section class="schedule" aria-labelledby="selected-priest" data-selected-priest={selected.priest_key} data-live-from={startDate} data-live-until={endDate}>
@@ -368,6 +414,24 @@ const notices: Record<string, string> = {
   .empty-state { padding: 1rem 0; color: var(--text-muted); }
   .success { color: var(--success); border-color: var(--success); }
   .heading-actions { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
+  .page-heading .heading-actions { justify-content: center; margin-top: 0.6rem; }
+  .my-bookings { display: grid; gap: 0.5rem; padding: 0.75rem 0.9rem; border: 1px solid var(--border); border-radius: 0.45rem; background: var(--surface); }
+  .my-bookings h2 { margin: 0; font-size: 1.05rem; }
+  .my-bookings ul { margin: 0; padding: 0; display: grid; gap: 0.4rem; list-style: none; }
+  .my-booking { display: flex; align-items: center; flex-wrap: wrap; gap: 0.25rem 0.75rem; padding: 0.45rem 0.6rem; border-left: 4px solid var(--success); border-radius: 0.3rem; background: var(--surface-2); font-size: 0.9rem; }
+  .my-booking-when { font-weight: 700; font-variant-numeric: tabular-nums; }
+  .my-booking-priest { color: var(--text-muted); }
+  .my-booking.inactive { border-left-color: var(--text-muted); }
+  .my-booking.inactive .my-booking-when { color: var(--text-muted); text-decoration: line-through; }
+  .my-booking-state { color: var(--liturgic); font-size: 0.82rem; font-weight: 650; }
+  .my-booking form { margin: 0 0 0 auto; }
+  .my-booking-delete { min-height: 2.25rem; padding: 0.25rem 0.75rem; border: 1px solid var(--border); border-radius: 0.35rem; background: var(--surface); color: var(--text); font: inherit; font-size: 0.82rem; cursor: pointer; }
+  .my-booking-delete:hover { border-color: var(--danger); color: var(--danger); }
+  .my-bookings-hint { margin: 0; color: var(--text-muted); font-size: 0.8rem; }
+  .my-booking-live { margin-left: auto; font-weight: 700; }
+  .live-link-dot { width: 0.6rem; height: 0.6rem; border-radius: 50%; background: var(--success); box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 35%, transparent); animation: live-link-blink 1.6s ease-in-out infinite; }
+  @keyframes live-link-blink { 50% { opacity: 0.35; } }
+  @media (prefers-reduced-motion: reduce) { .live-link-dot { animation: none; } }
   .change-priest { color: var(--text-muted); font-size: 0.9rem; }
   .live-status { display: flex; align-items: center; gap: 0.55rem; flex-wrap: wrap; padding: 0.55rem 0.7rem; border: 1px solid var(--border); border-radius: 0.35rem; background: var(--surface); color: var(--text-muted); font-size: 0.82rem; }
   .live-indicator { width: 0.55rem; height: 0.55rem; flex: 0 0 0.55rem; border-radius: 50%; background: var(--text-muted); }
@@ -922,6 +986,12 @@ const notices: Record<string, string> = {
         resumeLive();
       }
       renderLiveState();
+    });
+  }
+
+  for (const form of document.querySelectorAll<HTMLFormElement>('.my-bookings form[data-confirm]')) {
+    form.addEventListener('submit', (event) => {
+      if (!window.confirm(form.dataset.confirm ?? 'Continuați?')) event.preventDefault();
     });
   }
 </script>

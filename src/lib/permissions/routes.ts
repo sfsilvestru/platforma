@@ -20,6 +20,7 @@ const GROUPS_FUNCTIONS: readonly FunctionKey[] = ['familie.administrare', 'grupu
 
 export const SECTIONS: readonly Section[] = [
   { href: '/spovedanie/gestionare', label: 'Gestionare spovedanie', requires: 'spovedanie.programare', hidden: true },
+  { href: '/spovedanie/live', label: 'Spovedanie Live', requires: 'spovedanie.programare', hidden: true },
   { href: '/api/spovedanie', label: 'API spovedanie', requires: 'spovedanie.programare', hidden: true },
   { href: '/api/profil', label: 'API profil', requires: 'spovedanie.programare', hidden: true },
   { href: '/avizier', label: 'Avizier', requires: 'avizier.vizualizare' },

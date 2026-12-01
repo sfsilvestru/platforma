@@ -28,5 +28,7 @@ Poate primi de la un preot cu `familie.acordare` (sau de la developer):
 - Din profil își poate descărca datele (JSON) și poate cere ștergerea contului.
 - În `/abonamente` cere abonarea la serviciile parohiei (de exemplu ziarul „Lumina”) și vede, pentru abonamentele proprii, până când sunt plătite, restanța și istoricul plăților. Plățile se înregistrează de parohie.
 - Duhovnicul se fixează la prima programare sau se alege din profil. Schimbarea lui anulează programările viitoare la ceilalți preoți.
+- În `/spovedanie` vede „Programările mele”; o programare dintr-o sesiune ștearsă de preot apare ca inactivă, nu mai contează la intervalul minim și poate fi ștearsă sau păstrată ca referință.
+- În „Spovedanie Live” (`/spovedanie/live`) urmărește desfășurarea sesiunii (fără numele celorlalți), vede estimarea rândului său, primește chemarea preotului și îl poate anunța că întârzie, că nu poate veni sau că este deja în biserică (cu cel mult o oră înainte de interval).
 - În `/corespondenta` scrie oricărui preot cu căsuță personală sau parohiei și primește răspunsurile și anunțurile; mesajele interne nu sunt trimise prin e-mail. Răspunsurile preoților pot sosi și pe e-mail, dacă profilul are adresă.
 - Dacă primește cel puțin o funcție de moderare, devine automat **Moderator** (vezi [moderator.md](moderator.md)).

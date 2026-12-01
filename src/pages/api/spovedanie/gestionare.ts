@@ -171,7 +171,7 @@ export const POST: APIRoute = async ({ request, url, locals }) => {
 
   if (result.error) {
     if (result.error.code === '23P01') {
-      return feedbackResponse(request, url, priest, date, 'ocupat', 'Intervalul se suprapune sau conține programări.', 409);
+      return feedbackResponse(request, url, priest, date, 'ocupat', 'Intervalul se suprapune cu un interval existent.', 409);
     }
     if (result.error.code === '23505') {
       return feedbackResponse(request, url, priest, date, 'invalid', 'Numărul de locuri nu poate coborî sub locurile deja rezervate.', 409);
