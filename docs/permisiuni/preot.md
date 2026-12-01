@@ -15,6 +15,7 @@ Implicit, aceleași funcții de bază ca un [enoriaș](enorias.md):
 | `pomelnic.trimitere` | Trimitere formular pomelnic | planificat |
 | `grupuri_sociale.solicitare` | Solicitare grupuri sociale (doar conturile de enoriaș pot crea grupuri) | activ |
 | `abonamente.vizualizare` | Abonamente proprii și situația plăților | activ |
+| `corespondenta.mesaje` | Căsuța personală de e-mail, căsuțele asignate și mesajele interne | activ |
 
 Developerul poate acorda individual orice funcție de moderare sau administrare (ex. `program.editare`, `spovedanie.gestionare`) sau poate da titlul de [administrator](administrator.md). Funcții relevante pentru gestionarea utilizatorilor:
 
@@ -29,8 +30,15 @@ Pentru evidența abonamentelor (de exemplu ziarul „Lumina”), developerul îi
 | --- | --- | --- |
 | `abonamente.gestionare` | Gestionare servicii cu abonare, abonați și plăți (`/abonamente/gestionare`) | activ |
 
+Pentru anunțurile către toată parohia:
+
+| Cheie | Funcție | Stare |
+| --- | --- | --- |
+| `corespondenta.anunturi` | Anunțuri către toți enoriașii (intern și prin e-mail) | activ |
+
 ## Note
 
 - Un preot fără titlul de administrator nu poate delega funcții.
 - Își gestionează programul propriu de spovedanie dacă developerul i-a asociat profilul cu un calendar (consola developer → „Calendare de spovedanie”; asocierile existente după nume au fost păstrate la migrarea de criptare). Își poate configura intervalul minim dintre programări (implicit 5 zile) și poate delega accesul la program fără a acorda acces la programele celorlalți preoți.
 - Administratorii nu pot acorda funcții altor preoți; doar developerul poate.
+- Căsuța personală (de exemplu `nume@domeniul-parohiei`) și accesul la căsuța comună a parohiei se configurează de developer. În `/corespondenta` → Setări, preotul își poate redirecționa mesajele externe către o adresă privată (activă după confirmarea developerului) și poate scrie din acea adresă privată la adresa de redirecționare a platformei, cu destinatarul în subiect (`[ID cont]`, `[ID cont intern]` sau `[adresa@exemplu.ro]`); mesajul pleacă în numele căsuței și apare în Trimise.

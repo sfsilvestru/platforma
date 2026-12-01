@@ -3,6 +3,7 @@ export const DEVELOPER_TABS = [
   { id: 'creare', label: 'Creare utilizatori' },
   { id: 'functii', label: 'Funcții platformă' },
   { id: 'integrari', label: 'Integrări' },
+  { id: 'corespondenta', label: 'Corespondență' },
   { id: 'date', label: 'Date personale' },
   { id: 'ghiduri', label: 'Ghiduri' },
 ] as const;

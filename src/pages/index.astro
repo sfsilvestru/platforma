@@ -2,6 +2,7 @@
 import BaseLayout from '../layouts/BaseLayout.astro';
 import ThemeToggle from '../components/ThemeToggle.astro';
 import ChurchLogo from '../components/ChurchLogo.astro';
+import { loadHiddenComponents } from '../lib/ui/components';
 
 const ERRORS: Record<string, string> = {
   date: 'Datele de autentificare nu sunt corecte.',
@@ -11,7 +12,10 @@ const ERRORS: Record<string, string> = {
 };
 const error = ERRORS[Astro.url.searchParams.get('eroare') ?? ''];
 
-const oauthResult = await Astro.locals.supabase.rpc('enabled_oauth_providers');
+const [oauthResult, hiddenComponents] = await Promise.all([
+  Astro.locals.supabase.rpc('enabled_oauth_providers'),
+  loadHiddenComponents(Astro.locals.supabase),
+]);
 const enabledProviders = new Set(
   ((oauthResult.data ?? []) as { provider: string }[]).map((provider) => provider.provider),
 );
@@ -98,7 +102,9 @@ const visibleProviders = providers.filter((provider) => enabledProviders.has(pro
       )}
 
       <p class="note muted">Accesul se face doar pe bază de invitație. Dacă nu aveți cont, adresați-vă parohiei.</p>
-      <p class="note muted"><a href="/confidentialitate">Nota de informare privind datele personale</a></p>
+      {!hiddenComponents.has('nota_date.autentificare') && (
+        <p class="note muted"><a href="/confidentialitate">Nota de informare privind datele personale</a></p>
+      )}
     </section>
   </main>
 </BaseLayout>

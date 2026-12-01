@@ -15,3 +15,6 @@ DEVELOPER_USERNAME=
 DEVELOPER_PASSWORD=
 # true = developerul se poate autentifica și când conexiunea este blocată după încercări eșuate.
 DEVELOPER_BYPASS_LOGIN_GUARD=false
+# Cheie separată (32 octeți Base64) pentru criptarea fișierelor .eml ale corespondenței în stocare (R2).
+# Generare: openssl rand -base64 32. Local, R2 este simulat de wrangler; fără cheie corespondența este indisponibilă.
+MAIL_ENCRYPTION_KEY=

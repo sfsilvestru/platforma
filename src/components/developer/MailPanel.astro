@@ -1,0 +1,273 @@
+---
+import { loadMailStore } from '../../lib/mail/runtime';
+import { reveal } from '../../lib/personal-data/cipher';
+
+const { supabase, personalData: cipher, readOnly, email } = Astro.locals;
+
+interface SettingsRow { domain: string | null; relay_local: string; inbound_enabled: boolean }
+interface MailboxRow {
+  mailbox_id: string;
+  kind: 'parohie' | 'preot';
+  name: string | null;
+  local_part: string;
+  owner_account_id: number | null;
+  owner_name: string | null;
+  is_active: boolean;
+  forward_enabled: boolean;
+  forward_address: string | null;
+  forward_verified: boolean;
+  members: { account_id: number; display_name: string }[];
+}
+interface TemplateRow { id: string; name: string; subject: string; body: string }
+
+const [settingsResult, mailboxesResult, templatesResult] = readOnly
+  ? [null, null, null]
+  : await Promise.all([supabase.rpc('mail_admin_settings'), supabase.rpc('mail_admin_mailboxes'), supabase.rpc('mail_templates_list')]);
+const loadError = settingsResult?.error || mailboxesResult?.error || templatesResult?.error;
+if (loadError) console.error('Panou developer: corespondența nu a putut fi încărcată', { code: loadError.code });
+const settings = ((settingsResult?.data ?? []) as SettingsRow[])[0] ?? { domain: null, relay_local: 'platforma', inbound_enabled: false };
+const mailboxes = await Promise.all(
+  ((mailboxesResult?.data ?? []) as MailboxRow[]).map(async (row) => ({
+    ...row,
+    local: (await reveal(cipher, 'email', row.local_part)) ?? '',
+    owner: await reveal(cipher, 'display_name', row.owner_name),
+    forward: await reveal(cipher, 'email', row.forward_address),
+    memberNames: await Promise.all(row.members.map(async (member) => ({
+      account_id: member.account_id,
+      name: (await reveal(cipher, 'display_name', member.display_name)) ?? '',
+    }))),
+  })),
+);
+const templates = (templatesResult?.data ?? []) as TemplateRow[];
+const storageReady = readOnly ? false : (await loadMailStore()) !== null;
+const providerReady = readOnly ? false : await email.isConfigured();
+const disabled = readOnly;
+---
+
+<div class="mail-admin" data-mail-admin>
+  <p class="alert alert-error feedback" role="alert" hidden data-feedback></p>
+  {loadError && <p class="alert alert-error" role="alert">Configurarea corespondenței nu a putut fi încărcată.</p>}
+
+  <section class="card dev-block" aria-labelledby="titlu-coresp-stare">
+    <h2 id="titlu-coresp-stare">Corespondență – stare și domeniu</h2>
+    <ul class="checks">
+      <li data-ok={String(storageReady)}>Stocare criptată .eml (binding <code>MAIL_STORAGE</code> + secret <code>MAIL_ENCRYPTION_KEY</code>): {storageReady ? 'disponibilă' : 'lipsește'}</li>
+      <li data-ok={String(Boolean(cipher))}>Criptarea datelor personale (<code>PERSONAL_DATA_ENCRYPTION_KEY</code>): {cipher ? 'disponibilă' : 'lipsește'}</li>
+      <li data-ok={String(providerReady)}>Furnizor de e-mail activ (tabul „Integrări”: Brevo sau Cloudflare): {providerReady ? 'configurat' : 'neconfigurat'}</li>
+      <li data-ok={String(settings.inbound_enabled)}>Recepția prin Cloudflare Email Routing: {settings.inbound_enabled ? 'activă' : 'oprită'}</li>
+    </ul>
+    <form class="grid-form" data-mail-settings>
+      <fieldset disabled={disabled}>
+        <label class="field"><span>Domeniul adreselor</span><input class="input" name="domain" value={settings.domain ?? ''} placeholder="bisericasfantulsilvestru.ro" maxlength="253" /></label>
+        <label class="field"><span>Adresa de redirecționare (partea dinaintea @)</span><input class="input" name="relay_local" value={settings.relay_local} required maxlength="64" /></label>
+        <label class="check"><input type="checkbox" name="inbound_enabled" checked={settings.inbound_enabled} /> Primește e-mailuri externe (regula „Send to a Worker” este configurată în Cloudflare)</label>
+        <div class="actions"><button class="btn btn-primary" type="submit">Salvează</button></div>
+      </fieldset>
+    </form>
+  </section>
+
+  <section class="card dev-block" aria-labelledby="titlu-coresp-casute">
+    <h2 id="titlu-coresp-casute">Căsuțe de e-mail</h2>
+    <p class="muted intro">
+      Căsuța comună a parohiei este vizibilă membrilor asignați aici. Fiecare preot poate avea o căsuță personală; titularul o
+      vede automat și o poate redirecționa către o adresă privată. Confirmați redirecționarea doar după ce adresa privată apare
+      ca „Verified” în Cloudflare → Email Routing → Destination addresses. Enoriașii au automat o căsuță internă (fără adresă).
+    </p>
+    {mailboxes.length === 0 ? <p class="muted">Nu există căsuțe.</p> : (
+      <div class="dev-table-wrap">
+        <table class="dev-table">
+          <thead><tr><th>Căsuță</th><th>Adresă</th><th>Redirecționare</th><th>Membri</th><th class="center">Activă</th></tr></thead>
+          <tbody>
+            {mailboxes.map((box) => (
+              <tr>
+                <td>
+                  <strong>{box.kind === 'parohie' ? box.name : box.owner}</strong>
+                  <code>{box.kind === 'parohie' ? 'comună (parohie)' : `personală · ID ${box.owner_account_id}`}</code>
+                </td>
+                <td class="wrap">{box.local}{settings.domain ? `@${settings.domain}` : ''}</td>
+                <td class="wrap">
+                  {box.forward ? (
+                    <>
+                      <span>{box.forward}</span>
+                      <code>{box.forward_enabled ? 'activată de titular' : 'oprită de titular'}</code>
+                      <label class="check small">
+                        <input type="checkbox" data-verify={box.mailbox_id} checked={box.forward_verified} disabled={disabled} />
+                        Verificată în Cloudflare
+                      </label>
+                    </>
+                  ) : <span class="muted">—</span>}
+                </td>
+                <td>
+                  <ul class="members">
+                    {box.memberNames.map((member) => (
+                      <li>
+                        <span>{member.name} <code>ID {member.account_id}</code></span>
+                        <button type="button" class="btn small-btn" data-member-remove={box.mailbox_id} data-account={member.account_id} disabled={disabled}>Elimină</button>
+                      </li>
+                    ))}
+                  </ul>
+                  <form class="member-form" data-member-add={box.mailbox_id}>
+                    <label class="sr-only" for={`membru-${box.mailbox_id}`}>ID cont membru</label>
+                    <input class="input" id={`membru-${box.mailbox_id}`} name="account_id" inputmode="numeric" pattern="\d{6,9}" placeholder="ID cont" required disabled={disabled} />
+                    <button class="btn small-btn" type="submit" disabled={disabled}>Adaugă</button>
+                  </form>
+                </td>
+                <td class="center"><input type="checkbox" data-active={box.mailbox_id} checked={box.is_active} disabled={disabled} aria-label="Căsuță activă" /></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    )}
+
+    <h3>Căsuță nouă</h3>
+    <form class="grid-form" data-mailbox-create>
+      <fieldset disabled={disabled}>
+        <label class="field"><span>Tip</span>
+          <select class="input" name="kind" data-kind>
+            <option value="preot">Personală (preot)</option>
+            <option value="parohie">Comună (parohie)</option>
+          </select>
+        </label>
+        <label class="field"><span>Adresă (înainte de @)</span><input class="input" name="local_part" required maxlength="64" placeholder="ioan.popescu" /></label>
+        <label class="field" data-owner-field><span>ID-ul contului preotului</span><input class="input" name="owner_account" inputmode="numeric" pattern="\d{6,9}" /></label>
+        <label class="field" data-name-field hidden><span>Nume afișat</span><input class="input" name="name" maxlength="120" placeholder="Parohia Sfântul Silvestru" /></label>
+        <div class="actions"><button class="btn btn-primary" type="submit">Creează căsuța</button></div>
+      </fieldset>
+    </form>
+  </section>
+
+  <section class="card dev-block" aria-labelledby="titlu-coresp-sabloane">
+    <h2 id="titlu-coresp-sabloane">Șabloane de mesaje</h2>
+    <p class="muted intro">Șabloanele apar la compunere în căsuțele parohiei și ale preoților. Textul este simplu (fără HTML).</p>
+    {templates.length > 0 && (
+      <ul class="templates">
+        {templates.map((template) => (
+          <li>
+            <span><strong>{template.name}</strong><code>{template.subject || '(fără subiect)'}</code></span>
+            <span class="actions">
+              <button type="button" class="btn small-btn" data-template-edit={JSON.stringify(template)} disabled={disabled}>Editează</button>
+              <button type="button" class="btn small-btn" data-template-delete={template.id} disabled={disabled}>Șterge</button>
+            </span>
+          </li>
+        ))}
+      </ul>
+    )}
+    <form class="grid-form" data-template-form>
+      <fieldset disabled={disabled}>
+        <input type="hidden" name="id" />
+        <label class="field"><span>Nume</span><input class="input" name="name" required maxlength="80" /></label>
+        <label class="field"><span>Subiect</span><input class="input" name="subject" maxlength="300" /></label>
+        <label class="field wide"><span>Text</span><textarea class="input" name="body" rows="8" maxlength="20000"></textarea></label>
+        <div class="actions">
+          <button class="btn" type="reset">Șablon nou</button>
+          <button class="btn btn-primary" type="submit">Salvează șablonul</button>
+        </div>
+      </fieldset>
+    </form>
+  </section>
+</div>
+
+<style>
+  .mail-admin { display: grid; gap: 1.25rem; }
+  .feedback { margin: 0; }
+  .intro { margin: 0 0 1rem; }
+  .checks { display: grid; gap: 0.3rem; margin: 0 0 1rem; padding-left: 1.2rem; font-size: 0.9rem; }
+  .checks li[data-ok='true'] { color: var(--success); }
+  .checks li[data-ok='false'] { color: var(--danger); }
+  fieldset { min-width: 0; margin: 0; padding: 0; border: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: 0.75rem; align-items: end; }
+  .wide, .actions, .check { grid-column: 1 / -1; }
+  .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.5rem; }
+  .check { display: flex; gap: 0.5rem; align-items: center; }
+  .check input { accent-color: var(--accent); }
+  .check.small { margin-top: 0.3rem; font-size: 0.8rem; }
+  .wrap { overflow-wrap: anywhere; }
+  .members { display: grid; gap: 0.3rem; margin: 0 0 0.4rem; padding: 0; list-style: none; }
+  .members li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.4rem; }
+  .members code { display: inline; }
+  .member-form { display: flex; gap: 0.35rem; }
+  .member-form .input { min-height: 2.25rem; max-width: 8rem; padding: 0.3rem 0.5rem; }
+  .small-btn { min-height: 2.25rem; padding: 0.3rem 0.65rem; font-size: 0.8rem; }
+  h3 { margin-top: 1.5rem; }
+  .templates { display: grid; gap: 0.5rem; margin: 0 0 1rem; padding: 0; list-style: none; }
+  .templates li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.5rem 0.7rem; border: 1px solid var(--border); border-radius: 0.45rem; }
+  .templates code { display: block; color: var(--text-muted); font-size: 0.75rem; }
+  .templates .actions { grid-column: auto; }
+</style>
+
+<script>
+  import { postJson } from '../../lib/client/post-json';
+
+  const panel = document.querySelector<HTMLElement>('[data-mail-admin]');
+  const feedback = panel?.querySelector<HTMLElement>('[data-feedback]');
+  const send = async (body: Record<string, unknown>) => {
+    const result = await postJson('/api/developer/corespondenta', body);
+    if (result.ok) {
+      window.location.reload();
+      return;
+    }
+    if (feedback) {
+      feedback.textContent = result.error;
+      feedback.hidden = false;
+      feedback.scrollIntoView({ block: 'nearest' });
+    }
+  };
+  const values = (form: HTMLFormElement) => Object.fromEntries([...new FormData(form).entries()].map(([key, value]) => [key, String(value)]));
+
+  panel?.querySelector<HTMLFormElement>('[data-mail-settings]')?.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const form = event.currentTarget as HTMLFormElement;
+    const data = values(form);
+    void send({ action: 'settings', domain: data.domain?.trim() || null, relay_local: data.relay_local, inbound_enabled: form.querySelector<HTMLInputElement>('[name="inbound_enabled"]')?.checked ?? false });
+  });
+
+  const createForm = panel?.querySelector<HTMLFormElement>('[data-mailbox-create]');
+  const kind = createForm?.querySelector<HTMLSelectElement>('[data-kind]');
+  kind?.addEventListener('change', () => {
+    createForm!.querySelector<HTMLElement>('[data-owner-field]')!.hidden = kind.value !== 'preot';
+    createForm!.querySelector<HTMLElement>('[data-name-field]')!.hidden = kind.value !== 'parohie';
+  });
+  createForm?.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const data = values(createForm);
+    void send({ action: 'create_mailbox', kind: data.kind, local_part: data.local_part, owner_account: data.owner_account || null, name: data.name || null });
+  });
+
+  for (const input of panel?.querySelectorAll<HTMLInputElement>('[data-active]') ?? []) {
+    input.addEventListener('change', () => void send({ action: 'update_mailbox', mailbox: input.dataset.active, is_active: input.checked }));
+  }
+  for (const input of panel?.querySelectorAll<HTMLInputElement>('[data-verify]') ?? []) {
+    input.addEventListener('change', () => void send({ action: 'update_mailbox', mailbox: input.dataset.verify, forward_verified: input.checked }));
+  }
+  for (const form of panel?.querySelectorAll<HTMLFormElement>('[data-member-add]') ?? []) {
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      void send({ action: 'member', mailbox: form.dataset.memberAdd, account_id: values(form).account_id, member: true });
+    });
+  }
+  for (const button of panel?.querySelectorAll<HTMLButtonElement>('[data-member-remove]') ?? []) {
+    button.addEventListener('click', () => void send({ action: 'member', mailbox: button.dataset.memberRemove, account_id: button.dataset.account, member: false }));
+  }
+
+  const templateForm = panel?.querySelector<HTMLFormElement>('[data-template-form]');
+  templateForm?.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const data = values(templateForm);
+    void send({ action: 'template_save', id: data.id || null, name: data.name, subject: data.subject, body: data.body });
+  });
+  for (const button of panel?.querySelectorAll<HTMLButtonElement>('[data-template-edit]') ?? []) {
+    button.addEventListener('click', () => {
+      const template = JSON.parse(button.dataset.templateEdit ?? '{}') as Record<string, string>;
+      for (const name of ['id', 'name', 'subject', 'body']) {
+        const field = templateForm?.elements.namedItem(name) as HTMLInputElement | HTMLTextAreaElement | null;
+        if (field) field.value = template[name] ?? '';
+      }
+      templateForm?.scrollIntoView({ block: 'nearest' });
+    });
+  }
+  for (const button of panel?.querySelectorAll<HTMLButtonElement>('[data-template-delete]') ?? []) {
+    button.addEventListener('click', () => {
+      if (window.confirm('Ștergeți șablonul?')) void send({ action: 'template_delete', id: button.dataset.templateDelete });
+    });
+  }
+</script>

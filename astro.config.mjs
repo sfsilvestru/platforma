@@ -13,7 +13,9 @@ export default defineConfig({
     csp: {
       directives: [
         "default-src 'self'",
-        "img-src 'self' data: https://res.cloudinary.com",
+        // `blob:` doar pentru previzualizarea locală a atașamentelor din corespondență.
+        "img-src 'self' data: blob: https://res.cloudinary.com",
+        "media-src 'self' blob:",
         "connect-src 'self'",
         "object-src 'none'",
         "base-uri 'self'",

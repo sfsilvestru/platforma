@@ -30,6 +30,15 @@ export const INTEGRATIONS = [
     required: ['apiKey', 'fromAddress'],
   },
   {
+    key: 'email.cloudflare',
+    label: 'E-mail prin Cloudflare Email Service',
+    fields: [
+      { key: 'fromAddress', label: 'Adresă expeditor', secret: false },
+      { key: 'fromName', label: 'Nume expeditor', secret: false },
+    ],
+    required: ['fromAddress'],
+  },
+  {
     key: 'storage.cloudinary',
     label: 'Stocare foto Cloudinary',
     fields: [
@@ -123,7 +132,7 @@ export async function decryptIntegrationConfig(encodedKey: string, payload: stri
 export function integrationIsComplete(key: IntegrationKey, values: IntegrationValues): boolean {
   const definition = INTEGRATIONS.find((integration) => integration.key === key);
   if (!definition || definition.required.some((field) => !values[field]?.trim())) return false;
-  if (key === 'email.brevo') return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(values.fromAddress.trim());
+  if (key.startsWith('email.')) return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(values.fromAddress.trim());
   return true;
 }
 

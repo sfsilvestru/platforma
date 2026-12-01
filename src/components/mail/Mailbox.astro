@@ -1,0 +1,381 @@
+---
+import {
+  Archive, ArchiveArrowUp, Ban, BookUser, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Download, Eye, FileText,
+  FolderMinus, FolderPlus, Inbox, Mail, MailOpen, Paperclip, RefreshCw, Reply, RotateCw, Save, Send,
+  Settings2, ShieldAlert, ShieldCheck, SquarePen, Trash, X,
+} from '@lucide/astro';
+import type { MailboxView } from '../../lib/mail/service';
+
+interface Props {
+  mailboxes: MailboxView[];
+  initial: string;
+}
+
+const { mailboxes, initial } = Astro.props;
+// Pictogramele folosite de scriptul client (clonate din <template>, fără HTML generat dinamic).
+const ICONS = {
+  Archive, ArchiveRestore: ArchiveArrowUp, Ban, ChevronDown, ChevronUp, Download, Eye, FileText, Mail, MailOpen,
+  Paperclip, Reply, RotateCw, Send, ShieldAlert, ShieldCheck, SquarePen, Trash2: Trash, X,
+};
+---
+
+<section class="mailbox card" data-mailbox-app data-mailboxes={JSON.stringify(mailboxes)} data-initial={initial} aria-labelledby="mailbox-title">
+  <header class="mb-head">
+    <div class="mb-title">
+      <Mail size={20} aria-hidden="true" />
+      <div>
+        <h2 id="mailbox-title" data-mb-title>Corespondență</h2>
+        <p class="mb-address" data-mb-address></p>
+      </div>
+    </div>
+    <div class="mb-tools">
+      <button type="button" class="mb-icon" data-mb-settings hidden aria-label="Setările căsuței" title="Setările căsuței"><Settings2 size={18} aria-hidden="true" /></button>
+      <button type="button" class="mb-icon" data-mb-contacts hidden aria-label="Agenda de contacte" title="Agenda de contacte"><BookUser size={18} aria-hidden="true" /></button>
+      <button type="button" class="btn btn-primary mb-command" data-mb-compose data-mb-mutation><SquarePen size={18} aria-hidden="true" />Compune</button>
+      <button type="button" class="mb-icon" data-mb-refresh aria-label="Actualizează" title="Actualizează"><RefreshCw size={18} aria-hidden="true" /></button>
+    </div>
+  </header>
+
+  {mailboxes.length > 1 && (
+    <nav class="mb-boxes" aria-label="Căsuțe">
+      {mailboxes.map((box) => (
+        <button type="button" data-mb-box={box.id} aria-pressed={box.id === initial ? 'true' : 'false'}>
+          <span>{box.label}</span>
+          <span class="mb-unread" data-mb-unread={box.id} hidden={box.unread === 0}>{box.unread}</span>
+        </button>
+      ))}
+    </nav>
+  )}
+
+  <div class="mb-bar">
+    <div class="mb-folder">
+      <Inbox size={18} aria-hidden="true" />
+      <label><span class="sr-only">Folder</span><select class="input mb-select" data-mb-folder></select></label>
+      <span class="muted" data-mb-count>0</span>
+      <button type="button" class="mb-icon" data-mb-folder-create aria-label="Creează folder" title="Creează folder"><FolderPlus size={18} aria-hidden="true" /></button>
+      <button type="button" class="mb-icon" data-mb-folder-delete hidden aria-label="Șterge folderul" title="Șterge folderul (mesajele revin în Primite)"><FolderMinus size={18} aria-hidden="true" /></button>
+    </div>
+    <div class="mb-search">
+      <label><span class="sr-only">Caută expeditor sau subiect</span><input class="input" type="search" maxlength="160" placeholder="Caută expeditor sau subiect" data-mb-search /></label>
+      <label><span class="sr-only">Filtru</span>
+        <select class="input mb-select" data-mb-filter>
+          <option value="all">Toate</option>
+          <option value="unread">Necitite</option>
+          <option value="attention">Livrări de verificat</option>
+          <option value="files">Cu atașamente</option>
+        </select>
+      </label>
+    </div>
+  </div>
+
+  <div class="mb-selection" role="group" aria-label="Acțiuni pentru mesajele selectate">
+    <span class="muted" data-mb-selected aria-live="polite">0 selectate</span>
+    <button type="button" class="mb-icon mb-labeled" data-mb-bulk="download" disabled title="Descarcă mesajele selectate (.eml)"><Download size={16} aria-hidden="true" /><span>Descarcă .eml</span></button>
+    <button type="button" class="mb-icon mb-labeled" data-mb-bulk="read" disabled title="Marchează selecția citită"><MailOpen size={16} aria-hidden="true" /><span>Marchează citit</span></button>
+    <button type="button" class="mb-icon mb-labeled" data-mb-bulk="unread" disabled title="Marchează selecția necitită"><Mail size={16} aria-hidden="true" /><span>Marchează necitit</span></button>
+    <button type="button" class="mb-icon mb-labeled" data-mb-bulk="delete" disabled title="Mută selecția în Șterse"><Trash size={16} aria-hidden="true" /><span>Șterge</span></button>
+  </div>
+
+  <p class="mb-status" data-mb-status role="status" aria-live="polite"></p>
+  <div class="mb-scroll" data-mb-scroll>
+    <table class="mb-table" aria-label="Mesaje">
+      <thead>
+        <tr>
+          <th class="mb-col-check"><input type="checkbox" data-mb-select-all aria-label="Selectează mesajele încărcate" /></th>
+          <th>Contact / Subiect</th>
+          <th class="mb-col-kind">Tip</th>
+          <th class="mb-col-channel">Canal</th>
+          <th class="mb-col-delivery">Livrare</th>
+          <th>Data</th>
+          <th><span class="sr-only">Acțiuni</span></th>
+        </tr>
+      </thead>
+      <tbody data-mb-list></tbody>
+    </table>
+  </div>
+  <footer class="mb-foot">
+    <span class="muted" data-mb-page>0 / 0</span>
+    <button type="button" class="btn mb-command" data-mb-more hidden><ChevronDown size={18} aria-hidden="true" />Mai multe</button>
+  </footer>
+
+  <dialog class="mb-dialog mb-dialog-wide" data-mb-detail aria-labelledby="mb-detail-title">
+    <header class="mb-dialog-head">
+      <div class="mb-dialog-heading">
+        <h3 id="mb-detail-title" data-mb-detail-title>Mesaj</h3>
+        <p class="muted" data-mb-detail-party></p>
+      </div>
+      <form method="dialog"><button class="mb-icon" aria-label="Închide mesajul" title="Închide mesajul"><X size={18} aria-hidden="true" /></button></form>
+    </header>
+    <div class="mb-detail-actions" data-mb-detail-actions></div>
+    <p class="mb-status" data-mb-detail-status role="status" aria-live="polite"></p>
+    <div class="mb-detail-body" data-mb-detail-body></div>
+  </dialog>
+
+  <dialog class="mb-dialog mb-file-dialog" data-mb-file aria-labelledby="mb-file-title">
+    <header class="mb-dialog-head">
+      <h3 id="mb-file-title" class="mb-file-title" data-mb-file-title></h3>
+      <a class="mb-icon" data-mb-file-download aria-label="Descarcă fișierul" title="Descarcă fișierul" href="#"><Download size={18} aria-hidden="true" /></a>
+      <form method="dialog"><button class="mb-icon" aria-label="Închide previzualizarea" title="Închide previzualizarea"><X size={18} aria-hidden="true" /></button></form>
+    </header>
+    <p class="mb-status" data-mb-file-status role="status" aria-live="polite"></p>
+    <div class="mb-file-content" data-mb-file-content></div>
+  </dialog>
+
+  <dialog class="mb-dialog" data-mb-compose-dialog aria-labelledby="mb-compose-title">
+    <header class="mb-dialog-head">
+      <h3 id="mb-compose-title" data-mb-compose-title>Mesaj nou</h3>
+      <form method="dialog"><button class="mb-icon" aria-label="Închide compunerea" title="Închide compunerea" data-mb-compose-close><X size={18} aria-hidden="true" /></button></form>
+    </header>
+    <form class="mb-form" data-mb-compose-form>
+      <fieldset class="mb-recipient" data-mb-recipient>
+        <legend>Către</legend>
+        <label class="field" data-mb-recipient-type-field>
+          <span>Tip destinatar</span>
+          <select class="input" name="recipient_type">
+            <option value="cont">Cont din platformă (ID)</option>
+            <option value="email">Adresă de e-mail</option>
+            <option value="casuta">Preot sau parohie (intern)</option>
+            <option value="toti">Toți enoriașii (anunț)</option>
+          </select>
+        </label>
+        <label class="field" data-mb-recipient-value-field>
+          <span data-mb-recipient-value-label>Destinatar</span>
+          <input class="input" name="recipient" maxlength="254" list="mb-recipient-options" autocomplete="off" />
+          <datalist id="mb-recipient-options" data-mb-recipient-options></datalist>
+        </label>
+        <label class="field" data-mb-recipient-box-field hidden>
+          <span>Destinatar</span>
+          <select class="input" name="recipient_box" data-mb-recipient-box></select>
+        </label>
+        <p class="mb-locked" data-mb-recipient-locked hidden></p>
+        <div class="mb-delivery" data-mb-delivery role="radiogroup" aria-label="Livrare">
+          <label><input type="radio" name="delivery" value="ambele" checked /> În platformă și prin e-mail</label>
+          <label><input type="radio" name="delivery" value="intern" /> Doar în platformă</label>
+          <label data-mb-delivery-external><input type="radio" name="delivery" value="extern" /> Doar prin e-mail</label>
+        </div>
+      </fieldset>
+      <label class="field" data-mb-template-field hidden>
+        <span>Șablon</span>
+        <select class="input" data-mb-template><option value="">Fără șablon</option></select>
+      </label>
+      <label class="field"><span>Subiect</span><input class="input" name="subject" maxlength="300" /></label>
+      <label class="field"><span>Mesaj</span><textarea class="input mb-textarea" name="body" rows="9" maxlength="100000"></textarea></label>
+      <fieldset class="mb-retained" data-mb-retained hidden><legend>Atașamente păstrate din ciornă</legend></fieldset>
+      <label class="field"><span>Atașamente (cel mult 20, în total 20 MB)</span><input type="file" name="attachments" multiple /></label>
+      <p class="mb-form-status" data-mb-compose-status role="status" aria-live="polite"></p>
+      <div class="mb-form-actions">
+        <button type="submit" class="btn btn-primary" value="send" data-mb-mutation><Send size={18} aria-hidden="true" />Trimite</button>
+        <button type="submit" class="btn" value="draft" formnovalidate data-mb-mutation><Save size={18} aria-hidden="true" />Salvează ciorna</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="mb-dialog mb-dialog-small" data-mb-folder-dialog aria-labelledby="mb-folder-title">
+    <header class="mb-dialog-head">
+      <h3 id="mb-folder-title">Folder nou</h3>
+      <form method="dialog"><button class="mb-icon" aria-label="Închide" title="Închide"><X size={18} aria-hidden="true" /></button></form>
+    </header>
+    <form class="mb-form" data-mb-folder-form>
+      <label class="field"><span>Nume</span><input class="input" name="name" required maxlength="80" /></label>
+      <p class="mb-form-status" data-mb-folder-status role="status"></p>
+      <div class="mb-form-actions"><button type="submit" class="btn btn-primary"><FolderPlus size={18} aria-hidden="true" />Creează folder</button></div>
+    </form>
+  </dialog>
+
+  <dialog class="mb-dialog mb-dialog-wide" data-mb-contacts-dialog aria-labelledby="mb-contacts-title">
+    <header class="mb-dialog-head">
+      <div class="mb-dialog-heading">
+        <p class="mb-kicker">Corespondență</p>
+        <h3 id="mb-contacts-title">Agenda de contacte</h3>
+      </div>
+      <div class="mb-tools">
+        <button type="button" class="mb-icon mb-labeled" data-mb-contacts-toggle aria-pressed="false"><ChevronDown size={16} aria-hidden="true" /><span>Extinde toate</span></button>
+        <form method="dialog"><button class="mb-icon" aria-label="Închide agenda" title="Închide agenda"><X size={18} aria-hidden="true" /></button></form>
+      </div>
+    </header>
+    <div class="mb-contacts-body">
+      <label><span class="sr-only">Caută în agendă</span><input class="input" type="search" maxlength="160" placeholder="Caută nume, e-mail sau ID" data-mb-contact-search /></label>
+      <label class="field"><span>Filtrează după categorie</span>
+        <select class="input" data-mb-contact-category><option value="">Toate categoriile</option><option value="__fara">Fără categorie</option></select>
+      </label>
+      <p class="mb-status" data-mb-contact-status role="status" aria-live="polite"></p>
+      <ul class="mb-contact-list" data-mb-contact-list></ul>
+      <div class="mb-pager">
+        <button type="button" class="mb-icon" data-mb-contact-prev disabled aria-label="Contacte anterioare" title="Contacte anterioare"><ChevronLeft size={18} aria-hidden="true" /></button>
+        <span class="muted" data-mb-contact-page>1 / 1</span>
+        <button type="button" class="mb-icon" data-mb-contact-next disabled aria-label="Contacte următoare" title="Contacte următoare"><ChevronRight size={18} aria-hidden="true" /></button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog class="mb-dialog" data-mb-settings-dialog aria-labelledby="mb-settings-title">
+    <header class="mb-dialog-head">
+      <h3 id="mb-settings-title">Setările căsuței</h3>
+      <form method="dialog"><button class="mb-icon" aria-label="Închide" title="Închide"><X size={18} aria-hidden="true" /></button></form>
+    </header>
+    <form class="mb-form" data-mb-settings-form>
+      <p class="muted">
+        Mesajele externe primite la adresa căsuței pot fi redirecționate și către o adresă privată (Gmail, Yahoo etc.).
+        Redirecționarea pornește după ce developerul confirmă adresa în Cloudflare (primiți un e-mail de verificare de la Cloudflare).
+        Mesajele interne de la enoriași rămân doar în platformă.
+      </p>
+      <label class="field"><span>Adresa privată</span><input class="input" type="email" name="forward_address" maxlength="254" autocomplete="email" /></label>
+      <label class="mb-check"><input type="checkbox" name="forward_enabled" /> Redirecționează mesajele externe către această adresă</label>
+      <p class="muted" data-mb-settings-verified></p>
+      <p class="muted" data-mb-settings-relay></p>
+      <p class="mb-form-status" data-mb-settings-status role="status"></p>
+      <div class="mb-form-actions"><button type="submit" class="btn btn-primary"><Save size={18} aria-hidden="true" />Salvează</button></div>
+    </form>
+  </dialog>
+
+  <template data-mb-icons>
+    {Object.entries(ICONS).map(([name, Icon]) => <span data-icon={name}><Icon size={16} aria-hidden="true" /></span>)}
+  </template>
+</section>
+
+<style>
+  .mailbox { position: relative; overflow: hidden; padding: 0; }
+  .mailbox :global(button:disabled) { opacity: 0.45; cursor: not-allowed; }
+  .mb-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; padding: 1rem 1.25rem; border-bottom: 1px solid var(--border); background: var(--surface-2); }
+  .mb-title { display: flex; align-items: center; gap: 0.75rem; min-width: 0; color: var(--accent); }
+  .mb-title h2 { margin: 0; font-size: 1.1rem; color: var(--text); }
+  .mb-address { margin: 0.1rem 0 0; color: var(--text-muted); font-size: 0.85rem; overflow-wrap: anywhere; }
+  .mb-tools { display: flex; align-items: center; gap: 0.5rem; }
+  .mailbox :global(.mb-icon) { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; width: 2.5rem; height: 2.5rem; padding: 0; border: 1px solid var(--border); border-radius: 0.45rem; background: var(--surface); color: var(--text); cursor: pointer; text-decoration: none; }
+  .mailbox :global(.mb-icon:hover:not(:disabled)) { border-color: var(--accent); }
+  .mailbox :global(.mb-labeled) { width: auto; gap: 0.45rem; padding: 0 0.7rem; font: inherit; font-size: 0.8rem; font-weight: 600; }
+  .mailbox :global(.mb-labeled span) { display: none; }
+  .mailbox :global(.mb-command) { min-height: 2.5rem; padding: 0.45rem 0.85rem; font-size: 0.875rem; }
+  .mb-boxes { display: flex; flex-wrap: wrap; gap: 0.35rem; padding: 0.6rem 1.25rem; border-bottom: 1px solid var(--border); }
+  .mb-boxes button { display: inline-flex; align-items: center; gap: 0.45rem; min-height: 2.25rem; padding: 0.3rem 0.8rem; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text-muted); font: inherit; font-size: 0.875rem; font-weight: 600; cursor: pointer; }
+  .mb-boxes button[aria-pressed='true'] { border-color: var(--accent); color: var(--accent-strong); box-shadow: inset 0 0 0 1px var(--accent); }
+  .mb-unread { min-width: 1.4rem; padding: 0 0.35rem; border-radius: 999px; background: var(--accent); color: var(--accent-contrast); font-size: 0.75rem; text-align: center; }
+  .mb-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; padding: 0.75rem 1.25rem; border-bottom: 1px solid var(--border); }
+  .mb-folder, .mb-search { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; min-width: 0; }
+  .mb-folder { color: var(--text-muted); font-size: 0.875rem; }
+  .mb-search { flex: 1 1 18rem; justify-content: flex-end; }
+  .mb-search label:first-child { flex: 1 1 12rem; max-width: 20rem; }
+  .mailbox :global(.mb-select) { width: auto; min-height: 2.5rem; padding: 0.35rem 0.6rem; font-size: 0.875rem; }
+  .mb-search .input { min-height: 2.5rem; padding: 0.35rem 0.7rem; font-size: 0.875rem; }
+  .mb-selection { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding: 0.5rem 1.25rem; border-bottom: 1px solid var(--border); font-size: 0.8rem; }
+  .mb-selection > span { margin-right: 0.5rem; }
+  .mailbox :global(.mb-status) { margin: 0; padding: 0.45rem 1.25rem; color: var(--text-muted); font-size: 0.8rem; min-height: 1.9rem; overflow-wrap: anywhere; }
+  .mb-scroll { max-height: min(70dvh, 50rem); overflow: auto; overscroll-behavior: contain; }
+  .mb-table { width: 100%; min-width: 46rem; border-collapse: collapse; font-size: 0.82rem; text-align: left; }
+  .mb-table th { position: sticky; top: 0; z-index: 1; padding: 0.7rem 0.9rem; border-bottom: 1px solid var(--border); background: var(--surface-2); color: var(--text-muted); font-weight: 600; white-space: nowrap; }
+  .mailbox :global(.mb-table td) { padding: 0.7rem 0.9rem; border-bottom: 1px solid var(--border); vertical-align: middle; }
+  .mailbox :global(.mb-table tbody tr) { height: 4.75rem; }
+  .mailbox :global(.mb-table tbody tr:hover) { background: var(--surface-2); }
+  .mailbox :global(.mb-table tr[data-selected='true']) { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+  .mailbox :global(.mb-table input[type='checkbox']), .mb-col-check input { width: 1.1rem; height: 1.1rem; accent-color: var(--accent); }
+  .mailbox :global(.mb-party) { display: block; max-width: 22rem; color: var(--text-muted); overflow-wrap: anywhere; }
+  .mailbox :global(.mb-subject) { display: block; max-width: 22rem; margin-top: 0.2rem; padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-size: 0.9rem; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+  .mailbox :global(.mb-subject:hover) { text-decoration: underline; }
+  .mailbox :global(tr[data-unread='true'] .mb-subject), .mailbox :global(tr[data-unread='true'] .mb-party) { font-weight: 700; color: var(--text); }
+  .mailbox :global(.mb-meta) { display: flex; align-items: center; gap: 0.3rem; margin-top: 0.2rem; color: var(--text-muted); font-size: 0.72rem; }
+  .mailbox :global(.mb-date) { color: var(--text-muted); white-space: nowrap; }
+  .mailbox :global(.mb-actions) { display: flex; justify-content: flex-end; gap: 0.25rem; }
+  .mailbox :global(.mb-actions .mb-select) { max-width: 8.5rem; }
+  .mailbox :global(.mb-state) { display: inline-block; max-width: 10rem; padding: 0.2rem 0.45rem; border: 1px solid currentColor; border-radius: 0.3rem; font-size: 0.72rem; line-height: 1.4; }
+  .mailbox :global(.mb-state-ok) { color: var(--success); }
+  .mailbox :global(.mb-state-error) { color: var(--danger); }
+  .mailbox :global(.mb-state-neutral) { color: var(--text-muted); }
+  .mb-foot { display: flex; align-items: center; justify-content: flex-end; gap: 0.75rem; padding: 0.75rem 1.25rem; border-top: 1px solid var(--border); }
+
+  .mailbox :global(.mb-dialog) { width: min(calc(100% - 2rem), 38rem); max-height: 88dvh; margin: auto; padding: 0; overflow-y: auto; border: 1px solid var(--border); border-radius: 0.8rem; background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
+  .mailbox :global(.mb-dialog::backdrop) { background: rgb(0 0 0 / 0.55); }
+  .mailbox :global(.mb-dialog-wide) { width: min(calc(100% - 2rem), 54rem); }
+  .mailbox :global(.mb-dialog-small) { width: min(calc(100% - 2rem), 28rem); }
+  .mb-dialog-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: flex-start; justify-content: space-between; gap: 0.75rem; padding: 0.9rem 1rem; border-bottom: 1px solid var(--border); background: var(--surface-2); }
+  .mb-dialog-head h3 { margin: 0; font-size: 1.05rem; overflow-wrap: anywhere; }
+  .mb-dialog-head p { margin: 0.2rem 0 0; font-size: 0.82rem; overflow-wrap: anywhere; }
+  .mb-dialog-heading { min-width: 0; }
+  .mb-kicker { margin: 0; color: var(--accent); font-size: 0.7rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+  .mb-detail-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; padding: 0.7rem 1rem; border-bottom: 1px solid var(--border); }
+  .mb-detail-body { padding: 0 1.1rem 1.1rem; }
+  .mailbox :global(.mb-headers) { margin: 0.9rem 0 0; color: var(--text-muted); font-size: 0.8rem; overflow-wrap: anywhere; }
+  .mailbox :global(.mb-headers div) { display: flex; gap: 0.5rem; }
+  .mailbox :global(.mb-headers dt) { min-width: 3.5rem; font-weight: 600; }
+  .mailbox :global(.mb-headers dd) { margin: 0; }
+  .mailbox :global(.mb-body) { margin: 1rem 0; max-height: 26rem; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.95rem; line-height: 1.7; }
+  .mailbox :global(.mb-delivery-info) { margin: 0.75rem 0; padding-left: 0.75rem; border-left: 2px solid var(--border); color: var(--text-muted); font-size: 0.8rem; }
+  .mailbox :global(.mb-files) { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(10rem, 100%), 1fr)); gap: 0.75rem; margin: 1rem 0; }
+  .mailbox :global(.mb-file) { position: relative; display: flex; flex-direction: column; min-width: 0; overflow: hidden; border: 1px solid var(--border); border-radius: 0.45rem; background: var(--surface); }
+  .mailbox :global(.mb-file-open) { display: flex; flex-direction: column; width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+  .mailbox :global(.mb-file-preview) { display: flex; align-items: center; justify-content: center; gap: 0.35rem; width: 100%; height: 7rem; overflow: hidden; background: repeating-linear-gradient(45deg, var(--surface-2), var(--surface-2) 8px, var(--surface) 8px, var(--surface) 16px); color: var(--text-muted); font-size: 0.75rem; font-weight: 700; }
+  .mailbox :global(.mb-file-preview img) { max-width: 100%; max-height: 7rem; object-fit: contain; }
+  .mailbox :global(.mb-file-name) { display: block; min-height: 4rem; padding: 0.6rem 3.2rem 0.6rem 0.6rem; border-top: 1px solid var(--border); font-size: 0.78rem; overflow-wrap: anywhere; }
+  .mailbox :global(.mb-file-meta) { display: block; color: var(--text-muted); font-size: 0.7rem; }
+  .mailbox :global(.mb-file-download) { position: absolute; right: 0.5rem; bottom: 0.5rem; }
+  .mailbox :global(.mb-file-dialog) { width: min(calc(100% - 2rem), 70rem); }
+  .mb-file-title { flex: 1; min-width: 0; }
+  .mb-file-content { min-height: 12rem; height: min(70dvh, 52rem); overflow: auto; padding: 1rem; background: var(--bg); text-align: center; }
+  .mailbox :global(.mb-file-content img), .mailbox :global(.mb-file-content video) { display: block; max-width: 100%; max-height: 100%; margin: auto; object-fit: contain; }
+  .mailbox :global(.mb-file-content pre) { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; text-align: left; font-size: 0.8rem; }
+
+  .mb-form { display: grid; gap: 0.9rem; padding: 1rem; }
+  .mb-form p { margin: 0; font-size: 0.875rem; }
+  .mb-recipient, .mb-retained { display: grid; gap: 0.7rem; min-width: 0; margin: 0; padding: 0.8rem; border: 1px solid var(--border); border-radius: 0.6rem; }
+  .mb-recipient legend, .mb-retained legend { padding: 0 0.3rem; font-weight: 600; }
+  .mb-delivery { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; font-size: 0.875rem; }
+  .mb-delivery input, .mb-check input, .mb-retained input { accent-color: var(--accent); }
+  .mb-locked { padding: 0.5rem 0.7rem; border-radius: 0.45rem; background: var(--surface-2); overflow-wrap: anywhere; }
+  .mb-textarea { min-height: 10rem; resize: vertical; }
+  .mb-check { display: flex; gap: 0.5rem; align-items: flex-start; }
+  .mailbox :global(.mb-form-status) { color: var(--danger); overflow-wrap: anywhere; }
+  .mb-form-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+
+  .mb-contacts-body { display: grid; gap: 0.75rem; padding: 1rem; }
+  .mb-contacts-body > .mb-status { padding: 0; }
+  .mb-contact-list { display: grid; gap: 0.6rem; margin: 0; padding: 0; list-style: none; }
+  .mailbox :global(.mb-contact) { display: grid; gap: 0.5rem; padding: 0.65rem 0.8rem; border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 0.45rem; background: var(--surface); }
+  .mailbox :global(.mb-contact-main) { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'info compose' 'events events'; gap: 0.5rem 0.75rem; align-items: start; cursor: pointer; }
+  .mailbox :global(.mb-contact-info) { display: flex; grid-area: info; flex-direction: column; gap: 0.1rem; min-width: 0; }
+  .mailbox :global(.mb-contact-name) { font-weight: 700; font-size: 0.9rem; overflow-wrap: anywhere; }
+  .mailbox :global(.mb-contact-email) { color: var(--text-muted); font-size: 0.8rem; overflow-wrap: anywhere; }
+  .mailbox :global(.mb-contact-compose) { grid-area: compose; }
+  .mailbox :global(.mb-contact-activity) { grid-area: events; max-height: 5.5rem; overflow-y: auto; padding-top: 0.3rem; border-top: 1px solid var(--border); }
+  .mailbox :global(.mb-contact-activity ol) { display: grid; gap: 0.1rem; margin: 0; padding: 0; list-style: none; }
+  .mailbox :global(.mb-contact-activity li) { display: flex; justify-content: space-between; gap: 0.5rem; font-size: 0.7rem; }
+  .mailbox :global(.mb-contact-activity time) { color: var(--text-muted); font-variant-numeric: tabular-nums; }
+  .mailbox :global(.mb-contact-footer) { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; padding-top: 0.45rem; border-top: 1px solid var(--border); }
+  .mailbox :global(.mb-contact-actions) { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.35rem; margin-left: auto; }
+  .mailbox :global(.mb-contact-button) { display: inline-flex; align-items: center; justify-content: center; gap: 0.3rem; min-height: 2.1rem; padding: 0.3rem 0.55rem; border: 1px solid var(--border); border-radius: 0.35rem; background: var(--surface-2); color: var(--text); font: inherit; font-size: 0.72rem; font-weight: 700; white-space: nowrap; cursor: pointer; }
+  .mailbox :global(.mb-contact-button:hover) { border-color: var(--accent); }
+  .mailbox :global(.mb-contact-button.is-primary) { border-color: var(--accent); background: var(--accent); color: var(--accent-contrast); }
+  .mailbox :global(.mb-contact-button.is-danger) { color: var(--danger); }
+  .mailbox :global(.mb-tags) { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.25rem; }
+  .mailbox :global(.mb-tag) { display: inline-flex; align-items: center; gap: 0.25rem; min-height: 1.5rem; padding: 0.05rem 0.35rem 0.05rem 0.55rem; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-2); font-size: 0.7rem; }
+  .mailbox :global(.mb-tag button) { display: inline-flex; padding: 0.1rem; border: 0; border-radius: 50%; background: none; color: var(--accent-strong); cursor: pointer; }
+  .mailbox :global(.mb-contact-state) { align-self: flex-start; margin-top: 0.3rem; padding: 0.1rem 0.45rem; border: 1px solid currentColor; border-radius: 0.25rem; color: var(--danger); font-size: 0.65rem; font-weight: 700; }
+  .mailbox :global(.mb-category) { display: flex; gap: 0.35rem; align-items: center; }
+  .mailbox :global(.mb-category .input) { width: auto; max-width: 11rem; min-height: 2.1rem; padding: 0.2rem 0.45rem; font-size: 0.75rem; }
+  .mailbox :global(.mb-contact.is-collapsed) { gap: 0; padding: 0.4rem 0.6rem; }
+  .mailbox :global(.mb-contact.is-collapsed .mb-contact-main) { grid-template-areas: 'info compose'; align-items: center; }
+  .mailbox :global(.mb-contact.is-collapsed .mb-contact-info) { flex-direction: row; align-items: center; gap: 0.5rem; }
+  .mailbox :global(.mb-contact.is-collapsed .mb-contact-name), .mailbox :global(.mb-contact.is-collapsed .mb-contact-email) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mailbox :global(.mb-contact.is-collapsed .mb-contact-activity), .mailbox :global(.mb-contact.is-collapsed .mb-contact-footer), .mailbox :global(.mb-contact.is-collapsed .mb-tags), .mailbox :global(.mb-contact.is-collapsed .mb-contact-source) { display: none; }
+  .mailbox :global(.mb-contact.is-collapsed .mb-contact-button span) { display: none; }
+  .mb-pager { display: flex; align-items: center; justify-content: flex-end; gap: 0.5rem; }
+
+  @media (min-width: 48rem) {
+    .mailbox :global(.mb-labeled span) { display: inline; }
+    .mailbox :global(.mb-contact-main) { grid-template-columns: minmax(8rem, 0.8fr) minmax(10rem, 1.2fr) auto; grid-template-areas: 'info events compose'; align-items: center; }
+    .mailbox :global(.mb-contact.is-collapsed .mb-contact-main) { grid-template-columns: minmax(0, 1fr) auto; }
+    .mailbox :global(.mb-contact-activity) { padding: 0 0 0 0.6rem; border-top: 0; border-left: 1px solid var(--border); }
+  }
+  @media (max-width: 40rem) {
+    .mb-head, .mb-bar, .mb-selection, .mb-boxes, .mb-foot { padding-inline: 0.75rem; }
+    .mailbox :global(.mb-status) { padding-inline: 0.75rem; }
+    .mb-table { min-width: 34rem; }
+    .mb-col-kind, .mb-col-channel, .mailbox :global(td.mb-col-kind), .mailbox :global(td.mb-col-channel) { display: none; }
+    .mailbox :global(.mb-actions .mb-select) { display: none; }
+  }
+</style>
+
+<script>
+  import { initMailbox } from '../../lib/client/mailbox';
+
+  const root = document.querySelector<HTMLElement>('[data-mailbox-app]');
+  if (root) initMailbox(root);
+</script>

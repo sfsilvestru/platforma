@@ -1,0 +1,43 @@
+---
+import AppLayout from '../layouts/AppLayout.astro';
+import SectionHeading from '../components/SectionHeading.astro';
+import Mailbox from '../components/mail/Mailbox.astro';
+import { loadMyMailboxes, type MailboxView } from '../lib/mail/service';
+
+// Accesul (`corespondenta.mesaje`) este verificat în middleware; căsuțele vizibile sunt stabilite în baza de date.
+const { supabase, personalData, readOnly } = Astro.locals;
+let mailboxes: MailboxView[] = [];
+let loadError = false;
+if (!readOnly) {
+  const result = await loadMyMailboxes(supabase, personalData);
+  if (result.error) {
+    console.error('Căsuțele nu au putut fi încărcate', { code: result.error.code });
+    loadError = true;
+  }
+  mailboxes = result.mailboxes;
+}
+const requested = Astro.url.searchParams.get('casuta');
+const initial = mailboxes.find((box) => box.id === requested)?.id ?? mailboxes[0]?.id ?? '';
+const hasExternal = mailboxes.some((box) => box.kind !== 'intern');
+---
+
+<AppLayout title="Corespondență">
+  <div class="mail-page">
+    <header>
+      <SectionHeading title="Corespondență" icon="mail" />
+      <p class="muted">
+        {hasExternal
+          ? 'Căsuțele de e-mail ale parohiei și mesajele interne. Mesajele interne rămân în platformă; cele externe pleacă prin furnizorul de e-mail al parohiei.'
+          : 'Scrieți preoților parohiei sau parohiei. Mesajele rămân doar în platformă și nu sunt trimise prin e-mail.'}
+      </p>
+    </header>
+    {readOnly && <p class="muted">Indisponibil în modul doar citire.</p>}
+    {loadError && <p class="alert alert-error" role="alert">Corespondența nu a putut fi încărcată. Reîncărcați pagina.</p>}
+    {!readOnly && !loadError && mailboxes.length > 0 && <Mailbox mailboxes={mailboxes} initial={initial} />}
+  </div>
+</AppLayout>
+
+<style>
+  .mail-page { display: grid; gap: 1.25rem; }
+  header p { max-width: 48rem; margin: 0.6rem auto 0; text-align: center; }
+</style>

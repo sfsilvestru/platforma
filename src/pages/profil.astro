@@ -2,11 +2,12 @@
 import AppLayout from '../layouts/AppLayout.astro';
 import SectionHeading from '../components/SectionHeading.astro';
 import { reveal, revealRows } from '../lib/personal-data/cipher';
+import { loadHiddenComponents } from '../lib/ui/components';
 
 const { profile, readOnly, personalData, functions } = Astro.locals;
 const isParishioner = profile?.role === 'enorias';
 const hasDatabaseProfile = Boolean(profile && !readOnly);
-const [optionsResult, assignmentResult, personalInfoResult, groupsResult, deletionResult] = await Promise.all([
+const [optionsResult, assignmentResult, personalInfoResult, groupsResult, deletionResult, hiddenComponents] = await Promise.all([
   Astro.locals.supabase.rpc('confession_priest_options'),
   isParishioner
     ? Astro.locals.supabase.rpc('confession_my_assignment')
@@ -22,6 +23,7 @@ const [optionsResult, assignmentResult, personalInfoResult, groupsResult, deleti
   hasDatabaseProfile && profile
     ? Astro.locals.supabase.rpc('account_deletion_requested_at', { p_profile: profile.id })
     : Promise.resolve({ data: null, error: null }),
+  hasDatabaseProfile ? loadHiddenComponents(Astro.locals.supabase) : Promise.resolve(new Set<string>()),
 ]);
 const storedInfo = personalInfoResult.data as {
   display_name: string;
@@ -229,8 +231,10 @@ const notice = feedback ? NOTICES[feedback] : undefined;
           <p class="eyebrow">Protecția datelor</p>
           <SectionHeading id="data-rights-title" level="h2" title="Datele mele" icon="shield" />
           <p class="muted">
-            Puteți descărca toate datele asociate contului sau puteți cere ștergerea lui. Detalii în
-            <a href="/confidentialitate">nota de informare</a>.
+            Puteți descărca toate datele asociate contului sau puteți cere ștergerea lui.
+            {!hiddenComponents.has('nota_date.profil') && (
+              <>Detalii în <a href="/confidentialitate">nota de informare</a>.</>
+            )}
           </p>
         </div>
         <div class="group-actions">

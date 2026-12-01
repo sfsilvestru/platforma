@@ -13,6 +13,7 @@ Rol de bază pentru membrii comunității. Contul se creează doar prin invitaț
 | `pomelnic.trimitere` | Trimitere formular pomelnic | planificat |
 | `grupuri_sociale.solicitare` | Solicitare și administrare grupuri sociale | activ |
 | `abonamente.vizualizare` | Abonamente proprii și situația plăților | activ |
+| `corespondenta.mesaje` | Mesaje interne cu preoții și căsuțele de e-mail asignate | activ |
 
 Poate primi de la un preot cu `familie.acordare` (sau de la developer):
 
@@ -27,4 +28,5 @@ Poate primi de la un preot cu `familie.acordare` (sau de la developer):
 - Din profil își poate descărca datele (JSON) și poate cere ștergerea contului.
 - În `/abonamente` cere abonarea la serviciile parohiei (de exemplu ziarul „Lumina”) și vede, pentru abonamentele proprii, până când sunt plătite, restanța și istoricul plăților. Plățile se înregistrează de parohie.
 - Duhovnicul se fixează la prima programare sau se alege din profil. Schimbarea lui anulează programările viitoare la ceilalți preoți.
+- În `/corespondenta` scrie oricărui preot cu căsuță personală sau parohiei și primește răspunsurile și anunțurile; mesajele interne nu sunt trimise prin e-mail. Răspunsurile preoților pot sosi și pe e-mail, dacă profilul are adresă.
 - Dacă primește cel puțin o funcție de moderare, devine automat **Moderator** (vezi [moderator.md](moderator.md)).

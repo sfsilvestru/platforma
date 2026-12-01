@@ -25,6 +25,7 @@ export function rpcErrorResponse(error: { code?: string } | null): Response {
     return jsonResponse({ error: 'Numele vizual, e-mailul sau telefonul este deja folosit de alt cont.' }, 409);
   }
   if (error?.code === '23514') return jsonResponse({ error: 'Datele introduse nu sunt valide.' }, 400);
+  if (error?.code === '54000') return jsonResponse({ error: 'Limita de trimitere a fost atinsă. Încercați mai târziu.' }, 429);
   if (error?.code === '55000') {
     return jsonResponse({ error: 'Datele personale existente trebuie criptate întâi din consola developer (tabul „Date personale”).' }, 503);
   }

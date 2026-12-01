@@ -36,7 +36,7 @@ describe('configurări integrări', () => {
       developer,
       'select * from public.developer_integration_configs()',
     );
-    expect(rows).toHaveLength(5);
+    expect(rows).toHaveLength(6);
     expect(rows.every((row) => !row.enabled && !row.configured)).toBe(true);
 
     await as(developer,

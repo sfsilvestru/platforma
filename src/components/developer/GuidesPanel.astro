@@ -19,6 +19,7 @@
       <li>Autentificare ca developer → tabul <strong>Date personale</strong> → criptarea datelor existente (dacă există).</li>
       <li>Brevo (capitolul 2) → tabul <strong>Integrări</strong> → configurare, activare, e-mail de test.</li>
       <li>Tabul <strong>Utilizatori și privilegii</strong> → asocierea calendarelor de spovedanie cu profilurile preoților.</li>
+      <li>Corespondența (capitolul 6): bucket R2, <code>MAIL_ENCRYPTION_KEY</code>, Email Routing, apoi tabul <strong>Corespondență</strong>.</li>
     </ol>
   </details>
 
@@ -61,7 +62,7 @@
     <summary>3. Cloudflare – secretele Workerului</summary>
     <ol>
       <li>Cloudflare → Workers &amp; Pages → Workerul mediului → Settings → <strong>Variables and Secrets</strong>; tipul <strong>Secret</strong> pentru chei și parole.</li>
-      <li>Generați cheile master local cu <code>openssl rand -base64 32</code>, câte una diferită pentru <code>APP_CONFIG_ENCRYPTION_KEY</code> și <code>PERSONAL_DATA_ENCRYPTION_KEY</code>, pe fiecare mediu.</li>
+      <li>Generați cheile master local cu <code>openssl rand -base64 32</code>, câte una diferită pentru <code>APP_CONFIG_ENCRYPTION_KEY</code>, <code>PERSONAL_DATA_ENCRYPTION_KEY</code> și <code>MAIL_ENCRYPTION_KEY</code>, pe fiecare mediu.</li>
       <li>Păstrați o copie a cheilor master într-un manager de parole al parohiei: fără ele, configurările și datele personale criptate nu mai pot fi citite.</li>
       <li>Lista completă a variabilelor: Readme → „Configurare locală”.</li>
     </ol>
@@ -78,24 +79,63 @@
   </details>
 
   <details>
-    <summary>5. Schimbarea furnizorului de e-mail</summary>
+    <summary>5. Schimbarea furnizorului de e-mail (Brevo ↔ Cloudflare)</summary>
     <p>
-      Aplicația trimite e-mailuri doar prin <code>Astro.locals.email</code> (<code>src/lib/email/service.ts</code>); Brevo este un adaptor
-      (<code>src/lib/email/brevo.ts</code>) al interfeței <code>EmailProvider</code>. Pentru alt furnizor:
+      Aplicația trimite e-mailuri doar prin <code>Astro.locals.email</code> (<code>src/lib/email/service.ts</code>); furnizorii sunt
+      adaptoare ale interfeței <code>EmailProvider</code>: Brevo (<code>src/lib/email/brevo.ts</code>) și Cloudflare Email Service
+      (<code>src/lib/email/cloudflare.ts</code>). Se folosește integrarea de e-mail activă salvată cel mai recent.
     </p>
+    <h3>5.1 Trecerea pe Cloudflare Email Service</h3>
     <ol>
-      <li>adaptor nou în <code>src/lib/email/</code>, cu teste;</li>
-      <li>integrare nouă (<code>email.&lt;furnizor&gt;</code>) în <code>INTEGRATIONS</code> și o migrare care o adaugă în <code>integration_configs</code>;</li>
-      <li>intrare în <code>EMAIL_PROVIDERS</code>; configurați-o, activați-o și trimiteți un test, apoi dezactivați Brevo.</li>
+      <li>Activați trimiterea de e-mail pentru domeniu în Cloudflare (Email → Email Service / Email Sending) și adăugați înregistrările DNS cerute (SPF, DKIM).</li>
+      <li>Adăugați în <code>wrangler.jsonc</code>, la fiecare mediu, bindingul <code>{'"send_email": [{ "name": "MAIL_SEND" }]'}</code> și faceți deploy.</li>
+      <li>Tabul <strong>Integrări</strong> → „E-mail prin Cloudflare Email Service”: adresa și numele expeditorului; activați, trimiteți un test, apoi dezactivați Brevo.</li>
+      <li>Dacă contul nu are Email Service, bindingul trimite doar către destinații verificate în Email Routing; folosiți Brevo.</li>
     </ol>
-    <p>Se folosește integrarea de e-mail activă salvată cel mai recent. Actualizați și nota de informare (lista furnizorilor).</p>
+    <h3>5.2 Alt furnizor</h3>
+    <ol>
+      <li>adaptor nou în <code>src/lib/email/</code>, cu teste (expeditorul căsuței, atașamente, antete de conversație);</li>
+      <li>integrare nouă (<code>email.&lt;furnizor&gt;</code>) în <code>INTEGRATIONS</code> și o migrare care o adaugă în <code>integration_configs</code>;</li>
+      <li>intrare în <code>EMAIL_PROVIDERS</code>; configurați-o, activați-o și trimiteți un test, apoi dezactivați furnizorul vechi.</li>
+    </ol>
+    <p>Actualizați și nota de informare (lista furnizorilor).</p>
   </details>
 
   <details>
-    <summary>6. Servicii planificate (Google/Facebook, Cloudinary, R2)</summary>
+    <summary>6. Corespondența – căsuțe, recepție și stocare</summary>
+    <h3>6.1 Stocarea criptată</h3>
+    <ol>
+      <li>Cloudflare → R2 → creați bucketurile private <code>platforma-corespondenta-staging</code> și <code>platforma-corespondenta-production</code> (fără acces public, fără domeniu public). Deploy-ul eșuează dacă bucketul lipsește.</li>
+      <li>Generați <code>MAIL_ENCRYPTION_KEY</code> cu <code>openssl rand -base64 32</code> (diferită pe fiecare mediu și de celelalte chei) și adăugați-o ca Secret al Workerului. Păstrați o copie în managerul de parole: fără ea, mesajele arhivate nu mai pot fi citite.</li>
+      <li>Fișierele .eml se criptează în Worker înainte de a ajunge în R2; subiectele și adresele din baza de date se criptează cu <code>PERSONAL_DATA_ENCRYPTION_KEY</code>.</li>
+    </ol>
+    <h3>6.2 Recepția (Cloudflare Email Routing)</h3>
+    <ol>
+      <li>Domeniul parohiei trebuie să fie în Cloudflare; Email → <strong>Email Routing</strong> → activați (Cloudflare adaugă MX și SPF). Dacă domeniul are deja altă căsuță de e-mail, MX-urile se schimbă: planificați mutarea.</li>
+      <li>Routing rules: pentru fiecare adresă (ex. <code>parohia@…</code>, <code>ioan.popescu@…</code>, adresa de redirecționare <code>platforma@…</code>) sau pentru „Catch-all”, acțiunea <strong>Send to a Worker</strong> → Workerul mediului.</li>
+      <li>Settings: activați subadresarea (<code>nume+eticheta@</code>), dacă doriți să fie acceptată.</li>
+      <li>Tabul <strong>Corespondență</strong>: domeniul, adresa de redirecționare și bifa „Primește e-mailuri externe”.</li>
+    </ol>
+    <h3>6.3 Căsuțe și redirecționări</h3>
+    <ol>
+      <li>Tabul <strong>Corespondență</strong> → căsuța comună a parohiei (nume și adresă) și membrii ei (ID-urile conturilor preoților).</li>
+      <li>Căsuța personală a unui preot: adresa și ID-ul contului lui (rolul trebuie să fie preot).</li>
+      <li>Redirecționarea către o adresă privată o alege preotul în <code>/corespondenta</code> → Setări. Adăugați adresa în Email Routing → <strong>Destination addresses</strong>; preotul primește un e-mail de verificare de la Cloudflare. După „Verified”, bifați „Verificată în Cloudflare” în tab.</li>
+      <li>Adresa privată verificată poate scrie la adresa de redirecționare cu destinatarul în subiect (<code>[100023]</code>, <code>[100023 intern]</code>, <code>[adresa@exemplu.ro]</code>); se acceptă doar cu DMARC trecut.</li>
+    </ol>
+    <h3>6.4 Sarcina programată</h3>
+    <p>
+      Cron Trigger-ul din <code>wrangler.jsonc</code> (la 5 minute) trimite în fundal anunțurile prin e-mail (câte 40) și șterge din R2
+      originalele mesajelor șterse definitiv. Local: <code>npx wrangler dev --test-scheduled</code>, apoi <code>/__scheduled</code>.
+    </p>
+  </details>
+
+  <details>
+    <summary>7. Servicii planificate (Google/Facebook, Cloudinary)</summary>
     <p>
       Configurările se pot salva în Integrări, dar fluxurile (autentificare OAuth, încărcarea fotografiilor) nu sunt încă
-      implementate. Ghidurile se completează odată cu implementarea lor.
+      implementate. Ghidurile se completează odată cu implementarea lor. Integrarea „Stocare obiecte Cloudflare R2” din Integrări
+      nu este folosită de corespondență (aceasta folosește bindingul <code>MAIL_STORAGE</code>).
     </p>
   </details>
 </section>

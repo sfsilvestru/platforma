@@ -16,8 +16,8 @@
     "deploy:production": "npm run build:production && wrangler deploy",
     "preview": "astro build && wrangler dev --ip 0.0.0.0",
     "check": "astro check",
-    "test": "vitest run",
-    "test:watch": "vitest",
+    "test": "vitest run --dir tests",
+    "test:watch": "vitest --dir tests",
     "verify": "npm run check && npm test && npm run build",
     "cf-typegen": "wrangler types",
     "db:push:staging": "node scripts/db-push.mjs staging",
@@ -30,12 +30,13 @@
     "@lucide/astro": "1.84.0",
     "@supabase/ssr": "0.12.7",
     "@supabase/supabase-js": "2.119.2",
-    "astro": "7.4.13"
+    "astro": "7.4.13",
+    "postal-mime": "4.2.1"
   },
   "devDependencies": {
     "@astrojs/check": "0.9.12",
     "@electric-sql/pglite": "0.6.1",
-    "supabase": "3.4.0",
+    "supabase": "3.5.0",
     "typescript": "6.0.3",
     "vitest": "5.1.2",
     "wrangler": "4.169.1"

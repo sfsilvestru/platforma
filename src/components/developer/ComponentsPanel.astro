@@ -1,0 +1,93 @@
+---
+import { UI_COMPONENTS } from '../../lib/ui/components';
+
+const { supabase, readOnly } = Astro.locals;
+
+const result = readOnly
+  ? null
+  : await supabase.from('ui_components').select('key, visible').overrideTypes<{ key: string; visible: boolean }[], { merge: false }>();
+if (result?.error) console.error('Panou developer: componentele vizuale nu au putut fi încărcate', { code: result.error.code });
+const visible = new Map((result?.data ?? []).map((c) => [c.key, c.visible]));
+---
+
+<section class="card dev-block" aria-labelledby="titlu-componente" data-ui-components>
+  <h2 id="titlu-componente">Componente vizuale</h2>
+  <p class="alert alert-error dev-feedback" role="alert" hidden data-feedback-error></p>
+  {
+    result?.error && (
+      <p class="alert alert-error dev-feedback" role="alert">
+        Starea componentelor nu a putut fi încărcată. Reîncărcați pagina.
+      </p>
+    )
+  }
+  <div class="dev-table-wrap">
+    <table class="dev-table">
+      <thead>
+        <tr>
+          <th scope="col">Componentă</th>
+          <th scope="col">Tip</th>
+          <th scope="col">Afișată</th>
+        </tr>
+      </thead>
+      <tbody>
+        {
+          UI_COMPONENTS.map((c) => (
+            <tr>
+              <th scope="row">
+                {c.title}
+                <code>{c.key}</code>
+              </th>
+              <td>{c.group}</td>
+              <td class="center">
+                <input
+                  type="checkbox"
+                  data-toggle-component={c.key}
+                  checked={visible.get(c.key) ?? false}
+                  disabled={readOnly || !visible.has(c.key)}
+                  title={
+                    readOnly
+                      ? 'Indisponibil în modul doar citire'
+                      : visible.has(c.key)
+                        ? undefined
+                        : 'Componenta lipsește din baza de date (migrare neaplicată)'
+                  }
+                  aria-label={`Afișată: ${c.group} – ${c.title}`}
+                />
+              </td>
+            </tr>
+          ))
+        }
+      </tbody>
+    </table>
+  </div>
+  <p class="muted dev-note">
+    Ascunderea este doar vizuală și se aplică tuturor, inclusiv developerului: un capitol ascuns dispare din antet, dar
+    rămâne accesibil prin adresă celor care au funcția; pagina /confidentialitate rămâne publică. Accesul se oprește din
+    tabelul de funcții de mai jos.
+  </p>
+</section>
+
+<script>
+  import { postJson } from '../../lib/client/post-json';
+
+  const panel = document.querySelector<HTMLElement>('[data-ui-components]');
+  const errorBox = panel?.querySelector<HTMLElement>('[data-feedback-error]');
+
+  for (const box of panel?.querySelectorAll<HTMLInputElement>('[data-toggle-component]') ?? []) {
+    box.addEventListener('change', async () => {
+      box.disabled = true;
+      if (errorBox) errorBox.hidden = true;
+      const result = await postJson('/api/developer/componenta', { componentKey: box.dataset.toggleComponent, visible: box.checked });
+      if (result.ok) {
+        window.location.reload();
+        return;
+      }
+      if (errorBox) {
+        errorBox.textContent = result.error;
+        errorBox.hidden = false;
+      }
+      box.checked = !box.checked;
+      box.disabled = false;
+    });
+  }
+</script>
