@@ -85,6 +85,17 @@ const calendarResult = selected
   })
   : { data: [], error: null };
 const calendar = await revealRows(Astro.locals.personalData, (calendarResult.data ?? []) as CalendarItem[], 'booked_by', 'display_name');
+const inactiveResult = selected
+  ? await Astro.locals.supabase.rpc('confession_inactive_bookings', {
+    p_priest_key: selected.priest_key, p_from: startDate, p_until: endDate,
+  })
+  : { data: [], error: null };
+const inactiveBookings = await revealRows(
+  Astro.locals.personalData,
+  (inactiveResult.data ?? []) as { booking_id: string; starts_at: string; ends_at: string; booked_by: string | null }[],
+  'booked_by',
+  'display_name',
+);
 const slots = new Map<string, {
   id: string;
   starts_at: string;
@@ -200,7 +211,7 @@ const notices: Record<string, string> = {
   salvat: 'Modificările au fost salvate.',
   delegat: 'Accesul a fost actualizat.',
   'regula-salvata': 'Intervalul minim a fost actualizat.',
-  ocupat: 'Intervalul se suprapune cu un interval existent sau are deja programări.',
+  ocupat: 'Intervalul se suprapune cu un interval existent.',
   invalid: 'Datele introduse nu sunt valide.',
   interzis: 'Nu aveți permisiunea pentru această acțiune.',
   eroare: 'Operația nu a putut fi efectuată. Încercați din nou.',
@@ -215,7 +226,10 @@ const notices: Record<string, string> = {
           <p class="eyebrow">Administrare program</p>
           <SectionHeading id="editor-title" title="Spovedanie" icon="calendar" />
         </div>
-        <a class="btn" href={`/spovedanie?preot=${selected.priest_key}&de_la=${startDate}`}>← Înapoi la program</a>
+        <div class="editor-heading-actions">
+          <a class="btn btn-primary" href={`/spovedanie/live?preot=${selected.priest_key}`}>Spovedanie Live</a>
+          <a class="btn" href={`/spovedanie?preot=${selected.priest_key}&de_la=${startDate}`}>← Înapoi la program</a>
+        </div>
       </header>
 
       {feedback && notices[feedback] && <p class={`alert ${feedback === 'salvat' || feedback === 'delegat' || feedback === 'regula-salvata' ? 'success' : 'alert-error'}`} role="status">{notices[feedback]}</p>}
@@ -311,6 +325,20 @@ const notices: Record<string, string> = {
           </div>
         </div>
         {calendarResult.error && <p class="alert alert-error" role="alert">Calendarul nu a putut fi încărcat.</p>}
+        {inactiveBookings.length > 0 && (
+          <section class="inactive-bookings" aria-labelledby="inactive-bookings-title">
+            <h3 id="inactive-bookings-title">Programări din sesiuni șterse</h3>
+            <p class="muted">Nu mai ocupă locuri; enoriașul le vede ca inactive și le poate șterge.</p>
+            <ul>
+              {inactiveBookings.map((booking) => (
+                <li>
+                  <time datetime={booking.starts_at.replace(' ', 'T')}>{dayName(booking.starts_at)}, {booking.starts_at.slice(11, 16)}–{booking.ends_at.slice(11, 16)}</time>
+                  <span>{booking.booked_by}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
         <p class="selection-status" data-selection-status aria-live="polite">Trageți pe orar pentru a selecta un interval. Pas implicit: 15 minute.</p>
         <nav class="mobile-day-picker" aria-label="Alegeți ziua">
           {weekDays.map((day) => (
@@ -405,9 +433,14 @@ const notices: Record<string, string> = {
                                   );
                                 })}
                               </ol>
-                              <form class="delete-session" method="post" action="/api/spovedanie/gestionare">
+                              <form
+                                class="delete-session"
+                                method="post"
+                                action="/api/spovedanie/gestionare"
+                                data-confirm={event.booked.length > 0 ? `Sesiunea are ${event.booked.length} programări. Ele vor rămâne vizibile ca inactive pentru enoriași și în acest program. Ștergeți sesiunea?` : undefined}
+                              >
                                 <input type="hidden" name="actiune" value="sterge" /><input type="hidden" name="preot" value={selected.priest_key} /><input type="hidden" name="de_la" value={startDate} /><input type="hidden" name="interval" value={event.id} />
-                                <button class="text-action" type="submit" disabled={event.booked.length > 0}>Șterge sesiunea</button>
+                                <button class="text-action" type="submit">Șterge sesiunea</button>
                               </form>
                             </details>
                           </article>
@@ -517,6 +550,13 @@ const notices: Record<string, string> = {
   .editor { display: grid; gap: 1.25rem; }
   .editor-heading, .week-heading { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
   .editor-heading :global(.section-heading) { justify-content: center; }
+  .editor-heading-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+  .inactive-bookings { padding: 0.6rem 0.8rem; border: 1px dashed var(--border); border-radius: 0.4rem; background: color-mix(in srgb, var(--text-muted) 7%, var(--surface)); }
+  .inactive-bookings h3 { margin: 0; font-size: 0.95rem; }
+  .inactive-bookings p { margin: 0.15rem 0 0.4rem; font-size: 0.8rem; }
+  .inactive-bookings ul { margin: 0; padding: 0; display: grid; gap: 0.25rem; list-style: none; font-size: 0.85rem; }
+  .inactive-bookings li { display: flex; flex-wrap: wrap; gap: 0.2rem 0.75rem; }
+  .inactive-bookings time { color: var(--text-muted); font-variant-numeric: tabular-nums; text-decoration: line-through; }
   .eyebrow { margin: 0 0 0.2rem; color: var(--liturgic); font-size: 0.75rem; font-weight: 700; text-transform: uppercase; }
   .priest-select { max-width: 28rem; display: flex; align-items: end; gap: 0.75rem; }
   .editor-layout { display: grid; grid-template-columns: minmax(17rem, 0.8fr) minmax(0, 1.5fr); gap: 1.5rem; align-items: start; }
@@ -685,6 +725,7 @@ const notices: Record<string, string> = {
   @media (max-width: 560px) {
     .editor-heading { align-items: start; flex-direction: column; }
     .editor-heading .btn { align-self: stretch; }
+    .editor-heading-actions { align-self: stretch; flex-direction: column; }
     .priest-select { align-items: stretch; flex-direction: column; }
     .calendar-row { align-items: start; }
     .quick-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -709,6 +750,12 @@ const notices: Record<string, string> = {
 </style>
 
 <script>
+  for (const form of document.querySelectorAll<HTMLFormElement>('form.delete-session[data-confirm]')) {
+    form.addEventListener('submit', (event) => {
+      if (!window.confirm(form.dataset.confirm ?? 'Continuați?')) event.preventDefault();
+    });
+  }
+
   type DraftSelection = { day: string; start: number; end: number };
   type DragSelection = { pointerId: number; day: string; start: number; originY: number; moved: boolean };
 

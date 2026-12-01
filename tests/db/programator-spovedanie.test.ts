@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { PGlite } from '@electric-sql/pglite';
-import { asUser, createTestDatabase, createUser } from './harness';
+import { asUser, createTestDatabase, createUser, seal } from './harness';
 
 let db: PGlite;
 let developer: string;
@@ -350,5 +350,166 @@ describe('programator spovedanie', () => {
     );
     await as(anotherParishioner, 'select public.book_confession_seat($1, 2)', [nonconsecutiveDay]);
     expect(firstBooking.rows[0].book_confession_seat).toBeTruthy();
+  });
+
+  it('ștergerea sesiunii păstrează programarea ca inactivă, fără restricția intervalului minim', async () => {
+    const slot = await createSlot();
+    const booked = await as<{ id: string }>(parishioner, 'select public.book_confession_seat($1, 2) as id', [slot]);
+    const booking = booked.rows[0].id;
+
+    await as(priest, 'select public.delete_confession_slot($1)', [slot]);
+
+    const mine = await as<{ booking_id: string; starts_at: string; ends_at: string; active: boolean; priest_name: string }>(
+      parishioner,
+      'select booking_id, starts_at::text, ends_at::text, active, priest_name from public.confession_my_bookings()',
+    );
+    expect(mine.rows).toEqual([{
+      booking_id: booking,
+      starts_at: '2027-01-15 10:15:00',
+      ends_at: '2027-01-15 10:30:00',
+      active: false,
+      priest_name: 'Pr. Alexandru Gherasim',
+    }]);
+    const restricted = await as(parishioner,
+      'select * from public.confession_restricted_booking_days($1::date, $2::date)',
+      ['2027-01-11', '2027-01-19'],
+    );
+    expect(restricted.rows).toEqual([]);
+    const inactive = await as<{ booked_by: string; seat_number: number }>(priest,
+      'select booked_by, seat_number from public.confession_inactive_bookings($1, $2, $3)',
+      ['alexandru_gherasim', '2027-01-11', '2027-01-17'],
+    );
+    expect(inactive.rows).toEqual([{ booked_by: 'Enoriaș Test', seat_number: 2 }]);
+    await expect(as(delegate, 'select * from public.confession_inactive_bookings($1, $2, $3)', [
+      'alexandru_gherasim', '2027-01-11', '2027-01-17',
+    ])).rejects.toThrow(/Neautorizat/);
+
+    const replacement = await as<{ id: string }>(priest,
+      'select public.create_confession_slot($1, $2::timestamp, $3::timestamp, 1) as id',
+      ['alexandru_gherasim', '2027-01-16 10:00:00', '2027-01-16 10:30:00'],
+    );
+    await as(parishioner, 'select public.book_confession_seat($1, 1)', [replacement.rows[0].id]);
+
+    await expect(as(priest, 'select public.cancel_confession_booking($1)', [booking])).rejects.toThrow(/Neautorizat/);
+    await as(parishioner, 'select public.cancel_confession_booking($1)', [booking]);
+    const remaining = await as<{ active: boolean }>(parishioner, 'select active from public.confession_my_bookings()');
+    expect(remaining.rows).toEqual([{ active: true }]);
+  });
+
+  it('consemnează prezența, absența și înlocuirea pe locurile sesiunii de azi', async () => {
+    const { rows } = await db.query<{ id: string }>(
+      `insert into public.confession_slots (priest_key, starts_at, ends_at, seat_count, minutes_per_seat)
+       values ('alexandru_gherasim', (now() at time zone 'Europe/Bucharest')::date + time '06:00',
+         (now() at time zone 'Europe/Bucharest')::date + time '06:45', 3, 15)
+       returning id`,
+    );
+    const slot = rows[0].id;
+    await db.query('insert into public.confession_bookings (slot_id, profile_id, seat_number) values ($1, $2, 1)', [slot, parishioner]);
+    const delegateAccount = (await db.query<{ account_id: number }>(
+      'select account_id from public.profiles where id = $1', [delegate],
+    )).rows[0].account_id;
+    const seats = async () => (await as<{ seat_number: number; booked_by: string | null; status: string | null; attendee_name: string | null; attendee_external: boolean }>(
+      priest,
+      'select seat_number, booked_by, status, attendee_name, attendee_external from public.confession_session_seats($1, (now() at time zone \'Europe/Bucharest\')::date)',
+      ['alexandru_gherasim'],
+    )).rows;
+
+    await as(priest, 'select public.mark_confession_attendance($1, 1, $2)', [slot, 'absent']);
+    await expect(as(priest, 'select public.mark_confession_attendance($1, 2, $2)', [slot, 'prezent']))
+      .rejects.toThrow(/Locul este liber/);
+    await as(priest, 'select public.replace_confession_attendee($1, 2, $2, null)', [slot, delegateAccount]);
+    await as(priest, 'select public.replace_confession_attendee($1, 3, null, $2)', [slot, seal('Vizitator Extern')]);
+    await expect(as(priest, 'select public.replace_confession_attendee($1, 3, null, $2)', [slot, 'Nume în clar']))
+      .rejects.toThrow(/Nume invalid/);
+    await expect(as(parishioner, 'select public.mark_confession_attendance($1, 1, $2)', [slot, 'prezent']))
+      .rejects.toThrow(/Neautorizat/);
+
+    expect(await seats()).toEqual([
+      { seat_number: 1, booked_by: 'Enoriaș Test', status: 'absent', attendee_name: null, attendee_external: false },
+      { seat_number: 2, booked_by: null, status: 'prezent', attendee_name: 'Ajutor Test', attendee_external: false },
+      { seat_number: 3, booked_by: null, status: 'prezent', attendee_name: seal('Vizitator Extern'), attendee_external: true },
+    ]);
+
+    const exported = await as<{ data: { programari_spovedanie: { prezenta: string | null }[] } }>(
+      parishioner, 'select public.personal_data_export($1) as data', [parishioner],
+    );
+    expect(exported.rows[0].data.programari_spovedanie).toMatchObject([{ prezenta: 'absent' }]);
+
+    await as(priest, 'select public.replace_confession_attendee($1, 2, null, null)', [slot]);
+    await as(priest, 'select public.mark_confession_attendance($1, 1, null)', [slot]);
+    expect((await seats()).slice(0, 2)).toEqual([
+      { seat_number: 1, booked_by: 'Enoriaș Test', status: null, attendee_name: null, attendee_external: false },
+      { seat_number: 2, booked_by: null, status: null, attendee_name: null, attendee_external: false },
+    ]);
+
+    await expect(as(priest, 'select public.mark_confession_attendance($1, 1, $2)', [await createSlot(), 'prezent']))
+      .rejects.toThrow(/Loc invalid/);
+    const candidates = await as<{ profile_id: string; assigned: boolean }>(priest,
+      'select profile_id, assigned from public.confession_attendee_candidates($1)', ['alexandru_gherasim'],
+    );
+    expect(candidates.rows.find((row) => row.profile_id === parishioner)?.assigned).toBe(true);
+    await as(priest, 'select public.set_confession_delegate($1, $2, true)', ['alexandru_gherasim', delegate]);
+    await expect(as(delegate, 'select * from public.confession_attendee_candidates($1)', ['alexandru_gherasim']))
+      .rejects.toThrow(/Neautorizat/);
+  });
+
+  it('Spovedanie Live: anunțurile enoriașului, chemarea preotului și progresul fără nume', async () => {
+    const { rows } = await db.query<{ id: string }>(
+      `insert into public.confession_slots (priest_key, starts_at, ends_at, seat_count, minutes_per_seat)
+       select 'alexandru_gherasim', start_at, start_at + interval '240 minutes', 2, 120
+       from (select greatest(date_trunc('day', now() at time zone 'Europe/Bucharest'),
+         date_trunc('minute', now() at time zone 'Europe/Bucharest') - interval '1 minute') as start_at) t
+       returning id`,
+    );
+    const slot = rows[0].id;
+    const booking = (await db.query<{ id: string }>(
+      'insert into public.confession_bookings (slot_id, profile_id, seat_number) values ($1, $2, 1) returning id', [slot, parishioner],
+    )).rows[0].id;
+    const otherBooking = (await db.query<{ id: string }>(
+      'insert into public.confession_bookings (slot_id, profile_id, seat_number) values ($1, $2, 2) returning id', [slot, delegate],
+    )).rows[0].id;
+    const today = "(now() at time zone 'Europe/Bucharest')::date";
+
+    await as(parishioner, 'select public.send_confession_notice($1, $2, $3)', [booking, 'intarziere', 10]);
+    await expect(as(parishioner, 'select public.send_confession_notice($1, $2, null)', [booking, 'intarziere']))
+      .rejects.toThrow(/Notificare invalidă/);
+    await expect(as(delegate, 'select public.send_confession_notice($1, $2, null)', [otherBooking, 'sosire']))
+      .rejects.toThrow(/cel mult o oră/);
+    await expect(as(parishioner, 'select public.send_confession_notice($1, $2, null)', [otherBooking, 'absenta']))
+      .rejects.toThrow(/Neautorizat/);
+    await expect(as(parishioner, 'select public.call_confession_attendee($1, 1)', [slot])).rejects.toThrow(/Neautorizat/);
+
+    await as(priest, 'select public.call_confession_attendee($1, 1)', [slot]);
+    await as(priest, 'select public.call_confession_attendee($1, 1)', [slot]);
+    const calls = await db.query<{ count: number }>(
+      "select count(*)::integer as count from public.confession_notices where booking_id = $1 and kind = 'chemare'", [booking],
+    );
+    expect(calls.rows[0].count).toBe(1);
+
+    const live = async (actor: string) => (await as<{ seat_number: number; occupied: boolean; done: boolean; mine: boolean; my_booking_id: string | null; call_at: string | null; notice_kind: string | null }>(
+      actor,
+      `select seat_number, occupied, done, mine, my_booking_id, call_at, notice_kind from public.confession_live_seats($1, ${today})`,
+      ['alexandru_gherasim'],
+    )).rows;
+    const before = await live(parishioner);
+    expect(before[0]).toMatchObject({ mine: true, my_booking_id: booking, notice_kind: 'intarziere' });
+    expect(before[0].call_at).not.toBeNull();
+    expect(before[1]).toEqual({ seat_number: 2, occupied: true, done: false, mine: false, my_booking_id: null, call_at: null, notice_kind: null });
+
+    await as(parishioner, 'select public.mark_confession_notices_seen($1)', [booking]);
+    await as(priest, 'select public.mark_confession_attendance($1, 2, $2)', [slot, 'prezent']);
+    const after = await live(parishioner);
+    expect(after[0].call_at).toBeNull();
+    expect(after[1].done).toBe(true);
+
+    const priestView = async () => (await as<{ notice_kind: string; notice_delay: number; notice_seen: boolean; call_seen: boolean }>(
+      priest,
+      `select notice_kind, notice_delay, notice_seen, call_seen from public.confession_session_seats($1, ${today}) where seat_number = 1`,
+      ['alexandru_gherasim'],
+    )).rows[0];
+    expect(await priestView()).toEqual({ notice_kind: 'intarziere', notice_delay: 10, notice_seen: false, call_seen: true });
+    await as(priest, 'select public.mark_confession_notices_seen($1)', [booking]);
+    expect((await priestView()).notice_seen).toBe(true);
+    await expect(as(delegate, 'select public.mark_confession_notices_seen($1)', [booking])).rejects.toThrow(/Neautorizat/);
   });
 });

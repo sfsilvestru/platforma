@@ -2,6 +2,81 @@ import { describe, expect, it, vi } from 'vitest';
 import type { APIRoute } from 'astro';
 import { POST } from '../src/pages/api/spovedanie/gestionare';
 import { POST as reserve } from '../src/pages/api/spovedanie/rezervare';
+import { POST as session } from '../src/pages/api/spovedanie/sesiune';
+
+const SLOT = '11111111-1111-4111-8111-111111111111';
+
+function sessionContext(fields: Record<string, string>, accept: string, locals: Record<string, unknown>) {
+  const url = new URL('http://localhost:8787/api/spovedanie/sesiune');
+  const request = new Request(url, {
+    method: 'POST',
+    headers: { Origin: url.origin, Accept: accept, 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ preot: 'alexandru_gherasim', interval: SLOT, loc: '2', ...fields }),
+  });
+  return { request, url, locals } as unknown as Parameters<NonNullable<APIRoute>>[0];
+}
+
+describe('endpoint sesiune spovedanie', () => {
+  it('consemnează prezența și răspunde JSON', async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: null, error: null });
+    const response = await session?.(sessionContext({ actiune: 'absent' }, 'application/json', { supabase: { rpc } }));
+
+    expect(response?.status).toBe(200);
+    expect(await response?.json()).toEqual({ ok: true });
+    expect(rpc).toHaveBeenCalledWith('mark_confession_attendance', { p_slot: SLOT, p_seat: 2, p_status: 'absent' });
+  });
+
+  it('trimite chemarea preotului și anunțurile enoriașului', async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: null, error: null });
+    const booking = '22222222-2222-4222-8222-222222222222';
+
+    await session?.(sessionContext({ actiune: 'cheama' }, 'application/json', { supabase: { rpc } }));
+    expect(rpc).toHaveBeenLastCalledWith('call_confession_attendee', { p_slot: SLOT, p_seat: 2 });
+
+    const late = await session?.(sessionContext(
+      { actiune: 'anunta', programare: booking, tip: 'intarziere', minute: '15', interval: '', loc: '' }, 'text/html', { supabase: { rpc } },
+    ));
+    expect(late?.headers.get('Location')).toBe('http://localhost:8787/spovedanie/live?preot=alexandru_gherasim&stare=anuntat#programarea-mea');
+    expect(rpc).toHaveBeenLastCalledWith('send_confession_notice', { p_booking: booking, p_kind: 'intarziere', p_delay: 15 });
+
+    await session?.(sessionContext({ actiune: 'anunta', programare: booking, tip: 'sosire', minute: '15' }, 'application/json', { supabase: { rpc } }));
+    expect(rpc).toHaveBeenLastCalledWith('send_confession_notice', { p_booking: booking, p_kind: 'sosire', p_delay: null });
+
+    rpc.mockClear();
+    const badDelay = await session?.(sessionContext({ actiune: 'anunta', programare: booking, tip: 'intarziere', minute: '7' }, 'application/json', { supabase: { rpc } }));
+    expect(badDelay?.status).toBe(400);
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it('alege enoriașul din listă după ID și criptează numele extern', async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: null, error: null });
+    const seal = vi.fn().mockResolvedValue('pd1.aXY.Y2lwaGVy');
+    const locals = { supabase: { rpc }, personalData: { seal } };
+
+    const fromList = await session?.(sessionContext({ actiune: 'inlocuire', inlocuitor: 'Enoriaș Fictiv · ID 42' }, 'text/html', locals));
+    expect(fromList?.status).toBe(303);
+    expect(fromList?.headers.get('Location')).toBe(
+      `http://localhost:8787/spovedanie/live?preot=alexandru_gherasim&stare=salvat#loc-${SLOT}-2`,
+    );
+    expect(rpc).toHaveBeenLastCalledWith('replace_confession_attendee', { p_slot: SLOT, p_seat: 2, p_account: 42, p_name: null });
+
+    await session?.(sessionContext({ actiune: 'inlocuire', inlocuitor: '  Vizitator   Extern ' }, 'text/html', locals));
+    expect(seal).toHaveBeenCalledWith('display_name', 'Vizitator Extern');
+    expect(rpc).toHaveBeenLastCalledWith('replace_confession_attendee', {
+      p_slot: SLOT, p_seat: 2, p_account: null, p_name: 'pd1.aXY.Y2lwaGVy',
+    });
+  });
+
+  it('refuză acțiunile necunoscute și numele invalide fără a apela baza de date', async () => {
+    const rpc = vi.fn();
+    const unknown = await session?.(sessionContext({ actiune: 'toString' }, 'application/json', { supabase: { rpc } }));
+    const invalidName = await session?.(sessionContext({ actiune: 'inlocuire', inlocuitor: '12' }, 'application/json', { supabase: { rpc } }));
+
+    expect(unknown?.status).toBe(400);
+    expect(invalidName?.status).toBe(400);
+    expect(rpc).not.toHaveBeenCalled();
+  });
+});
 
 describe('endpoint gestionare spovedanie', () => {
   it('salvează intervalul minim de rezervare în politica preotului', async () => {

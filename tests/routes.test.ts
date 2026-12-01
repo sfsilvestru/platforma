@@ -16,6 +16,7 @@ describe('rute', () => {
     expect(sectionFor('/admin/developer/')?.requires).toBe('dezvoltator.panou');
     expect(sectionFor('/api/developer/functie')?.requires).toBe('dezvoltator.panou');
     expect(sectionFor('/spovedanie/gestionare')?.hidden).toBe(true);
+    expect(sectionFor('/spovedanie/live')).toMatchObject({ requires: 'spovedanie.programare', hidden: true });
     expect(sectionFor('/api/spovedanie/rezervare')?.requires).toBe('spovedanie.programare');
     expect(sectionFor('/profil')?.requires).toBe('spovedanie.programare');
     expect(sectionFor('/profil')?.hidden).toBe(true);

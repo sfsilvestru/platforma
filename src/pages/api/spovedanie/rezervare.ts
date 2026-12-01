@@ -45,7 +45,7 @@ export const POST: APIRoute = async ({ request, url, locals }) => {
       p_slot: slot,
       p_seat_number: seat,
     });
-  } else if (action === 'anulare') {
+  } else if (action === 'anulare' || action === 'stergere') {
     const booking = value(form, 'programare');
     if (!isUuid(booking)) return jsonResponse({ error: 'Datele introduse nu sunt valide.' }, 400);
     result = await locals.supabase.rpc('cancel_confession_booking', { p_booking: booking });
@@ -67,7 +67,7 @@ export const POST: APIRoute = async ({ request, url, locals }) => {
     return rpcErrorResponse(result.error);
   }
   if (request.headers.get('Accept')?.includes('application/json')) {
-    return jsonResponse({ ok: true, message: action === 'anulare' ? 'Programarea a fost anulată.' : 'Locul a fost rezervat.' });
+    return jsonResponse({ ok: true, message: action === 'rezervare' || action === 'rezervare-interval' ? 'Locul a fost rezervat.' : 'Programarea a fost anulată.' });
   }
-  return back(url, priest, date, action === 'anulare' ? 'anulare' : 'rezervare');
+  return back(url, priest, date, action === 'stergere' ? 'stearsa' : action === 'anulare' ? 'anulare' : 'rezervare');
 };
