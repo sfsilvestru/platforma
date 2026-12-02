@@ -1,5 +1,6 @@
 import type { APIRoute } from 'astro';
 import { jsonResponse } from '../../../lib/http';
+import { revealRows } from '../../../lib/personal-data/cipher';
 
 const PRIEST_KEYS = new Set(['alexandru_gherasim', 'adrian_argintariu', 'cristian_galeriu']);
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -15,6 +16,7 @@ interface CalendarRow {
   seat_number: number | null;
   occupied: boolean | null;
   booking_id: string | null;
+  booked_by: string | null;
 }
 
 function validDate(value: string | null): value is string {
@@ -56,10 +58,15 @@ export const GET: APIRoute = async ({ url, locals }) => {
     endsAt: string;
     occupied: boolean;
     myBookingId: string | null;
+    bookedBy?: string | null;
   }[] = [];
   const blocks: { id: string; startsAt: string; endsAt: string; label: string | null }[] = [];
+  // Numele sunt returnate de baza de date doar gestionarilor programului.
+  const rows = canManage
+    ? await revealRows(locals.personalData, (calendarResult.data ?? []) as CalendarRow[], 'booked_by', 'display_name')
+    : (calendarResult.data ?? []) as CalendarRow[];
 
-  for (const row of (calendarResult.data ?? []) as CalendarRow[]) {
+  for (const row of rows) {
     if (row.item_type === 'block') {
       blocks.push({ id: row.item_id, startsAt: row.starts_at, endsAt: row.ends_at, label: row.label });
       continue;
@@ -75,6 +82,7 @@ export const GET: APIRoute = async ({ url, locals }) => {
       endsAt: addMinutes(startsAt, minutes),
       occupied: Boolean(row.occupied),
       myBookingId: !canManage ? row.booking_id : null,
+      ...(canManage ? { bookedBy: row.booked_by } : {}),
     });
   }
 

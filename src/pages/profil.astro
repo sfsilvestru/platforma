@@ -71,7 +71,7 @@ const priests = (optionsResult.data ?? []) as { priest_key: string; display_name
 const assignment = ((assignmentResult.data ?? []) as {
   assigned_priest_key: string | null;
   assigned_priest_name: string | null;
-  minimum_booking_interval_days: number;
+  minimum_booking_interval_days: number | null;
   upcoming_other_bookings: number;
 }[])[0];
 const feedback = Astro.url.searchParams.get('stare');

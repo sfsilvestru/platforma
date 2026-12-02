@@ -1,0 +1,1260 @@
+---
+import { dayName, formatGridMinute, plusDays, type GridCell } from '../../lib/confession/calendar';
+
+export interface EditorDay {
+  date: string;
+  label: string;
+  sessionCount: number;
+  headerSeats: number;
+  headerMinutes: number;
+  initialSessionId: string;
+  headerLocked: boolean;
+  headerHintHidden: boolean;
+}
+
+interface Props {
+  priestKey: string;
+  startDate: string;
+  endDate: string;
+  today: string;
+  editing: boolean;
+  editStartedAt: string | null;
+  editStartedBy: string | null;
+  unpublished: number;
+  changedProfiles: number;
+  unannounced: number;
+  queued: number;
+  autoSend: boolean;
+  days: EditorDay[];
+  grid: GridCell[][];
+  gridStart: number;
+  gridEnd: number;
+  startHour: number;
+  endHour: number;
+  /** Parametrii de afișare adăugați la linkurile de navigare (`&ora_de_la=…`). */
+  viewQuery: string;
+  monthParam: string | null;
+  cancelledBookings: { booking_id: string; starts_at: string; ends_at: string; booked_by: string | null }[];
+  candidates: { display_name: string | null; account_id: number }[];
+  calendarError: boolean;
+}
+
+const {
+  priestKey, startDate, endDate, today, editing, editStartedAt, editStartedBy, unpublished, changedProfiles,
+  unannounced, queued, autoSend, days, grid, gridStart, gridEnd, startHour, endHour, viewQuery, monthParam,
+  cancelledBookings, candidates, calendarError,
+} = Astro.props;
+
+const GRID_STEP = 5;
+const rows = Array.from({ length: (gridEnd - gridStart) / GRID_STEP }, (_, index) => {
+  const minute = gridStart + index * GRID_STEP;
+  return { index, minute, minuteOfHour: minute % 60, nextDay: minute >= 24 * 60 };
+});
+const steps = [5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60];
+const startedAt = editStartedAt
+  ? new Intl.DateTimeFormat('ro-RO', { timeZone: 'Europe/Bucharest', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })
+    .format(new Date(editStartedAt))
+  : null;
+const mobileDefault = days.find((day) => day.date === today)?.date ?? startDate;
+const hourLabel = (hour: number) => `${String(hour % 24).padStart(2, '0')}:00${hour >= 24 ? ' (+1)' : ''}`;
+---
+
+<section
+  class:list={['week', { 'is-editing': editing }]}
+  aria-labelledby="week-title"
+  data-calendar
+  data-editing={String(editing)}
+  data-grid-start={gridStart}
+  data-grid-end={gridEnd}
+  data-priest={priestKey}
+  data-week-start={startDate}
+  data-auto-send={String(autoSend)}
+>
+  <div class="week-heading">
+    <div>
+      <p class="eyebrow">Calendar săptămânal{editing && <span class="editing-pill">În editare</span>}</p>
+      <h2 id="week-title">{dayName(startDate)} – {dayName(endDate)}</h2>
+    </div>
+    <div class="week-tools">
+      <a class="btn" href={`?preot=${priestKey}&de_la=${plusDays(startDate, -7)}${viewQuery}`} aria-label="Săptămâna precedentă">←</a>
+      <a class="btn" href={`?preot=${priestKey}&de_la=${plusDays(startDate, 7)}${viewQuery}`} aria-label="Săptămâna următoare">→</a>
+      <button class="btn" type="button" data-expand-calendar aria-pressed="false">Vedere extinsă</button>
+      {editing ? (
+        <button class="btn btn-primary confirm-edit" type="button" data-open-confirm>Confirmă modificările</button>
+      ) : (
+        <form class="inline-form" method="post" action="/api/spovedanie/gestionare">
+          <input type="hidden" name="actiune" value="editare-start" />
+          <input type="hidden" name="preot" value={priestKey} />
+          <input type="hidden" name="de_la" value={startDate} />
+          <button class="btn btn-primary" type="submit">Activează editarea</button>
+        </form>
+      )}
+    </div>
+  </div>
+
+  {editing && (
+    <div class="edit-banner" role="status">
+      <strong>Mod editare activ</strong>
+      <span>
+        {startedAt && <>Început pe {startedAt}{editStartedBy ? `, de ${editStartedBy}` : ''}. </>}
+        Locurile ocupate sau eliberate se actualizează imediat pentru enoriași (fără nume); sesiunile noi și notificările
+        către enoriași așteaptă confirmarea. Puteți întrerupe lucrul și continua oricând de unde ați rămas.
+      </span>
+      <span class="edit-counts">{unpublished} sesiuni nepublicate · {changedProfiles} enoriași cu programări modificate</span>
+    </div>
+  )}
+
+  {!editing && unannounced > 0 && (
+    <form class="notify-banner" method="post" action="/api/spovedanie/gestionare">
+      <input type="hidden" name="actiune" value="anunta-locuri" />
+      <input type="hidden" name="preot" value={priestKey} />
+      <input type="hidden" name="de_la" value={startDate} />
+      <p>{unannounced === 1 ? 'O sesiune publicată nu a fost anunțată' : `${unannounced} sesiuni publicate nu au fost anunțate`} enoriașilor asignați.</p>
+      <button class="btn btn-primary" type="submit">Trimite notificarea de locuri noi</button>
+    </form>
+  )}
+
+  {queued > 0 && (
+    <section class="notify-banner" data-notification-queue aria-live="polite">
+      <p data-queue-status>{queued === 1 ? 'O notificare prin e-mail este' : `${queued} notificări prin e-mail sunt`} în așteptare.</p>
+      <button class="btn" type="button" data-send-queue>Trimite notificările</button>
+    </section>
+  )}
+
+  {calendarError && <p class="alert alert-error" role="alert">Calendarul nu a putut fi încărcat.</p>}
+
+  {cancelledBookings.length > 0 && (
+    <section class="inactive-bookings" aria-labelledby="inactive-bookings-title">
+      <h3 id="inactive-bookings-title">Programări anulate</h3>
+      <p class="muted">Din sesiuni șterse sau anulate de preot. Nu mai ocupă locuri; enoriașul le vede ca inactive și le poate șterge.</p>
+      <ul>
+        {cancelledBookings.map((booking) => (
+          <li>
+            <time datetime={booking.starts_at.replace(' ', 'T')}>{dayName(booking.starts_at)}, {booking.starts_at.slice(11, 16)}–{booking.ends_at.slice(11, 16)}</time>
+            <span>{booking.booked_by}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )}
+
+  <div class="calendar-toolbar">
+    <form class="grid-range" method="get" data-grid-range>
+      <input type="hidden" name="preot" value={priestKey} />
+      <input type="hidden" name="de_la" value={startDate} />
+      {monthParam && <input type="hidden" name="luna" value={monthParam} />}
+      <label><span>De la</span>
+        <select class="input" name="ora_de_la">
+          {Array.from({ length: 13 }, (_, hour) => <option value={hour} selected={hour === startHour}>{hourLabel(hour)}</option>)}
+        </select>
+      </label>
+      <label><span>Până la</span>
+        <select class="input" name="ora_pana">
+          {Array.from({ length: 17 }, (_, index) => index + 14).map((hour) => <option value={hour} selected={hour === endHour}>{hourLabel(hour)}</option>)}
+        </select>
+      </label>
+      <button class="btn" type="submit" data-grid-range-submit>Aplică</button>
+    </form>
+    <p class="selection-status" data-selection-status aria-live="polite">
+      {editing ? 'Trageți pe orar pentru a selecta un interval (pe telefon: țineți apăsat, apoi trageți).' : 'Mod vizualizare. Activați editarea pentru a modifica programul.'}
+    </p>
+  </div>
+
+  <nav class="mobile-day-picker" aria-label="Alegeți ziua">
+    {days.map((day) => (
+      <button class="mobile-day-button" type="button" data-mobile-day={day.date} aria-pressed={day.date === mobileDefault}>
+        <span>{day.label.split(' ')[0].slice(0, 2)}</span><strong>{day.date.slice(-2)}</strong>
+      </button>
+    ))}
+  </nav>
+
+  <div class="calendar-scroll" data-calendar-scroll data-scroll-restoration="editor-calendar">
+    <table class="calendar-table">
+      <thead>
+        <tr>
+          <th class="time-corner" scope="col">Ora</th>
+          {days.map((day) => (
+            <th class="day-column-heading" scope="col" data-day={day.date} data-day-label={day.label}>
+              <div><strong>{day.label.split(' ')[0]}</strong><time datetime={day.date}>{day.date.slice(8, 10)}.{day.date.slice(5, 7)}</time></div>
+              {editing && (
+                <>
+                  <div class="session-config" data-day-config={day.date} data-session-count={day.sessionCount} data-initial-session={day.initialSessionId}>
+                    <div class="session-config-fields">
+                      <label><span>Locuri</span><input class="input" type="number" min="1" max="50" value={day.headerSeats} data-day-seats={day.date} disabled={day.headerLocked} /></label>
+                      <label><span>Min/loc</span><input class="input" type="number" min="5" max="720" step="5" value={day.headerMinutes} data-day-minutes={day.date} disabled={day.headerLocked} /></label>
+                    </div>
+                    <button class="apply-day-settings" type="button" data-apply-day-settings={day.date} hidden={!day.initialSessionId}>Salvează</button>
+                    <p class="session-config-hint" data-session-config-hint={day.date} hidden={day.headerHintHidden}>Selectați o sesiune din orar.</p>
+                  </div>
+                  <label class="day-step"><span>Pas</span>
+                    <select class="input" data-step-for={day.date} aria-label={`Pas de selectare ${day.label}`}>
+                      {steps.map((step) => <option value={step} selected={step === 15}>{step}′</option>)}
+                    </select>
+                  </label>
+                  <form method="post" action="/api/spovedanie/gestionare" hidden data-session-settings-form={day.date}>
+                    <input type="hidden" name="actiune" value="setari-sesiune" />
+                    <input type="hidden" name="preot" value={priestKey} />
+                    <input type="hidden" name="de_la" value={startDate} />
+                    <input type="hidden" name="interval" data-settings-session-id />
+                    <input type="hidden" name="locuri" data-settings-seats />
+                    <input type="hidden" name="minute_loc" data-settings-minutes />
+                  </form>
+                </>
+              )}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((row) => (
+          <tr class:list={{ 'hour-line': row.minuteOfHour === 0, 'quarter-line': row.minuteOfHour % 15 === 0, 'next-day': row.nextDay, 'midnight-line': row.minute === 24 * 60 }}>
+            <th class="time-axis" scope="row">
+              {row.minuteOfHour === 0 && <>{formatGridMinute(row.minute).slice(0, 5)}{row.nextDay && <small>+1</small>}</>}
+            </th>
+            {days.map((day, dayIndex) => {
+              const cell = grid[dayIndex][row.index];
+              if (cell.kind === 'covered') return null;
+              if (cell.kind === 'event') {
+                const event = cell.event;
+                if (event.type === 'block') {
+                  return (
+                    <td class="event-cell block-cell" data-day={day.date} rowspan={cell.rowSpan}>
+                      <article class="timeline-block">
+                        <time>{event.starts_at.slice(11, 16)}–{event.ends_at.slice(11, 16)}</time>
+                        <strong>{event.label}</strong>
+                      </article>
+                    </td>
+                  );
+                }
+                const duration = Math.round((Date.parse(`${event.ends_at.replace(' ', 'T')}Z`) - Date.parse(`${event.starts_at.replace(' ', 'T')}Z`)) / 60_000);
+                return (
+                  <td class:list={['event-cell', 'slot-cell', { unpublished: !event.published }]} data-day={day.date} data-session-id={event.id} rowspan={cell.rowSpan}>
+                    <article class:list={['timeline-session', { 'is-selected': day.initialSessionId === event.id }]} data-session-details={event.id}>
+                      <button
+                        class="timeline-session-select"
+                        type="button"
+                        data-select-session={event.id}
+                        data-session-day={day.date}
+                        data-session-seat-count={event.seat_count}
+                        data-session-minutes={event.minutes_per_seat}
+                        data-session-duration={duration}
+                        data-session-start={event.starts_at.slice(11, 16)}
+                        data-session-end={event.ends_at.slice(11, 16)}
+                        aria-pressed={day.initialSessionId === event.id}
+                      >
+                        <time>{event.starts_at.slice(11, 16)}–{event.ends_at.slice(11, 16)}</time>
+                        <span>{event.bookedCount}/{event.seat_count} · {event.minutes_per_seat}′</span>
+                      </button>
+                      {!event.published && <span class="draft-badge">Nepublicată</span>}
+                      <ol class="seat-list">
+                        {event.seats.map((seat) => (
+                          <li>
+                            <button
+                              class:list={['seat-button', { booked: Boolean(seat.bookingId) }]}
+                              type="button"
+                              data-seat-slot={event.id}
+                              data-seat-number={seat.seat}
+                              data-seat-time={`${seat.startsAt.slice(11, 16)}–${seat.endsAt.slice(11, 16)}`}
+                              data-seat-day={day.label}
+                              data-seat-name={seat.name ?? ''}
+                              data-seat-booking={seat.bookingId ?? ''}
+                              aria-label={`Locul ${seat.seat}, ${seat.startsAt.slice(11, 16)}: ${seat.name ?? 'liber'}`}
+                            >
+                              <span class="seat-time">{seat.startsAt.slice(11, 16)}</span>
+                              <span class="seat-name">{seat.name ?? 'Liber'}</span>
+                            </button>
+                          </li>
+                        ))}
+                      </ol>
+                      {editing && (
+                        <form
+                          class="delete-session"
+                          method="post"
+                          action="/api/spovedanie/gestionare"
+                          data-confirm={event.bookedCount > 0 ? `Sesiunea are ${event.bookedCount} programări. Enoriașii le vor vedea anulate și vor fi notificați la confirmarea modificărilor. Ștergeți sesiunea?` : undefined}
+                        >
+                          <input type="hidden" name="actiune" value="sterge" />
+                          <input type="hidden" name="preot" value={priestKey} />
+                          <input type="hidden" name="de_la" value={startDate} />
+                          <input type="hidden" name="interval" value={event.id} />
+                          <button class="text-action" type="submit">Șterge sesiunea</button>
+                        </form>
+                      )}
+                    </article>
+                  </td>
+                );
+              }
+              return (
+                <td class="select-cell" data-day={day.date}>
+                  <button
+                    class="time-cell"
+                    type="button"
+                    data-select-day={day.date}
+                    data-select-minute={cell.minute}
+                    disabled={!editing}
+                    aria-label={`Selectează interval începând cu ${formatGridMinute(cell.minute)}`}
+                  ></button>
+                </td>
+              );
+            })}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  </div>
+
+  {editing && (
+    <>
+      <section class="selection-panel" data-selection-panel hidden aria-live="polite">
+        <p data-selection-label></p>
+        <div>
+          <button class="btn btn-primary" type="button" data-create-selection>Creează sesiunea</button>
+          <button class="btn" type="button" data-cancel-selection>Renunță</button>
+        </div>
+      </section>
+      <form method="post" action="/api/spovedanie/gestionare" hidden data-selection-form>
+        <input type="hidden" name="actiune" value="interval" />
+        <input type="hidden" name="preot" value={priestKey} />
+        <input type="hidden" name="de_la" value={startDate} />
+        <input type="hidden" name="incepe" data-selection-start />
+        <input type="hidden" name="se_incheie" data-selection-end />
+        <input type="hidden" name="locuri" data-selection-seats />
+        <input type="hidden" name="minute_loc" data-selection-minutes />
+      </form>
+
+      <details class="secondary-settings bulk-options">
+        <summary>Generare recurentă</summary>
+        <form class="repeat-builder" method="post" action="/api/spovedanie/gestionare">
+          <div class="builder-heading">
+            <div><p class="eyebrow">Creare automată</p><h3>Repetă sesiunea</h3></div>
+            <button class="btn btn-primary" type="submit">Generează program</button>
+          </div>
+          <input type="hidden" name="actiune" value="repetare" />
+          <input type="hidden" name="preot" value={priestKey} />
+          <input type="hidden" name="de_la" value={startDate} />
+          <div class="repeat-fields">
+            <label class="field"><span>De la</span><input class="input" type="date" name="incepand" value={startDate} required /></label>
+            <label class="field"><span>Până la</span><input class="input" type="date" name="pana" value={endDate} required /></label>
+            <label class="field"><span>Începe</span><input class="input" type="time" name="ora_inceput" required /></label>
+            <label class="field"><span>Se încheie</span><input class="input" type="time" name="ora_final" required /></label>
+            <label class="field"><span>Locuri / sesiune</span><input class="input" type="number" name="locuri" min="1" max="50" required /></label>
+          </div>
+          <fieldset class="weekdays">
+            <legend>Zile</legend>
+            <div class="weekday-options">
+              {['Luni', 'Marți', 'Miercuri', 'Joi', 'Vineri', 'Sâmbătă', 'Duminică'].map((label, index) => (
+                <label class="weekday-option"><input type="checkbox" name="zile" value={index + 1} /><span>{label}</span></label>
+              ))}
+            </div>
+          </fieldset>
+        </form>
+      </details>
+
+      <dialog class="editor-dialog" data-day-options-dialog>
+        <form method="dialog" class="dialog-content">
+          <p class="eyebrow">Setări zi</p>
+          <h2 data-dialog-day-label>Detalii interval</h2>
+          <label class="field"><span>Rezoluția selecției</span><select class="input" data-dialog-step>{steps.map((step) => <option value={step}>{step} minute</option>)}</select></label>
+          <label class="field"><span>Locuri</span><input class="input" type="number" min="1" max="50" value="8" data-dialog-seats /></label>
+          <label class="field"><span>Minute / loc</span><input class="input" type="number" min="5" max="720" step="5" value="15" data-dialog-minutes /></label>
+          <div class="dialog-actions"><button class="btn btn-primary" value="save">Aplică</button><button class="btn" value="cancel">Închide</button></div>
+        </form>
+      </dialog>
+
+      <dialog class="editor-dialog" data-confirm-dialog aria-labelledby="confirm-title">
+        <form class="dialog-content" method="post" action="/api/spovedanie/gestionare">
+          <input type="hidden" name="actiune" value="editare-confirma" />
+          <input type="hidden" name="preot" value={priestKey} />
+          <input type="hidden" name="de_la" value={startDate} />
+          <p class="eyebrow">Încheierea editării</p>
+          <h2 id="confirm-title">Confirmați modificările?</h2>
+          <ul class="confirm-summary">
+            <li>{unpublished === 1 ? 'O sesiune nouă va fi publicată.' : `${unpublished} sesiuni noi vor fi publicate.`}</li>
+            <li>{changedProfiles === 1 ? 'Un enoriaș cu programări modificate' : `${changedProfiles} enoriași cu programări modificate`} {changedProfiles === 1 ? 'va primi' : 'vor primi'} o singură notificare prin e-mail (anulare, programare nouă sau oră schimbată).</li>
+          </ul>
+          {unpublished > 0 && (
+            <fieldset class="notify-choice">
+              <legend>Anunțați enoriașii asignați despre locurile noi?</legend>
+              <label><input type="radio" name="notifica_locuri" value="1" checked /> <span>Da, trimite notificarea acum</span></label>
+              <label><input type="radio" name="notifica_locuri" value="0" /> <span>Nu acum (butonul de trimitere rămâne disponibil)</span></label>
+            </fieldset>
+          )}
+          <div class="dialog-actions">
+            <button class="btn btn-primary" type="submit">Confirmă și publică</button>
+            <button class="btn" type="button" data-close-dialog>Continuă editarea</button>
+          </div>
+        </form>
+      </dialog>
+    </>
+  )}
+
+  <dialog class="editor-dialog" data-seat-dialog aria-labelledby="seat-dialog-title">
+    <div class="dialog-content">
+      <p class="eyebrow">Loc programat</p>
+      <h2 id="seat-dialog-title" data-seat-dialog-title>Loc</h2>
+      <p class="seat-dialog-person" data-seat-dialog-person></p>
+      {editing ? (
+        <>
+          <form method="post" action="/api/spovedanie/gestionare" data-seat-cancel-form>
+            <input type="hidden" name="actiune" value="anulare-programare" />
+            <input type="hidden" name="preot" value={priestKey} />
+            <input type="hidden" name="de_la" value={startDate} />
+            <input type="hidden" name="programare" data-seat-cancel-booking />
+            <button class="btn btn-danger" type="submit">Anulează programarea</button>
+          </form>
+          <form class="assign-form" method="post" action="/api/spovedanie/gestionare">
+            <input type="hidden" name="actiune" value="programeaza" />
+            <input type="hidden" name="preot" value={priestKey} />
+            <input type="hidden" name="de_la" value={startDate} />
+            <input type="hidden" name="interval" data-seat-assign-slot />
+            <input type="hidden" name="loc" data-seat-assign-number />
+            <label class="field">
+              <span data-seat-assign-label>Programează un enoriaș</span>
+              <input class="input" name="enorias" list="enoriasi-programare" autocomplete="off" required placeholder={candidates.length > 0 ? 'Nume · ID sau ID-ul contului' : 'ID-ul contului'} />
+            </label>
+            <button class="btn btn-primary" type="submit">Salvează pe loc</button>
+            <p class="muted form-note">Enoriașul trebuie să vă aibă duhovnic sau să nu fi ales încă unul; intervalul minim nu se aplică.</p>
+          </form>
+        </>
+      ) : (
+        <p class="muted">Activați editarea pentru a anula programarea sau pentru a pune alt enoriaș pe acest loc.</p>
+      )}
+      <div class="dialog-actions"><button class="btn" type="button" data-close-dialog>Închide</button></div>
+    </div>
+  </dialog>
+  {editing && candidates.length > 0 && (
+    <datalist id="enoriasi-programare">
+      {candidates.map((candidate) => <option value={`${candidate.display_name ?? 'Enoriaș'} · ID ${candidate.account_id}`} />)}
+    </datalist>
+  )}
+</section>
+
+<style>
+  .week { display: grid; gap: 0.8rem; min-width: 0; padding: 0.75rem; border: 1px solid var(--border); border-radius: 0.5rem; background: var(--bg); --row-h: 7px; }
+  .week.is-editing { border: 2px solid var(--accent); background: color-mix(in srgb, var(--accent) 5%, var(--bg)); }
+  .week.is-expanded { position: fixed; inset: 0; z-index: 70; overflow: auto; border-radius: 0; --row-h: 5px; }
+  :global(html.calendar-expanded) { overflow: hidden; }
+  .eyebrow { margin: 0 0 0.2rem; color: var(--liturgic); font-size: 0.75rem; font-weight: 700; text-transform: uppercase; }
+  .editing-pill { display: inline-block; margin-left: 0.5rem; padding: 0.05rem 0.45rem; border-radius: 1rem; background: var(--accent); color: var(--bg); font-size: 0.68rem; letter-spacing: 0.02em; }
+  .week-heading { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; padding-bottom: 0.6rem; border-bottom: 1px solid var(--border); }
+  .week-heading h2 { margin: 0; font-size: 1rem; }
+  .week-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
+  .week-tools > .btn[aria-label] { min-width: 2.75rem; padding-inline: 0.65rem; }
+  .inline-form { margin: 0; }
+  .confirm-edit { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent); }
+  .edit-banner { display: grid; gap: 0.2rem; padding: 0.6rem 0.8rem; border-left: 4px solid var(--accent); border-radius: 0.35rem; background: var(--surface-2); font-size: 0.85rem; }
+  .edit-counts { color: var(--text-muted); font-variant-numeric: tabular-nums; }
+  .notify-banner { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem 1rem; margin: 0; padding: 0.6rem 0.8rem; border: 1px solid var(--accent); border-radius: 0.35rem; background: var(--surface); font-size: 0.88rem; }
+  .notify-banner p { margin: 0; }
+  .inactive-bookings { padding: 0.6rem 0.8rem; border: 1px dashed var(--border); border-radius: 0.4rem; background: color-mix(in srgb, var(--text-muted) 7%, var(--surface)); }
+  .inactive-bookings h3 { margin: 0; font-size: 0.95rem; }
+  .inactive-bookings p { margin: 0.15rem 0 0.4rem; font-size: 0.8rem; }
+  .inactive-bookings ul { margin: 0; padding: 0; display: grid; gap: 0.25rem; list-style: none; font-size: 0.85rem; }
+  .inactive-bookings li { display: flex; flex-wrap: wrap; gap: 0.2rem 0.75rem; }
+  .inactive-bookings time { color: var(--text-muted); font-variant-numeric: tabular-nums; text-decoration: line-through; }
+  .calendar-toolbar { display: flex; align-items: end; justify-content: space-between; gap: 0.5rem 1rem; flex-wrap: wrap; }
+  .grid-range { display: flex; align-items: end; gap: 0.5rem; margin: 0; }
+  .grid-range label { display: grid; gap: 0.15rem; color: var(--text-muted); font-size: 0.75rem; }
+  .grid-range .input { min-height: 2.2rem; padding-block: 0.2rem; font-size: 0.85rem; }
+  .selection-status { flex: 1 1 18rem; min-height: 1.4rem; margin: 0; color: var(--text-muted); font-size: 0.85rem; text-align: right; }
+  .mobile-day-picker { display: none; }
+  .calendar-scroll { max-height: min(68vh, 52rem); min-height: 24rem; overflow: auto; overscroll-behavior: contain; border: 1px solid var(--border); border-radius: 0.4rem; background: var(--surface); }
+  .is-editing .calendar-scroll { border-color: var(--accent); }
+  .is-expanded .calendar-scroll { max-height: calc(100vh - 9rem); max-height: calc(100dvh - 9rem); }
+  .calendar-scroll.is-selecting { overflow: hidden; }
+  .calendar-table { width: 100%; min-width: 980px; table-layout: fixed; border-collapse: separate; border-spacing: 0; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  .calendar-table th, .calendar-table td { padding: 0; }
+  .calendar-table thead { position: sticky; top: 0; z-index: 4; }
+  .time-corner { position: sticky; left: 0; z-index: 6; width: 3.6rem; padding: 0.4rem !important; background: var(--surface-2); color: var(--text-muted); font-size: 0.7rem; text-align: right; }
+  .day-column-heading { min-width: 7rem; padding: 0.4rem !important; background: var(--surface-2); border-left: 1px solid var(--border); text-align: left; vertical-align: top; }
+  .day-column-heading > div { display: flex; align-items: baseline; justify-content: space-between; gap: 0.25rem; }
+  .day-column-heading strong { font-size: 0.8rem; text-transform: capitalize; }
+  .day-column-heading time { color: var(--text-muted); font-size: 0.72rem; }
+  .session-config { display: grid; gap: 0.2rem; margin-top: 0.3rem; }
+  .session-config-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.3rem; }
+  .session-config-fields label { min-width: 0; display: grid; gap: 0.1rem; color: var(--text-muted); font-size: 0.62rem; }
+  .session-config-fields .input { width: 100%; min-width: 0; min-height: 1.65rem; padding: 0.1rem 0.25rem; font-size: 0.72rem; }
+  .session-config-fields .input:disabled { opacity: 0.45; }
+  .session-config-hint { margin: 0; color: var(--text-muted); font-size: 0.58rem; line-height: 1.15; }
+  .apply-day-settings { justify-self: start; padding: 0.15rem 0.35rem; border: 0; background: transparent; color: var(--accent-strong); font: inherit; font-size: 0.65rem; cursor: pointer; }
+  .apply-day-settings[hidden], .session-config-hint[hidden] { display: none; }
+  .session-config.has-ambiguous-sessions .session-config-fields { opacity: 0.55; }
+  .day-step { display: flex; align-items: center; gap: 0.25rem; margin-top: 0.3rem; color: var(--text-muted); font-size: 0.68rem; }
+  .day-step .input { min-height: 1.8rem; padding: 0.15rem 0.25rem; font-size: 0.72rem; }
+  .calendar-table tbody tr { height: var(--row-h); }
+  .time-axis { position: sticky; left: 0; z-index: 2; width: 3.6rem; height: var(--row-h); padding: 0 0.35rem 0 0 !important; border-right: 1px solid var(--border); background: var(--surface); color: var(--text-muted); font-size: 0.65rem; font-weight: 500; line-height: 1; text-align: right; vertical-align: top; white-space: nowrap; }
+  .time-axis small { margin-left: 0.1rem; color: var(--liturgic); font-size: 0.55rem; }
+  .hour-line .time-axis { color: var(--text); font-weight: 700; }
+  .next-day .time-axis, .next-day .select-cell { background: color-mix(in srgb, var(--text-muted) 8%, var(--surface)); }
+  .midnight-line .select-cell, .midnight-line .time-axis { border-top: 2px dashed var(--liturgic) !important; }
+  .select-cell { height: var(--row-h); padding: 0 !important; border-left: 1px solid var(--border); border-bottom: 1px solid color-mix(in srgb, var(--border) 45%, transparent); }
+  .hour-line .select-cell { border-top: 1px solid var(--border); }
+  .quarter-line .select-cell { border-bottom-color: color-mix(in srgb, var(--border) 70%, transparent); }
+  .time-cell { position: relative; z-index: 1; display: block; width: 100%; height: var(--row-h); min-height: var(--row-h); padding: 0; border: 0; background: transparent; cursor: crosshair; touch-action: pan-x pan-y; }
+  .time-cell:disabled { cursor: default; }
+  .time-cell:not(:disabled):hover { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+  .time-cell.selection-preview { background: color-mix(in srgb, var(--accent) 28%, transparent); }
+  .time-cell.selection-start { background: var(--accent); }
+  .time-cell.press-pending { background: color-mix(in srgb, var(--accent) 14%, transparent); transition: background-color 380ms ease-in; }
+  .time-cell[data-preview]::after { position: absolute; top: 50%; left: 50%; z-index: 10; width: max-content; max-width: 12rem; padding: 0.25rem 0.45rem; transform: translate(-50%, -50%); border: 1px solid var(--accent); border-radius: 0.25rem; background: var(--surface); color: var(--text); content: attr(data-preview); font-size: 0.72rem; font-weight: 700; line-height: 1.2; pointer-events: none; white-space: nowrap; }
+  .time-cell[data-preview][data-pointer-side='left']::after { right: 0.2rem; left: auto; transform: translateY(-50%); }
+  .time-cell[data-preview][data-pointer-side='right']::after { right: auto; left: 0.2rem; transform: translateY(-50%); }
+  .event-cell { position: relative; height: 1px; padding: 0 !important; border-left: 1px solid var(--border); vertical-align: top; }
+  .slot-cell { background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
+  .slot-cell.unpublished { background: repeating-linear-gradient(45deg, color-mix(in srgb, var(--accent) 10%, var(--surface)), color-mix(in srgb, var(--accent) 10%, var(--surface)) 6px, color-mix(in srgb, var(--accent) 20%, var(--surface)) 6px, color-mix(in srgb, var(--accent) 20%, var(--surface)) 12px); }
+  .block-cell { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--text-muted) 13%, var(--surface)), color-mix(in srgb, var(--text-muted) 13%, var(--surface)) 5px, color-mix(in srgb, var(--text-muted) 20%, var(--surface)) 5px, color-mix(in srgb, var(--text-muted) 20%, var(--surface)) 10px); }
+  .timeline-session, .timeline-block { position: absolute; inset: 0; min-width: 0; padding: 0.15rem 0.3rem; overflow: auto; font-size: 0.68rem; line-height: 1.2; }
+  .timeline-session { display: flex; flex-direction: column; gap: 0.1rem; border-left: 2px solid var(--accent); overscroll-behavior: contain; }
+  .timeline-session.is-selected { outline: 2px solid var(--focus); outline-offset: -2px; background: color-mix(in srgb, var(--accent) 18%, var(--surface)); }
+  .timeline-session-select { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 0.2rem; padding: 0; border: 0; background: transparent; color: var(--accent-strong); font: inherit; font-size: 0.68rem; text-align: left; cursor: pointer; }
+  .timeline-session-select span { color: var(--text-muted); white-space: nowrap; }
+  .timeline-session-select[aria-pressed='true'] { font-weight: 750; }
+  .draft-badge { align-self: start; padding: 0 0.3rem; border: 1px dashed var(--accent); border-radius: 0.2rem; color: var(--accent-strong); font-size: 0.6rem; font-weight: 700; text-transform: uppercase; }
+  .seat-list { display: grid; gap: 1px; margin: 0; padding: 0; list-style: none; }
+  .seat-button { width: 100%; min-height: 1.15rem; display: grid; grid-template-columns: 2.4rem minmax(0, 1fr); align-items: center; gap: 0.25rem; padding: 0 0.2rem; border: 0; border-radius: 0.2rem; background: transparent; color: var(--text-muted); font: inherit; font-size: 0.66rem; text-align: left; cursor: pointer; }
+  .seat-button:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+  .seat-button.booked { background: color-mix(in srgb, var(--surface) 70%, transparent); color: var(--text); font-weight: 650; }
+  .seat-time { font-variant-numeric: tabular-nums; }
+  .seat-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .delete-session { display: flex; justify-content: flex-end; margin: 0; padding-top: 0.15rem; }
+  .text-action { padding: 0.15rem 0; border: 0; background: transparent; color: var(--text-muted); font: inherit; font-size: 0.68rem; text-decoration: underline; cursor: pointer; }
+  .text-action:hover { color: var(--danger); }
+  .timeline-block { display: flex; flex-direction: column; gap: 0.15rem; overflow: hidden; color: var(--text-muted); }
+  .timeline-block time { font-variant-numeric: tabular-nums; font-weight: 700; white-space: nowrap; }
+  .timeline-block strong { overflow: hidden; text-overflow: ellipsis; }
+  .selection-panel { position: sticky; bottom: 0.5rem; z-index: 8; display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; padding: 0.65rem 0.8rem; border: 1px solid var(--accent); border-radius: 0.4rem; background: var(--surface); box-shadow: var(--shadow); }
+  .selection-panel[hidden] { display: none; }
+  .selection-panel p { margin: 0; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .selection-panel > div { display: flex; gap: 0.45rem; }
+  .secondary-settings { border-top: 1px solid var(--border); }
+  .secondary-settings summary { width: fit-content; padding: 0.7rem 0; color: var(--accent-strong); cursor: pointer; }
+  .repeat-builder { display: grid; gap: 1rem; padding: 1rem; border: 1px solid var(--border); border-radius: 0.45rem; background: var(--surface); }
+  .builder-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+  .builder-heading h3 { margin: 0; font-size: 1.05rem; }
+  .repeat-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: 0.75rem; }
+  .weekdays { min-width: 0; margin: 0; padding: 0; border: 0; }
+  .weekdays legend { margin-bottom: 0.5rem; font-weight: 650; }
+  .weekday-options { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 0.35rem; }
+  .weekday-option { position: relative; cursor: pointer; }
+  .weekday-option input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+  .weekday-option span { min-height: 2.5rem; display: grid; place-items: center; padding: 0.35rem; border: 1px solid var(--border); border-radius: 0.35rem; color: var(--text-muted); font-size: 0.85rem; text-align: center; }
+  .weekday-option input:checked + span { border-color: var(--accent); background: var(--surface-2); color: var(--accent-strong); }
+  .weekday-option input:focus-visible + span { outline: 3px solid var(--focus); outline-offset: 2px; }
+  .editor-dialog { width: min(100% - 2rem, 28rem); padding: 0; border: 1px solid var(--border); border-radius: 0.5rem; background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
+  .editor-dialog::backdrop { background: rgb(0 0 0 / 0.62); }
+  .dialog-content { display: grid; gap: 0.9rem; padding: 1.25rem; }
+  .dialog-content h2 { margin: 0; font-size: 1.2rem; }
+  .dialog-content .eyebrow { margin: 0; }
+  .dialog-content form { display: grid; gap: 0.6rem; margin: 0; }
+  .dialog-content form .btn { justify-self: start; }
+  .dialog-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 0.5rem; }
+  .seat-dialog-person { margin: 0; font-weight: 650; }
+  .assign-form { padding-top: 0.75rem; border-top: 1px solid var(--border); }
+  .form-note { margin: 0; font-size: 0.8rem; }
+  .btn-danger { border-color: var(--danger); color: var(--danger); }
+  .confirm-summary { margin: 0; padding-left: 1.1rem; display: grid; gap: 0.35rem; font-size: 0.9rem; }
+  .notify-choice { display: grid; gap: 0.4rem; margin: 0; padding: 0.6rem 0.75rem; border: 1px solid var(--border); border-radius: 0.35rem; }
+  .notify-choice legend { padding: 0 0.25rem; font-weight: 650; }
+  .notify-choice label { display: flex; align-items: center; gap: 0.45rem; }
+  @media (max-width: 700px) {
+    .week { padding: 0.5rem; }
+    .mobile-day-picker { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 0.25rem; }
+    .mobile-day-button { min-width: 0; min-height: 2.8rem; display: grid; place-items: center; padding: 0.2rem; border: 1px solid var(--border); border-radius: 0.35rem; background: var(--surface); color: var(--text-muted); font: inherit; line-height: 1.1; }
+    .mobile-day-button span { font-size: 0.65rem; text-transform: capitalize; }
+    .mobile-day-button strong { font-size: 0.8rem; }
+    .mobile-day-button[aria-pressed='true'] { border-color: var(--accent); background: var(--surface-2); color: var(--accent-strong); }
+    .calendar-table { min-width: 100%; }
+    .day-column-heading { min-width: 0; }
+    .calendar-scroll { max-height: 62vh; min-height: 19rem; }
+    .week { --row-h: 9px; }
+    .week.is-expanded { --row-h: 7px; }
+    .selection-status { text-align: left; }
+    .selection-panel { align-items: stretch; flex-direction: column; }
+    .selection-panel > div { display: grid; grid-template-columns: 1fr auto; }
+    .weekday-options { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .builder-heading { align-items: stretch; flex-direction: column; }
+    .week-tools { width: 100%; }
+    .week-tools .btn-primary, .week-tools .inline-form { flex: 1 1 100%; }
+    .week-tools .inline-form .btn { width: 100%; }
+  }
+</style>
+
+<script>
+  type DraftSelection = { day: string; start: number; end: number };
+  type DragSelection = { pointerId: number; day: string; start: number; current: number };
+  type Press = {
+    touchId: number;
+    day: string;
+    start: number;
+    current: number;
+    x: number;
+    y: number;
+    lastX: number;
+    lastY: number;
+    active: boolean;
+    timer: number | undefined;
+    cell: HTMLElement;
+  };
+
+  const root = document.querySelector<HTMLElement>('[data-calendar]');
+  if (root) initCalendar(root);
+
+  function initCalendar(root: HTMLElement) {
+    const editing = root.dataset.editing === 'true';
+    const priest = root.dataset.priest ?? '';
+    const weekStart = root.dataset.weekStart ?? '';
+    const TIME_GRID_START = Number(root.dataset.gridStart);
+    const TIME_GRID_END = Number(root.dataset.gridEnd);
+    const GRID_STEP = 5;
+    const LONG_PRESS_MS = 400;
+    const MOVE_TOLERANCE = 10;
+    const VIEW_KEYS = ['ora_de_la', 'ora_pana', 'luna'];
+    const EXPANDED_KEY = 'spovedanie-vedere-extinsa';
+    const coarse = window.matchMedia('(pointer: coarse)').matches;
+    const defaultStatus = editing
+      ? coarse
+        ? 'Țineți apăsat pe o oră, apoi trageți pentru a selecta un interval. Atingerea scurtă derulează orarul.'
+        : 'Trageți pe orar pentru a selecta un interval. Pas implicit: 15 minute.'
+      : 'Mod vizualizare. Activați editarea pentru a modifica programul.';
+
+    const scrollBox = root.querySelector<HTMLElement>('[data-calendar-scroll]');
+    const statusLine = root.querySelector<HTMLElement>('[data-selection-status]');
+    const setStatus = (text: string) => {
+      if (statusLine) statusLine.textContent = text;
+    };
+    setStatus(defaultStatus);
+
+    // Navigare, avertizare la plecare și parametrii de afișare --------------------------------
+    let leavingInternally = false;
+    let sendingQueue = false;
+    const markInternal = () => {
+      leavingInternally = true;
+      window.setTimeout(() => { leavingInternally = false; }, 2000);
+    };
+
+    for (const form of root.querySelectorAll<HTMLFormElement>('form[data-confirm]')) {
+      form.addEventListener('submit', (event) => {
+        if (!window.confirm(form.dataset.confirm ?? 'Continuați?')) event.preventDefault();
+      });
+    }
+    document.addEventListener('submit', (event) => {
+      if (event.defaultPrevented || !(event.target instanceof HTMLFormElement)) return;
+      const form = event.target;
+      if (form.method.toLowerCase() === 'post' && form.getAttribute('action') === '/api/spovedanie/gestionare') {
+        const params = new URLSearchParams(window.location.search);
+        for (const key of VIEW_KEYS) {
+          const value = params.get(key);
+          if (!value || form.querySelector(`input[name="${key}"]`)) continue;
+          const input = document.createElement('input');
+          input.type = 'hidden';
+          input.name = key;
+          input.value = value;
+          form.append(input);
+        }
+      }
+      if (form.method.toLowerCase() !== 'dialog') markInternal();
+    });
+    document.addEventListener('click', (event) => {
+      const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[href]') : null;
+      if (link && new URL(link.href, window.location.href).pathname === window.location.pathname) markInternal();
+    });
+    window.addEventListener('beforeunload', (event) => {
+      if (sendingQueue || (editing && !leavingInternally)) {
+        event.preventDefault();
+        event.returnValue = '';
+      }
+    });
+
+    const gridRange = root.querySelector<HTMLFormElement>('[data-grid-range]');
+    for (const select of gridRange?.querySelectorAll<HTMLSelectElement>('select') ?? []) {
+      select.addEventListener('change', () => gridRange?.requestSubmit());
+    }
+
+    // Dialoguri -------------------------------------------------------------------------------
+    const confirmDialog = root.querySelector<HTMLDialogElement>('[data-confirm-dialog]');
+    root.querySelector('[data-open-confirm]')?.addEventListener('click', () => confirmDialog?.showModal());
+    for (const button of root.querySelectorAll<HTMLButtonElement>('[data-close-dialog]')) {
+      button.addEventListener('click', () => button.closest('dialog')?.close());
+    }
+
+    const seatDialog = root.querySelector<HTMLDialogElement>('[data-seat-dialog]');
+    root.addEventListener('click', (event) => {
+      const button = event.target instanceof Element ? event.target.closest<HTMLButtonElement>('[data-seat-slot]') : null;
+      if (!button || !seatDialog) return;
+      const name = button.dataset.seatName ?? '';
+      const booking = button.dataset.seatBooking ?? '';
+      const title = seatDialog.querySelector<HTMLElement>('[data-seat-dialog-title]');
+      const person = seatDialog.querySelector<HTMLElement>('[data-seat-dialog-person]');
+      const cancelForm = seatDialog.querySelector<HTMLFormElement>('[data-seat-cancel-form]');
+      const cancelBooking = seatDialog.querySelector<HTMLInputElement>('[data-seat-cancel-booking]');
+      const assignSlot = seatDialog.querySelector<HTMLInputElement>('[data-seat-assign-slot]');
+      const assignNumber = seatDialog.querySelector<HTMLInputElement>('[data-seat-assign-number]');
+      const assignLabel = seatDialog.querySelector<HTMLElement>('[data-seat-assign-label]');
+      if (title) title.textContent = `${button.dataset.seatDay ?? ''}, ${button.dataset.seatTime ?? ''} · locul ${button.dataset.seatNumber ?? ''}`;
+      if (person) person.textContent = name ? `Programat: ${name}` : 'Loc liber';
+      if (cancelForm) cancelForm.hidden = !booking;
+      if (cancelBooking) cancelBooking.value = booking;
+      if (assignSlot) assignSlot.value = button.dataset.seatSlot ?? '';
+      if (assignNumber) assignNumber.value = button.dataset.seatNumber ?? '';
+      if (assignLabel) assignLabel.textContent = name ? 'Înlocuiește cu alt enoriaș' : 'Programează un enoriaș';
+      seatDialog.showModal();
+    });
+
+    // Vederea extinsă ----------------------------------------------------------------------------
+    const expandButton = root.querySelector<HTMLButtonElement>('[data-expand-calendar]');
+    function setExpanded(expanded: boolean) {
+      root.classList.toggle('is-expanded', expanded);
+      document.documentElement.classList.toggle('calendar-expanded', expanded);
+      if (expandButton) {
+        expandButton.setAttribute('aria-pressed', String(expanded));
+        expandButton.textContent = expanded ? 'Închide vederea extinsă' : 'Vedere extinsă';
+      }
+      try {
+        window.sessionStorage.setItem(EXPANDED_KEY, expanded ? '1' : '0');
+      } catch {
+        // Stocarea sesiunii poate fi indisponibilă (mod privat); vederea rămâne doar pentru pagina curentă.
+      }
+    }
+    expandButton?.addEventListener('click', () => setExpanded(!root.classList.contains('is-expanded')));
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && root.classList.contains('is-expanded') && !document.querySelector('dialog[open]')) setExpanded(false);
+    });
+    try {
+      if (window.sessionStorage.getItem(EXPANDED_KEY) === '1') setExpanded(true);
+    } catch {
+      // Fără stocare: vederea pornește normal.
+    }
+
+    // Coada notificărilor ----------------------------------------------------------------------
+    const queue = root.querySelector<HTMLElement>('[data-notification-queue]');
+    const queueButton = queue?.querySelector<HTMLButtonElement>('[data-send-queue]');
+    const queueStatus = queue?.querySelector<HTMLElement>('[data-queue-status]');
+    async function sendQueue() {
+      if (!queue || sendingQueue) return;
+      sendingQueue = true;
+      if (queueButton) queueButton.disabled = true;
+      let sent = 0;
+      let failed = 0;
+      let skipped = 0;
+      let remaining = 1;
+      try {
+        for (let round = 0; round < 50 && remaining > 0; round += 1) {
+          const body = new FormData();
+          body.set('actiune', 'trimite-notificari');
+          body.set('preot', priest);
+          body.set('de_la', weekStart);
+          const response = await fetch('/api/spovedanie/gestionare', { method: 'POST', headers: { Accept: 'application/json' }, body });
+          const result = await response.json().catch(() => ({})) as { error?: string; sent?: number; failed?: number; skipped?: number; remaining?: number };
+          if (!response.ok) throw new Error(result.error ?? 'Notificările nu au putut fi trimise.');
+          sent += result.sent ?? 0;
+          failed += result.failed ?? 0;
+          skipped += result.skipped ?? 0;
+          remaining = result.remaining ?? 0;
+          if (queueStatus) {
+            queueStatus.textContent = `Notificări trimise: ${sent}${failed ? `, eșuate: ${failed}` : ''}${skipped ? `, fără e-mail: ${skipped}` : ''}. ${remaining > 0 ? `Rămase: ${remaining}.` : 'Coada este goală.'}`;
+          }
+        }
+      } catch (error) {
+        if (queueStatus) queueStatus.textContent = error instanceof Error ? error.message : 'Notificările nu au putut fi trimise.';
+      } finally {
+        sendingQueue = false;
+        if (queueButton) {
+          queueButton.disabled = false;
+          queueButton.hidden = remaining === 0;
+        }
+      }
+    }
+    queueButton?.addEventListener('click', () => void sendQueue());
+    if (root.dataset.autoSend === 'true') void sendQueue();
+
+    // Afișarea pe telefon: o zi pe rând --------------------------------------------------------
+    const mobileButtons = [...root.querySelectorAll<HTMLButtonElement>('[data-mobile-day]')];
+    const dayCells = [...root.querySelectorAll<HTMLElement>('[data-day]')];
+    let selectedMobileDay = mobileButtons.find((button) => button.getAttribute('aria-pressed') === 'true')?.dataset.mobileDay ?? '';
+    function setMobileDay(day: string) {
+      selectedMobileDay = day;
+      const mobile = window.matchMedia('(max-width: 700px)').matches;
+      for (const button of mobileButtons) button.setAttribute('aria-pressed', String(button.dataset.mobileDay === day));
+      for (const cell of dayCells) cell.hidden = mobile && cell.dataset.day !== day;
+    }
+    for (const button of mobileButtons) {
+      button.addEventListener('click', () => {
+        if (button.dataset.mobileDay) setMobileDay(button.dataset.mobileDay);
+      });
+    }
+    window.addEventListener('resize', () => setMobileDay(selectedMobileDay));
+    if (selectedMobileDay) setMobileDay(selectedMobileDay);
+
+    if (!editing) return;
+
+    // Editarea: selecția intervalelor și setările sesiunilor ---------------------------------
+    const steps = new Map<string, number>();
+    const selectionPanel = root.querySelector<HTMLElement>('[data-selection-panel]');
+    const selectionLabel = selectionPanel?.querySelector<HTMLElement>('[data-selection-label]');
+    const selectionForm = root.querySelector<HTMLFormElement>('[data-selection-form]');
+    const optionsDialog = root.querySelector<HTMLDialogElement>('[data-day-options-dialog]');
+    const dialogDayLabel = optionsDialog?.querySelector<HTMLElement>('[data-dialog-day-label]');
+    const dialogStep = optionsDialog?.querySelector<HTMLSelectElement>('[data-dialog-step]');
+    const dialogSeats = optionsDialog?.querySelector<HTMLInputElement>('[data-dialog-seats]');
+    const dialogMinutes = optionsDialog?.querySelector<HTMLInputElement>('[data-dialog-minutes]');
+    let dragging: DragSelection | null = null;
+    let draft: DraftSelection | null = null;
+    let keyboardStart: { day: string; minute: number } | null = null;
+    let hoverCell: HTMLButtonElement | null = null;
+    let press: Press | null = null;
+    let autoScrollFrame = 0;
+    let editingDay = '';
+    let dialogInitialSeats = '';
+    const selectedSessionByDay = new Map<string, string>();
+    const lastEditedByDay = new Map<string, 'seats' | 'minutes'>();
+    const dayConfigs = [...root.querySelectorAll<HTMLElement>('[data-day-config]')];
+
+    function formatTime(minute: number): string {
+      const hour = Math.floor(minute / 60);
+      const label = `${String(hour % 24).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
+      return hour >= 24 ? `${label} (+1)` : label;
+    }
+
+    function localDateTime(day: string, minute: number): string {
+      const date = new Date(`${day}T00:00:00Z`);
+      date.setUTCMinutes(minute);
+      return date.toISOString().slice(0, 16);
+    }
+
+    function dayLabel(day: string): string {
+      return root!.querySelector<HTMLElement>(`th[data-day="${day}"]`)?.dataset.dayLabel ?? day;
+    }
+
+    function stepFor(day: string): number {
+      const select = root!.querySelector<HTMLSelectElement>(`[data-step-for="${day}"]`);
+      return steps.get(day) ?? (Number(select?.value) || 15);
+    }
+
+    function dayControls(day: string) {
+      return {
+        wrapper: root!.querySelector<HTMLElement>(`[data-day-config="${day}"]`),
+        seats: root!.querySelector<HTMLInputElement>(`[data-day-seats="${day}"]`),
+        minutes: root!.querySelector<HTMLInputElement>(`[data-day-minutes="${day}"]`),
+        hint: root!.querySelector<HTMLElement>(`[data-session-config-hint="${day}"]`),
+        apply: root!.querySelector<HTMLButtonElement>(`[data-apply-day-settings="${day}"]`),
+        form: root!.querySelector<HTMLFormElement>(`[data-session-settings-form="${day}"]`),
+      };
+    }
+
+    function setDayControlsEnabled(day: string, enabled: boolean) {
+      const controls = dayControls(day);
+      if (controls.seats) controls.seats.disabled = !enabled;
+      if (controls.minutes) controls.minutes.disabled = !enabled;
+      if (controls.hint) controls.hint.hidden = enabled;
+      controls.wrapper?.classList.toggle('has-ambiguous-sessions', !enabled);
+    }
+
+    function prepareNewSlot(day: string) {
+      selectedSessionByDay.delete(day);
+      for (const button of root!.querySelectorAll<HTMLButtonElement>(`[data-select-session][data-session-day="${day}"]`)) {
+        button.setAttribute('aria-pressed', 'false');
+        button.closest('.timeline-session')?.classList.remove('is-selected');
+      }
+      setDayControlsEnabled(day, true);
+      const controls = dayControls(day);
+      if (controls.apply) controls.apply.hidden = true;
+    }
+
+    function selectSession(day: string, sessionId: string, button: HTMLButtonElement) {
+      cancelDraft();
+      selectedSessionByDay.set(day, sessionId);
+      for (const candidate of root!.querySelectorAll<HTMLButtonElement>(`[data-select-session][data-session-day="${day}"]`)) {
+        const selected = candidate.dataset.selectSession === sessionId;
+        candidate.setAttribute('aria-pressed', String(selected));
+        candidate.closest('.timeline-session')?.classList.toggle('is-selected', selected);
+      }
+      const controls = dayControls(day);
+      if (controls.seats) controls.seats.value = button.dataset.sessionSeatCount ?? '1';
+      if (controls.minutes) controls.minutes.value = button.dataset.sessionMinutes ?? '15';
+      if (controls.apply) controls.apply.hidden = false;
+      setDayControlsEnabled(day, true);
+      setStatus(`Sesiunea ${button.dataset.sessionStart}–${button.dataset.sessionEnd} selectată. Setările din antet se aplică acesteia.`);
+    }
+
+    function targetDuration(day: string): number | null {
+      if (draft?.day === day) return draft.end - draft.start;
+      const sessionId = selectedSessionByDay.get(day);
+      if (!sessionId) return null;
+      const button = root!.querySelector<HTMLButtonElement>(`[data-select-session="${sessionId}"]`);
+      return Number(button?.dataset.sessionDuration) || null;
+    }
+
+    function updatePairedSetting(day: string, changed: 'seats' | 'minutes', duration: number | null) {
+      const controls = dayControls(day);
+      if (!controls.seats || !controls.minutes) return;
+      if (!duration) {
+        lastEditedByDay.set(day, changed);
+        return;
+      }
+      const maxSeats = Math.min(50, Math.floor(duration / 5));
+      const maxMinutes = Math.floor(duration / 5) * 5;
+      if (maxSeats < 1 || maxMinutes < 5) return;
+      if (changed === 'seats') {
+        const seats = Math.max(1, Math.min(maxSeats, Math.floor(Number(controls.seats.value) || 1)));
+        controls.seats.value = String(seats);
+        controls.minutes.value = String(Math.max(5, Math.floor(duration / seats / 5) * 5));
+      } else {
+        const requested = Math.round((Number(controls.minutes.value) || 5) / 5) * 5;
+        const minutes = Math.max(5, Math.min(maxMinutes, requested));
+        controls.minutes.value = String(minutes);
+        controls.seats.value = String(Math.max(1, Math.min(50, Math.floor(duration / minutes))));
+      }
+      lastEditedByDay.set(day, changed);
+      if (draft?.day === day && selectionLabel) selectionLabel.textContent = describeRange(day, draft.start, draft.end);
+    }
+
+    function snapStart(minute: number, step: number): number {
+      const offset = Math.max(0, Math.min(TIME_GRID_END - TIME_GRID_START, minute - TIME_GRID_START));
+      return TIME_GRID_START + Math.floor(offset / step) * step;
+    }
+
+    function snapEnd(minute: number, step: number): number {
+      const offset = Math.max(0, Math.min(TIME_GRID_END - TIME_GRID_START, minute - TIME_GRID_START));
+      return Math.min(TIME_GRID_END, TIME_GRID_START + Math.ceil(offset / step) * step);
+    }
+
+    /** Intervalul dintre celula de pornire și cea curentă, inclusiv celula curentă. */
+    function rangeBetween(day: string, anchor: number, minute: number) {
+      const step = stepFor(day);
+      if (minute < anchor) return { start: snapStart(minute, step), end: Math.min(TIME_GRID_END, anchor + step) };
+      return { start: anchor, end: Math.min(TIME_GRID_END, Math.max(anchor + step, snapEnd(minute + GRID_STEP, step))) };
+    }
+
+    function clearDraftClasses(day: string) {
+      for (const cell of root!.querySelectorAll<HTMLButtonElement>(`.time-cell[data-select-day="${day}"]`)) {
+        cell.classList.remove('selection-preview', 'selection-start');
+        if (cell !== hoverCell) cell.removeAttribute('data-preview');
+      }
+    }
+
+    function paintRange(day: string, start: number, end: number) {
+      clearDraftClasses(day);
+      for (const cell of root!.querySelectorAll<HTMLButtonElement>(`.time-cell[data-select-day="${day}"]`)) {
+        const minute = Number(cell.dataset.selectMinute);
+        if (minute === start) cell.classList.add('selection-start');
+        if (minute >= start && minute < end) cell.classList.add('selection-preview');
+      }
+    }
+
+    function describeRange(day: string, start: number, end: number): string {
+      const controls = dayControls(day);
+      return `${dayLabel(day)} · ${formatTime(start)}–${formatTime(end)} · ${controls.seats?.value || '1'} locuri × ${controls.minutes?.value || '15'} min`;
+    }
+
+    function showDraft(day: string, start: number, end: number) {
+      if (end <= start) end = Math.min(TIME_GRID_END, start + stepFor(day));
+      draft = { day, start, end };
+      updatePairedSetting(day, lastEditedByDay.get(day) ?? 'minutes', end - start);
+      paintRange(day, start, end);
+      if (selectionPanel) selectionPanel.hidden = false;
+      if (selectionLabel) selectionLabel.textContent = describeRange(day, start, end);
+      setStatus(`Interval selectat: ${formatTime(start)}–${formatTime(end)}. Confirmați sau ajustați selecția.`);
+    }
+
+    function cancelDraft() {
+      if (draft) clearDraftClasses(draft.day);
+      if (selectionPanel) selectionPanel.hidden = true;
+      draft = null;
+      keyboardStart = null;
+      setStatus(defaultStatus);
+    }
+
+    function cellAtPoint(x: number, y: number): HTMLButtonElement | null {
+      const target = document.elementFromPoint(x, y);
+      return target instanceof Element ? target.closest<HTMLButtonElement>('.time-cell[data-select-minute]') : null;
+    }
+
+    for (const config of dayConfigs) {
+      const day = config.dataset.dayConfig;
+      if (day && config.dataset.initialSession) selectedSessionByDay.set(day, config.dataset.initialSession);
+    }
+
+    for (const select of root.querySelectorAll<HTMLSelectElement>('[data-step-for]')) {
+      const day = select.dataset.stepFor;
+      if (!day) continue;
+      steps.set(day, Number(select.value) || 15);
+      select.addEventListener('change', () => {
+        steps.set(day, Number(select.value));
+        keyboardStart = null;
+        setStatus(`Pas pentru ${dayLabel(day)}: ${select.value} minute.`);
+        if (draft?.day === day) cancelDraft();
+      });
+    }
+
+    for (const config of dayConfigs) {
+      const day = config.dataset.dayConfig;
+      if (!day) continue;
+      const controls = dayControls(day);
+      if (config.dataset.initialSession) {
+        if (controls.apply) controls.apply.hidden = false;
+        setDayControlsEnabled(day, true);
+      } else if (Number(config.dataset.sessionCount) > 1) {
+        setDayControlsEnabled(day, false);
+      }
+      const settingsChanged = (changed: 'seats' | 'minutes') => {
+        updatePairedSetting(day, changed, targetDuration(day));
+        setStatus(selectedSessionByDay.has(day)
+          ? 'Setări recalculate. Apăsați „Salvează” pentru a le aplica sesiunii.'
+          : 'Setări implicite pentru sesiunea nouă.');
+      };
+      controls.seats?.addEventListener('change', () => settingsChanged('seats'));
+      controls.minutes?.addEventListener('change', () => settingsChanged('minutes'));
+      controls.apply?.addEventListener('click', () => {
+        const sessionId = selectedSessionByDay.get(day);
+        if (!sessionId || !controls.form || !controls.seats || !controls.minutes || !controls.apply) return;
+        const idField = controls.form.querySelector<HTMLInputElement>('[data-settings-session-id]');
+        const seatsField = controls.form.querySelector<HTMLInputElement>('[data-settings-seats]');
+        const minutesField = controls.form.querySelector<HTMLInputElement>('[data-settings-minutes]');
+        if (!idField || !seatsField || !minutesField) return;
+        idField.value = sessionId;
+        seatsField.value = controls.seats.value;
+        minutesField.value = controls.minutes.value;
+        controls.apply.disabled = true;
+        controls.form.requestSubmit();
+      });
+    }
+
+    for (const button of root.querySelectorAll<HTMLButtonElement>('[data-select-session]')) {
+      button.addEventListener('click', () => {
+        const day = button.dataset.sessionDay;
+        const sessionId = button.dataset.selectSession;
+        if (day && sessionId) selectSession(day, sessionId, button);
+      });
+    }
+
+    // Mouse și creion: tragere directă.
+    document.addEventListener('pointermove', (event) => {
+      if (dragging && event.pointerId === dragging.pointerId) {
+        const cell = cellAtPoint(event.clientX, event.clientY);
+        if (!cell || cell.dataset.selectDay !== dragging.day) return;
+        dragging.current = Number(cell.dataset.selectMinute);
+        const range = rangeBetween(dragging.day, dragging.start, dragging.current);
+        paintRange(dragging.day, range.start, range.end);
+        cell.dataset.preview = `${formatTime(range.start)}–${formatTime(range.end)}`;
+        cell.dataset.pointerSide = event.clientX > cell.getBoundingClientRect().left + cell.getBoundingClientRect().width / 2 ? 'left' : 'right';
+        if (hoverCell && hoverCell !== cell) hoverCell.removeAttribute('data-preview');
+        hoverCell = cell;
+        setStatus(`${formatTime(range.start)}–${formatTime(range.end)}`);
+        return;
+      }
+      if (event.pointerType !== 'mouse') return;
+      const cell = cellAtPoint(event.clientX, event.clientY);
+      if (hoverCell && hoverCell !== cell) hoverCell.removeAttribute('data-preview');
+      hoverCell = cell;
+      const day = cell?.dataset.selectDay;
+      if (!cell || !day) return;
+      cell.dataset.preview = formatTime(snapStart(Number(cell.dataset.selectMinute), stepFor(day)));
+      cell.dataset.pointerSide = event.clientX > cell.getBoundingClientRect().left + cell.getBoundingClientRect().width / 2 ? 'left' : 'right';
+    });
+
+    document.addEventListener('pointerdown', (event) => {
+      if (event.pointerType === 'touch' || event.button !== 0) return;
+      const cell = event.target instanceof Element ? event.target.closest<HTMLButtonElement>('.time-cell[data-select-minute]') : null;
+      const day = cell?.dataset.selectDay;
+      if (!cell || !day) return;
+      const minute = snapStart(Number(cell.dataset.selectMinute), stepFor(day));
+      cancelDraft();
+      prepareNewSlot(day);
+      dragging = { pointerId: event.pointerId, day, start: minute, current: minute };
+      paintRange(day, minute, minute + stepFor(day));
+      cell.dataset.preview = `De la ${formatTime(minute)}`;
+      hoverCell = cell;
+      cell.setPointerCapture(event.pointerId);
+      setStatus(`De la ${formatTime(minute)}… trageți până la ora de încheiere.`);
+    });
+
+    document.addEventListener('pointerup', (event) => {
+      if (!dragging || event.pointerId !== dragging.pointerId) return;
+      const drag = dragging;
+      dragging = null;
+      const range = rangeBetween(drag.day, drag.start, drag.current);
+      showDraft(drag.day, range.start, range.end);
+    });
+
+    document.addEventListener('pointercancel', (event) => {
+      if (!dragging || event.pointerId !== dragging.pointerId) return;
+      dragging = null;
+      cancelDraft();
+    });
+
+    // Ecran tactil: derularea rămâne liberă; selecția pornește după o apăsare lungă, apoi se trage.
+    function stopAutoScroll() {
+      if (autoScrollFrame) window.cancelAnimationFrame(autoScrollFrame);
+      autoScrollFrame = 0;
+    }
+
+    function cancelPress(clearSelection = true) {
+      if (!press) return;
+      window.clearTimeout(press.timer);
+      press.cell.classList.remove('press-pending');
+      const wasActive = press.active;
+      press = null;
+      stopAutoScroll();
+      scrollBox?.classList.remove('is-selecting');
+      if (wasActive && clearSelection) cancelDraft();
+    }
+
+    function updatePress(x: number, y: number) {
+      if (!press?.active) return;
+      press.lastX = x;
+      press.lastY = y;
+      const cell = cellAtPoint(x, y);
+      if (!cell || cell.dataset.selectDay !== press.day) return;
+      press.current = Number(cell.dataset.selectMinute);
+      const range = rangeBetween(press.day, press.start, press.current);
+      paintRange(press.day, range.start, range.end);
+      setStatus(`${formatTime(range.start)}–${formatTime(range.end)} · ridicați degetul pentru a confirma intervalul.`);
+    }
+
+    function autoScroll() {
+      if (!press?.active || !scrollBox) return;
+      const bounds = scrollBox.getBoundingClientRect();
+      const header = scrollBox.querySelector('thead')?.getBoundingClientRect().height ?? 0;
+      const edge = 44;
+      const delta = press.lastY < bounds.top + header + edge ? -8 : press.lastY > bounds.bottom - edge ? 8 : 0;
+      if (delta !== 0) {
+        scrollBox.scrollTop += delta;
+        updatePress(press.lastX, press.lastY);
+      }
+      autoScrollFrame = window.requestAnimationFrame(autoScroll);
+    }
+
+    function activatePress() {
+      if (!press) return;
+      press.active = true;
+      press.cell.classList.remove('press-pending');
+      navigator.vibrate?.(15);
+      cancelDraft();
+      prepareNewSlot(press.day);
+      scrollBox?.classList.add('is-selecting');
+      paintRange(press.day, press.start, press.start + stepFor(press.day));
+      setStatus(`De la ${formatTime(press.start)}. Trageți până la ora de încheiere, apoi ridicați degetul.`);
+      autoScrollFrame = window.requestAnimationFrame(autoScroll);
+    }
+
+    const touchById = (list: TouchList, id: number) => [...list].find((touch) => touch.identifier === id);
+
+    scrollBox?.addEventListener('touchstart', (event) => {
+      if (event.touches.length !== 1) {
+        cancelPress();
+        return;
+      }
+      const cell = event.target instanceof Element ? event.target.closest<HTMLElement>('.time-cell[data-select-minute]') : null;
+      const day = cell?.dataset.selectDay;
+      if (!cell || !day) return;
+      const touch = event.touches[0];
+      cancelPress();
+      cell.classList.add('press-pending');
+      const start = snapStart(Number(cell.dataset.selectMinute), stepFor(day));
+      press = {
+        touchId: touch.identifier, day, start, current: start, cell,
+        x: touch.clientX, y: touch.clientY, lastX: touch.clientX, lastY: touch.clientY,
+        active: false, timer: window.setTimeout(activatePress, LONG_PRESS_MS),
+      };
+    }, { passive: true });
+
+    scrollBox?.addEventListener('touchmove', (event) => {
+      if (!press) return;
+      const touch = touchById(event.changedTouches, press.touchId);
+      if (!touch) return;
+      if (!press.active) {
+        if (Math.hypot(touch.clientX - press.x, touch.clientY - press.y) > MOVE_TOLERANCE) cancelPress();
+        return;
+      }
+      event.preventDefault();
+      updatePress(touch.clientX, touch.clientY);
+    }, { passive: false });
+
+    scrollBox?.addEventListener('touchend', (event) => {
+      if (!press || !touchById(event.changedTouches, press.touchId)) return;
+      const ended = press;
+      if (!ended.active) {
+        cancelPress();
+        setStatus('Țineți apăsat pe o oră (circa o jumătate de secundă) pentru a începe selecția.');
+        return;
+      }
+      event.preventDefault();
+      cancelPress(false);
+      const range = rangeBetween(ended.day, ended.start, ended.current);
+      showDraft(ended.day, range.start, range.end);
+    });
+
+    scrollBox?.addEventListener('touchcancel', () => cancelPress());
+    scrollBox?.addEventListener('contextmenu', (event) => {
+      if (event.target instanceof Element && event.target.closest('.time-cell')) event.preventDefault();
+    });
+
+    // Tastatură: Enter pe ora de început, apoi pe ora de încheiere.
+    document.addEventListener('click', (event) => {
+      const cell = event.target instanceof Element ? event.target.closest<HTMLButtonElement>('.time-cell[data-select-minute]') : null;
+      if (!cell || event.detail !== 0) return;
+      const day = cell.dataset.selectDay;
+      if (!day) return;
+      const minute = snapStart(Number(cell.dataset.selectMinute), stepFor(day));
+      if (keyboardStart?.day === day) {
+        const range = rangeBetween(day, keyboardStart.minute, minute);
+        keyboardStart = null;
+        showDraft(day, range.start, range.end);
+      } else {
+        cancelDraft();
+        prepareNewSlot(day);
+        keyboardStart = { day, minute };
+        setStatus(`Început ${formatTime(minute)}. Alegeți ora de încheiere.`);
+      }
+    });
+
+    document.addEventListener('dblclick', (event) => {
+      const cell = event.target instanceof Element ? event.target.closest<HTMLButtonElement>('.time-cell[data-select-minute]') : null;
+      const day = cell?.dataset.selectDay;
+      if (!cell || !day || !optionsDialog) return;
+      editingDay = day;
+      if (!selectedSessionByDay.has(day)) prepareNewSlot(day);
+      const controls = dayControls(day);
+      if (dialogDayLabel) dialogDayLabel.textContent = `${dayLabel(day)} · ${formatTime(Number(cell.dataset.selectMinute))}`;
+      if (dialogStep) dialogStep.value = String(stepFor(day));
+      if (dialogSeats && controls.seats) dialogSeats.value = controls.seats.value;
+      if (dialogMinutes && controls.minutes) dialogMinutes.value = controls.minutes.value;
+      dialogInitialSeats = dialogSeats?.value ?? '';
+      optionsDialog.showModal();
+    });
+
+    optionsDialog?.addEventListener('close', () => {
+      if (optionsDialog.returnValue !== 'save' || !editingDay) return;
+      const select = root.querySelector<HTMLSelectElement>(`[data-step-for="${editingDay}"]`);
+      if (select && dialogStep) {
+        select.value = dialogStep.value;
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      const controls = dayControls(editingDay);
+      if (controls.seats && dialogSeats) controls.seats.value = dialogSeats.value;
+      if (controls.minutes && dialogMinutes) controls.minutes.value = dialogMinutes.value;
+      const changed = dialogSeats?.value !== dialogInitialSeats ? 'seats' : 'minutes';
+      const duration = targetDuration(editingDay);
+      if (duration) updatePairedSetting(editingDay, changed, duration);
+      else lastEditedByDay.set(editingDay, changed);
+      if (selectedSessionByDay.has(editingDay) && controls.apply) controls.apply.hidden = false;
+    });
+
+    root.querySelector('[data-create-selection]')?.addEventListener('click', () => {
+      if (!draft || !selectionForm) return;
+      const start = selectionForm.querySelector<HTMLInputElement>('[data-selection-start]');
+      const end = selectionForm.querySelector<HTMLInputElement>('[data-selection-end]');
+      const seats = selectionForm.querySelector<HTMLInputElement>('[data-selection-seats]');
+      const minutes = selectionForm.querySelector<HTMLInputElement>('[data-selection-minutes]');
+      const controls = dayControls(draft.day);
+      if (!start || !end || !seats || !minutes || !controls.seats || !controls.minutes) return;
+      start.value = localDateTime(draft.day, draft.start);
+      end.value = localDateTime(draft.day, draft.end);
+      seats.value = controls.seats.value;
+      minutes.value = controls.minutes.value;
+      selectionForm.requestSubmit();
+    });
+
+    root.querySelector('[data-cancel-selection]')?.addEventListener('click', cancelDraft);
+  }
+</script>

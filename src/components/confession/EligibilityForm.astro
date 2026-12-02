@@ -1,0 +1,52 @@
+---
+import SectionHeading from '../SectionHeading.astro';
+
+interface Props {
+  priestKey: string;
+  startDate: string;
+  minimumDays: number;
+  minimumEnabled: boolean;
+  unavailable: boolean;
+}
+
+const { priestKey, startDate, minimumDays, minimumEnabled, unavailable } = Astro.props;
+---
+
+<section class="eligibility" aria-labelledby="eligibility-title">
+  <SectionHeading id="eligibility-title" level="h2" title="Condiții de eligibilitate" icon="shield" />
+  <p class="muted">Se aplică enoriașilor asignați acestui preot când se programează singuri (sau prin reprezentantul familiei/grupului). Programările puse de preot în modul editare nu sunt limitate.</p>
+  {unavailable && <p class="muted" role="alert">Condițiile nu au putut fi încărcate.</p>}
+  <form method="post" action="/api/spovedanie/gestionare">
+    <input type="hidden" name="actiune" value="eligibilitate" />
+    <input type="hidden" name="preot" value={priestKey} />
+    <input type="hidden" name="de_la" value={startDate} />
+    <fieldset class="condition">
+      <legend>Interval minim între programări</legend>
+      <label class="condition-toggle">
+        <input type="checkbox" name="interval_activ" value="1" checked={minimumEnabled} />
+        <span>Condiție activă</span>
+      </label>
+      <label class="field condition-value">
+        <span>Zile calendaristice între două programări</span>
+        <input class="input" type="number" name="zile_minime" min="1" max="365" step="1" value={minimumDays} required />
+      </label>
+      <p class="muted condition-off-note">Condiția este dezactivată: enoriașii se pot programa în orice zi cu locuri libere.</p>
+    </fieldset>
+    <button class="btn btn-primary" type="submit">Salvează condițiile</button>
+  </form>
+</section>
+
+<style>
+  .eligibility { display: grid; gap: 0.7rem; padding: 1rem; border: 1px solid var(--border); border-radius: 0.5rem; background: var(--surface); }
+  .eligibility > p { margin: 0; font-size: 0.88rem; }
+  form { display: grid; gap: 0.8rem; margin: 0; }
+  form .btn { justify-self: start; }
+  .condition { display: grid; gap: 0.6rem; margin: 0; padding: 0.75rem; border: 1px solid var(--border); border-radius: 0.4rem; }
+  .condition legend { padding: 0 0.25rem; font-weight: 650; }
+  .condition-toggle { display: flex; align-items: center; gap: 0.5rem; }
+  .condition-toggle input { width: 1.15rem; height: 1.15rem; accent-color: var(--accent); }
+  .condition-value { max-width: 18rem; }
+  .condition-off-note { display: none; margin: 0; font-size: 0.82rem; }
+  .condition:has(input[name='interval_activ']:not(:checked)) .condition-value { opacity: 0.5; }
+  .condition:has(input[name='interval_activ']:not(:checked)) .condition-off-note { display: block; }
+</style>

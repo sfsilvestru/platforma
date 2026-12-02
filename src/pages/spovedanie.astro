@@ -1,6 +1,7 @@
 ---
 import AppLayout from '../layouts/AppLayout.astro';
 import SectionHeading from '../components/SectionHeading.astro';
+import { revealRows } from '../lib/personal-data/cipher';
 
 interface PriestOption {
   priest_key: string;
@@ -36,6 +37,7 @@ type PublicEvent =
       ends_at: string;
       occupied: boolean;
       my_booking_id: string | null;
+      booked_by: string | null;
     };
 
 type SessionGroup = {
@@ -96,7 +98,7 @@ const assignmentResult = Astro.locals.profile?.role === 'enorias'
 const assignment = ((assignmentResult.data ?? []) as {
   assigned_priest_key: string | null;
   assigned_priest_name: string | null;
-  minimum_booking_interval_days: number;
+  minimum_booking_interval_days: number | null;
   upcoming_other_bookings: number;
 }[])[0];
 if (Astro.locals.profile?.role === 'enorias' && !assignmentResult.error && !assignment?.assigned_priest_key) {
@@ -137,7 +139,11 @@ const restrictionsUnavailable = Boolean(selected && !selected.can_manage && rest
 const restrictedBookingDays = new Set(
   ((restrictionResult.data ?? []) as { blocked_day: string }[]).map((row) => row.blocked_day),
 );
-const calendar = (calendarResult.data ?? []) as CalendarItem[];
+const calendarRows = (calendarResult.data ?? []) as CalendarItem[];
+// Numele celor programați vin din baza de date doar pentru gestionarii programului.
+const calendar = selected?.can_manage
+  ? await revealRows(Astro.locals.personalData, calendarRows, 'booked_by', 'display_name')
+  : calendarRows;
 const events: PublicEvent[] = calendar.flatMap((item): PublicEvent[] => {
   if (item.item_type === 'block') return [{
     type: 'block', id: item.item_id, starts_at: item.starts_at, ends_at: item.ends_at, label: item.label,
@@ -156,6 +162,7 @@ const events: PublicEvent[] = calendar.flatMap((item): PublicEvent[] => {
     ends_at: addMinutes(startsAt, minutesPerSeat),
     occupied: Boolean(item.occupied),
     my_booking_id: !selected?.can_manage ? item.booking_id : null,
+    booked_by: selected?.can_manage ? item.booked_by : null,
   }];
 }).sort((a, b) => a.starts_at.localeCompare(b.starts_at));
 const eventsByDay = new Map<string, typeof events>();
@@ -245,7 +252,7 @@ const notices: Record<string, string> = {
             <li class:list={['my-booking', { inactive: !booking.active }]}>
               <span class="my-booking-when">{dayName(booking.starts_at)}, {booking.starts_at.slice(11, 16)}–{booking.ends_at.slice(11, 16)}</span>
               <span class="my-booking-priest">{booking.priest_name}</span>
-              {!booking.active && <span class="my-booking-state">Inactivă – sesiunea a fost anulată de preot</span>}
+              {!booking.active && <span class="my-booking-state">Inactivă – anulată de preot</span>}
               {booking.active && booking.starts_at.slice(0, 10) === localDate() && (
                 <a class="my-booking-live" href={`/spovedanie/live?preot=${selected.priest_key}#programarea-mea`}>Urmărește live</a>
               )}
@@ -278,6 +285,9 @@ const notices: Record<string, string> = {
         <aside class="inactive-notice" data-inactive-notice data-position="top-right" role="status" aria-live="polite" hidden>
           Din cauza inactivității, disponibilitatea poate fi învechită. Mișcați cursorul sau interacționați cu pagina pentru actualizare.
         </aside>
+        <p class="schedule-changed" data-schedule-changed role="status" hidden>
+          Programul a fost actualizat de preot. <a href={`?preot=${selected.priest_key}&de_la=${startDate}`}>Reîncarcă programul</a>
+        </p>
 
         <nav class="week-nav" aria-label="Navigare calendar">
           <a class="btn" href={`?preot=${selected.priest_key}&de_la=${plusDays(startDate, -7)}`} aria-label="Săptămâna precedentă">←</a>
@@ -291,7 +301,7 @@ const notices: Record<string, string> = {
         <div class="week-table" data-scroll-restoration="schedule-week" role="table" aria-label="Program săptămânal de spovedanie">
           <div class="week-header" role="row">
             {visibleWeekDays.map((day) => (
-              <div class:list={['week-day-heading', `day-${day.status}`, { 'day-restricted': day.restricted }]} role="columnheader" data-weekday={day.date} data-day-status={day.status} data-restricted={day.restricted} aria-label={`${day.label}${day.restricted ? ', indisponibilă: interval minim de 5 zile' : ''}`}>
+              <div class:list={['week-day-heading', `day-${day.status}`, { 'day-restricted': day.restricted }]} role="columnheader" data-weekday={day.date} data-day-status={day.status} data-restricted={day.restricted} aria-label={`${day.label}${day.restricted ? ', indisponibilă: interval minim între programări' : ''}`}>
                 <strong>{day.label.split(',')[0]}</strong>
                 <time datetime={day.date}>{day.date.slice(8, 10)}.{day.date.slice(5, 7)}</time>
               </div>
@@ -332,9 +342,10 @@ const notices: Record<string, string> = {
                             data-open-reservation={slot.id}
                             aria-pressed={slot.occupied || Boolean(slot.my_booking_id) || day.restricted}
                             disabled={slot.occupied || Boolean(slot.my_booking_id) || day.restricted || restrictionsUnavailable}
-                            aria-label={`${day.label}, ${slot.starts_at.slice(11, 16)}–${slot.ends_at.slice(11, 16)}, ${day.restricted ? 'indisponibil: interval minim de 5 zile' : slot.occupied ? 'ocupat' : 'disponibil'}`}
+                            aria-label={`${day.label}, ${slot.starts_at.slice(11, 16)}–${slot.ends_at.slice(11, 16)}, ${day.restricted ? 'indisponibil: interval minim între programări' : slot.occupied ? 'ocupat' : 'disponibil'}`}
                           >
                             <span class="slot-clock"><time>{slot.starts_at.slice(11, 16)}</time><span>–</span><time>{slot.ends_at.slice(11, 16)}</time></span>
+                            {selected.can_manage && <span class="slot-person" data-slot-person>{slot.booked_by ?? ''}</span>}
                           </button>
                           {!selected.can_manage && (
                             <form class="cancel-booking" method="post" action="/api/spovedanie/rezervare" data-own-booking hidden>
@@ -503,6 +514,12 @@ const notices: Record<string, string> = {
   .week-day-column .slot-event.occupied .slot-action, .week-day-column .slot-event.mine .slot-action { border-color: color-mix(in srgb, var(--liturgic) 68%, var(--border)); background: color-mix(in srgb, var(--liturgic) 35%, var(--surface)); box-shadow: inset 0 2px 4px rgb(0 0 0 / 0.3); color: var(--text); cursor: not-allowed; }
   .week-day-column .slot-event.restricted:not(.mine) .slot-action { border-color: var(--border); background: color-mix(in srgb, var(--text-muted) 17%, var(--surface)); box-shadow: none; color: var(--text-muted); filter: grayscale(1); cursor: not-allowed; }
   .week-day-column .slot-clock { display: flex; gap: 0.2rem; font-size: 0.72rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .week-day-column .slot-action:has(.slot-person:not(:empty)) { flex-wrap: wrap; }
+  .slot-person { flex-basis: 100%; min-width: 0; overflow: hidden; font-size: 0.68rem; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+  .slot-person:empty { display: none; }
+  .slot-event.removed .slot-action { opacity: 0.45; text-decoration: line-through; }
+  .schedule-changed { margin: 0; padding: 0.55rem 0.7rem; border: 1px solid var(--accent); border-radius: 0.35rem; background: var(--surface-2); font-size: 0.85rem; }
+  .schedule-changed[hidden] { display: none; }
   .week-day-column .slot-clock span { color: var(--text-muted); }
   .week-day-column .block-event { min-height: 1.55rem; display: flex; align-items: center; justify-content: flex-start; gap: 0.3rem; padding: 0.15rem 0.35rem; border: 0; border-radius: 0.2rem; background: color-mix(in srgb, var(--text-muted) 20%, var(--surface)); color: var(--text-muted); font-size: 0.65rem; line-height: 1.15; }
   .week-day-column .block-event time { flex: 0 0 auto; font-size: 0.62rem; font-variant-numeric: tabular-nums; }
@@ -567,9 +584,11 @@ const notices: Record<string, string> = {
     endsAt: string;
     occupied: boolean;
     myBookingId: string | null;
+    bookedBy?: string | null;
   }
 
   const schedule = document.querySelector<HTMLElement>('[data-selected-priest]');
+  const scheduleChanged = document.querySelector<HTMLElement>('[data-schedule-changed]');
   const liveState = document.querySelector<HTMLElement>('[data-live-state]');
   const liveIndicator = document.querySelector<HTMLElement>('[data-live-indicator]');
   const visitorCount = document.querySelector<HTMLElement>('[data-active-visitors]');
@@ -637,7 +656,7 @@ const notices: Record<string, string> = {
       const column = dayColumns.find((candidate) => candidate.dataset.dayColumn === date);
       header.dataset.restricted = String(restricted);
       header.classList.toggle('day-restricted', restricted);
-      header.setAttribute('aria-label', `${header.textContent?.trim() ?? ''}${restricted ? ', indisponibilă: interval minim de 5 zile' : ''}`);
+      header.setAttribute('aria-label', `${header.textContent?.trim() ?? ''}${restricted ? ', indisponibilă: interval minim între programări' : ''}`);
       column?.classList.toggle('policy-restricted', restricted);
       column?.setAttribute('data-restricted', String(restricted));
       for (const article of column?.querySelectorAll<HTMLElement>('[data-live-slot]') ?? []) {
@@ -779,7 +798,10 @@ const notices: Record<string, string> = {
 
   function applySlot(slot: LiveSlot) {
     const article = schedule?.querySelector<HTMLElement>(`[data-live-slot="${slot.id}"]`);
-    if (!article) return;
+    if (!article) return false;
+    const person = article.querySelector<HTMLElement>('[data-slot-person]');
+    if (person) person.textContent = slot.bookedBy ?? '';
+    article.classList.remove('removed');
     article.dataset.occupied = String(slot.occupied);
     article.dataset.myBooking = slot.myBookingId ?? '';
     article.classList.toggle('full', slot.occupied);
@@ -805,6 +827,30 @@ const notices: Record<string, string> = {
     }
     syncStaleControls();
     if (slot.occupied) closePopover(article);
+    return true;
+  }
+
+  /** Sesiunile șterse sau modificate de preot dispar din răspuns; cele noi cer reîncărcarea paginii. */
+  function applySchedule(slots: LiveSlot[]) {
+    const current = new Set(slots.map((slot) => slot.id));
+    let changed = false;
+    for (const slot of slots) {
+      if (!applySlot(slot)) changed = true;
+    }
+    for (const article of schedule?.querySelectorAll<HTMLElement>('[data-live-slot]') ?? []) {
+      if (current.has(article.dataset.liveSlot ?? '')) continue;
+      changed = true;
+      article.dataset.occupied = 'true';
+      article.classList.add('removed', 'occupied');
+      article.classList.remove('available');
+      const button = article.querySelector<HTMLButtonElement>('[data-open-reservation]');
+      if (button) {
+        button.disabled = true;
+        button.setAttribute('aria-pressed', 'true');
+      }
+      closePopover(article);
+    }
+    if (scheduleChanged) scheduleChanged.hidden = !changed;
   }
 
   function updateDayAvailability() {
@@ -849,7 +895,7 @@ const notices: Record<string, string> = {
       });
       if (!response.ok) throw new Error('live-unavailable');
       const data = await response.json() as { slots: LiveSlot[]; activeParishioners: number; restrictedDays: string[] };
-      for (const slot of data.slots) applySlot(slot);
+      applySchedule(data.slots);
       applyRestrictedDays(data.restrictedDays);
       updateDayAvailability();
       availabilityFailures = 0;

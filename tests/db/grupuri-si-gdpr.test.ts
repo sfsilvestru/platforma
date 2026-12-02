@@ -179,10 +179,12 @@ describe('programare în numele unui membru', () => {
     const family = await createFamily(familyAdmin, 1);
     await as(admin, 'select public.decide_group_request($1, true)', [family]);
     const child = await createMember(familyAdmin, family, 'Copil Spovedanie');
+    await db.query('insert into public.confession_edit_sessions (priest_key) select priest_key from public.confession_priests');
     const slot = (await as<{ id: string }>(priest,
       'select public.create_confession_slot($1, $2::timestamp, $3::timestamp, 2) as id',
       ['alexandru_gherasim', '2027-01-15 10:00:00', '2027-01-15 10:30:00'],
     ))[0].id;
+    await db.query('update public.confession_slots set published_at = now()');
 
     await expect(as(stranger, 'select * from public.confession_assignment_for($1)', [child])).rejects.toThrow(/Neautorizat/);
     expect(await as(familyAdmin, 'select * from public.confession_sessions_for($1, $2::date, $3::date)', [child, '2027-01-10', '2027-01-20'])).toEqual([]);
@@ -205,6 +207,7 @@ describe('programare în numele unui membru', () => {
       'select public.create_confession_slot($1, $2::timestamp, $3::timestamp, 1) as id',
       ['adrian_argintariu', '2027-01-16 10:00:00', '2027-01-16 10:30:00'],
     ))[0].id;
+    await db.query('update public.confession_slots set published_at = now()');
     await expect(as(familyAdmin, 'select public.book_first_confession_seat_for($1, $2)', [child, other])).rejects.toThrow(/duhovnicul/);
   });
 });
