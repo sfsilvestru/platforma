@@ -1,7 +1,7 @@
 import type { APIRoute } from 'astro';
 import { isUuid, jsonResponse } from '../../../lib/http';
 import { getMessage, loadParsed, mailRpcError, storageUnavailableResponse } from '../../../lib/mail/endpoint';
-import { loadMailStore } from '../../../lib/mail/runtime';
+import { loadRequestMailStore } from '../../../lib/mail/request-store';
 
 /** Tipuri afișate direct în browser (previzualizare); restul se descarcă. */
 const PREVIEW_TYPES = new Set([
@@ -36,7 +36,7 @@ export const GET: APIRoute = async ({ url, locals }) => {
   if (!isUuid(id) || (!eml && !/^\d{1,3}$/.test(index ?? ''))) return jsonResponse({ error: 'Cerere invalidă.' }, 400);
   const { row, error } = await getMessage(locals.supabase, id);
   if (error || !row) return error ? mailRpcError(error) : jsonResponse({ error: 'Mesaj inexistent.' }, 404);
-  const store = await loadMailStore();
+  const store = await loadRequestMailStore();
   if (!store) return storageUnavailableResponse();
 
   if (eml) {

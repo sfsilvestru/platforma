@@ -37,3 +37,17 @@ export function invitationEmail(link: string, expiresAt: Date) {
     note: 'Dacă nu așteptați această invitație, puteți ignora mesajul.',
   });
 }
+
+/** Anunțul pentru un cont creat cu parolă inițială: parola nu se trimite, ci se află de la parohie. */
+export function accountNoticeEmail(loginLink: string, displayName: string, accountId: number) {
+  return renderEmail({
+    subject: 'Contul dumneavoastră – platforma Parohiei Sfântul Silvestru',
+    paragraphs: [
+      'Pentru dumneavoastră a fost creat un cont pe platforma Parohiei Sfântul Silvestru din București.',
+      `Nume de utilizator: ${displayName} (ID cont: ${accountId}).`,
+      'Parola inițială o aflați de la reprezentanții parohiei. După autentificare o puteți schimba din Profil → Securitate.',
+    ],
+    action: { label: 'Autentificare', url: loginLink },
+    note: 'Dacă nu ați solicitat un cont, puteți ignora mesajul sau puteți anunța parohia.',
+  });
+}

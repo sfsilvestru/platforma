@@ -21,7 +21,7 @@ Developerul poate acorda individual orice funcție de moderare sau administrare 
 
 | Cheie | Funcție | Stare |
 | --- | --- | --- |
-| `utilizatori.invitare` | Invitare enoriași prin e-mail, din pagina `/utilizatori` | activ |
+| `utilizatori.invitare` | Invitare enoriași prin e-mail, din pagina `/utilizatori`; vede lista utilizatorilor și poate suspenda sau șterge enoriași | activ |
 | `familie.acordare` | Acordarea dreptului de administrare a familiei | activ |
 
 Pentru evidența abonamentelor (de exemplu ziarul „Lumina”), developerul îi poate acorda:

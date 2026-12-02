@@ -237,7 +237,7 @@ export function initMailbox(root: HTMLElement) {
     $('[data-mb-title]').textContent = box.label;
     $('[data-mb-address]').textContent = box.address
       ?? (box.kind === 'intern' ? 'Mesaje interne cu preoții și parohia, doar în platformă' : 'Fără adresă externă (domeniul nu este configurat)');
-    $('[data-mb-settings]').hidden = !(box.kind === 'preot' && box.isOwner);
+    $('[data-mb-settings]').hidden = !((box.kind === 'preot' && box.isOwner) || box.kind === 'parohie');
     $('[data-mb-contacts]').hidden = box.kind === 'intern';
     for (const button of root.querySelectorAll<HTMLButtonElement>('[data-mb-box]')) {
       button.setAttribute('aria-pressed', String(button.dataset.mbBox === box.id));
@@ -1138,11 +1138,64 @@ export function initMailbox(root: HTMLElement) {
 
   const settingsDialog = $<HTMLDialogElement>('[data-mb-settings-dialog]');
   const settingsForm = $<HTMLFormElement>('[data-mb-settings-form]');
+  const forwardsPanel = $('[data-mb-forwards]');
+  const forwardList = $('[data-mb-forward-list]');
+  const forwardForm = $<HTMLFormElement>('[data-mb-forward-form]');
+  const forwardStatus = $('[data-mb-forward-status]');
+
+  async function loadForwards() {
+    forwardStatus.textContent = 'Se încarcă…';
+    try {
+      const data = await api<{ forwards: { id: string; address: string; verified: boolean }[] }>(`/api/corespondenta/setari?mailbox=${box.id}`);
+      forwardList.replaceChildren(...data.forwards.map((item) => {
+        const entry = document.createElement('li');
+        const label = Object.assign(document.createElement('span'), { textContent: `${item.address}${item.verified ? '' : ' (așteaptă confirmarea)'}` });
+        const remove = Object.assign(document.createElement('button'), { type: 'button', className: 'btn', textContent: 'Elimină' });
+        remove.addEventListener('click', async () => {
+          if (!window.confirm(`Eliminați ${item.address}?`)) return;
+          try {
+            await post('/api/corespondenta/setari', { action: 'forward_remove', forward: item.id });
+            await loadForwards();
+          } catch (error) {
+            forwardStatus.textContent = errorText(error, 'Adresa nu a putut fi eliminată.');
+          }
+        });
+        entry.append(label, remove);
+        return entry;
+      }));
+      forwardStatus.textContent = data.forwards.length ? '' : 'Nicio adresă de redirecționare.';
+    } catch (error) {
+      forwardStatus.textContent = errorText(error, 'Adresele nu pot fi încărcate.');
+    }
+  }
+
+  forwardForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const input = forwardForm.elements.namedItem('address') as HTMLInputElement;
+    try {
+      await post('/api/corespondenta/setari', { action: 'forward_add', mailbox: box.id, address: input.value.trim() });
+      input.value = '';
+      await loadForwards();
+    } catch (error) {
+      forwardStatus.textContent = errorText(error, 'Adresa nu a putut fi adăugată.');
+    }
+  });
+
   $('[data-mb-settings]').addEventListener('click', () => {
+    const parish = box.kind === 'parohie';
+    settingsForm.hidden = parish;
+    forwardsPanel.hidden = !parish;
+    if (parish) {
+      forwardList.replaceChildren();
+      forwardForm.reset();
+      settingsDialog.showModal();
+      void loadForwards();
+      return;
+    }
     (settingsForm.elements.namedItem('forward_address') as HTMLInputElement).value = box.forwardAddress ?? '';
     (settingsForm.elements.namedItem('forward_enabled') as HTMLInputElement).checked = box.forwardEnabled;
     $('[data-mb-settings-verified]').textContent = box.forwardAddress
-      ? box.forwardVerified ? 'Adresa este confirmată de developer.' : 'Adresa așteaptă confirmarea developerului (verificare în Cloudflare).'
+      ? box.forwardVerified ? 'Adresa este confirmată de developer.' : 'Adresa așteaptă confirmarea developerului.'
       : '';
     $('[data-mb-settings-relay]').textContent = box.relayAddress
       ? `Din căsuța privată confirmată puteți scrie în numele acestei căsuțe la ${box.relayAddress}, cu destinatarul la începutul subiectului: [ID cont], [ID cont intern] sau [adresa@exemplu.ro]. Mesajul ajunge și în Trimise.`

@@ -10,7 +10,7 @@ import {
   storageUnavailableResponse,
 } from '../../../lib/mail/endpoint';
 import { formatAddress } from '../../../lib/mail/mime';
-import { loadMailStore } from '../../../lib/mail/runtime';
+import { loadRequestMailStore } from '../../../lib/mail/request-store';
 import { sendExternal, senderAddress } from '../../../lib/mail/service';
 import { reveal } from '../../../lib/personal-data/cipher';
 
@@ -24,7 +24,7 @@ export const GET: APIRoute = async ({ url, locals }) => {
   if (!row) return jsonResponse({ error: 'Mesaj inexistent.' }, 404);
   const box = await findMailbox(supabase, cipher, row.mailbox_id);
   if (!box) return jsonResponse({ error: 'Mesaj inexistent.' }, 404);
-  const store = await loadMailStore();
+  const store = await loadRequestMailStore();
   if (!store) return storageUnavailableResponse();
 
   let loaded;
@@ -93,7 +93,7 @@ export const POST: APIRoute = async ({ request, url, locals }) => {
   if (error || !row) return mailRpcError(error);
   const box = await findMailbox(supabase, cipher, row.mailbox_id);
   if (!box?.address || !row.party_email) return jsonResponse({ error: 'Mesajul nu poate fi retrimis.' }, 400);
-  const store = await loadMailStore();
+  const store = await loadRequestMailStore();
   if (!store) return storageUnavailableResponse();
   const loaded = await loadParsed(store, row.object_key);
   if (!loaded) return jsonResponse({ error: 'Originalul mesajului lipsește din stocare.' }, 410);

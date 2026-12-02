@@ -9,7 +9,9 @@ import type { MailObjectStore } from './storage';
 /**
  * Recepția e-mailurilor externe, independentă de furnizor: adaptorul (azi Cloudflare Email Routing, vezi
  * `cloudflare-inbound.ts`) transmite plicul SMTP și conținutul brut, apoi aplică rezultatul (salvare, redirecționare
- * către adresa privată verificată sau respingere). Rulează cu clientul cu cheia secretă, fără sesiune de utilizator.
+ * directă sau respingere). Redirecționarea prin platformă (implicită) se face aici: o copie trimisă prin furnizorul de
+ * e-mail de la adresa de redirecționare (ex. platforma@), niciodată de la adresa la care scriu enoriașii. Rulează cu
+ * clientul cu cheia secretă, fără sesiune de utilizator.
  */
 export interface InboundDeps {
   admin: SupabaseClient;
@@ -27,16 +29,28 @@ export interface InboundEnvelope {
   readRaw(): Promise<Uint8Array>;
 }
 
+/**
+ * `forwardTo` conține adresele pentru redirecționarea directă a adaptorului (doar în modul `direct`).
+ * `forwarded`: mesajul nu a putut fi arhivat, dar copiile au fost trimise prin platformă.
+ * `ignored`: mesaj la adresa de redirecționare de la o adresă neînregistrată; se acceptă fără procesare.
+ */
 export type InboundOutcome =
-  | { action: 'stored' | 'duplicate'; forwardTo: string | null }
-  | { action: 'forward-only'; forwardTo: string }
-  | { action: 'relayed' }
+  | { action: 'stored' | 'duplicate'; forwardTo: string[] }
+  | { action: 'forward-only'; forwardTo: string[] }
+  | { action: 'forwarded' | 'relayed' | 'ignored' }
   | { action: 'reject'; reason: string };
 
 interface InboundSettings {
   domain: string | null;
   relay_local: string;
   inbound_enabled: boolean;
+  forward_mode: 'platforma' | 'direct';
+}
+
+interface InboundRoute {
+  mailbox_id: string;
+  forward_addresses: string[] | null;
+  contact_status: string | null;
 }
 
 const reject = (reason: string): InboundOutcome => ({ action: 'reject', reason });
@@ -68,61 +82,141 @@ export async function processInbound(deps: InboundDeps, envelope: InboundEnvelop
     p_sender_lookup: senderLookup,
   });
   if (routeError) throw new Error(`Rutarea nu este disponibilă (${routeError.code ?? 'necunoscut'}).`);
-  const route = (routes as { mailbox_id: string; forward_address: string | null; contact_status: string | null }[] | null)?.[0];
+  const route = (routes as InboundRoute[] | null)?.[0];
   if (!route) return reject('Adresă inexistentă.');
   if (route.contact_status === 'blocat') return reject('Mesajul a fost refuzat de destinatar.');
   const spam = route.contact_status === 'spam';
-  const forwardTo = route.forward_address && !spam ? await cipher.open('email', route.forward_address) : null;
+  // Mesajele venite din propriul domeniu (ex. copii trimise de platformă) nu se redirecționează: ar crea bucle.
+  const forwards = spam || splitAddress(from).domain === settings.domain
+    ? []
+    : (await Promise.all((route.forward_addresses ?? []).map((address) => cipher.open('email', address)))).filter((address) => address !== from);
+  const direct = settings.forward_mode === 'direct';
+  const forwardOnly: InboundOutcome = { action: 'forward-only', forwardTo: forwards };
 
-  if (envelope.size > MAX_INBOUND_BYTES || !deps.store) {
-    if (forwardTo) return { action: 'forward-only', forwardTo };
-    return reject(deps.store ? 'Mesaj prea mare.' : 'Căsuța nu poate primi mesaje momentan.');
+  if (envelope.size > MAX_INBOUND_BYTES) return direct && forwards.length ? forwardOnly : reject('Mesaj prea mare.');
+  if (!deps.store && (direct || !forwards.length)) {
+    return direct && forwards.length ? forwardOnly : reject('Căsuța nu poate primi mesaje momentan.');
   }
 
-  try {
-    const raw = await envelope.readRaw();
-    const parsed = await parseMime(raw);
-    const partyEmail = normalizeEmail(parsed.from?.address) ?? from;
-    const stored = await storeRaw(deps.store, raw);
-    const [subject, partyName, sealedEmail, partyLookup, hash] = await Promise.all([
-      cipher.seal('mail_subject', parsed.subject.replace(/[\r\n]+/g, ' ').slice(0, 300) || '(Fără subiect)'),
-      seal(cipher, 'display_name', parsed.from?.name, 120),
-      cipher.seal('email', partyEmail),
-      cipher.lookup('email', partyEmail),
-      sha256Hex(raw),
-    ]);
-    const { data: id, error } = await admin.rpc('mail_ingest', {
-      p_mailbox: route.mailbox_id,
-      p_message: stored.id,
-      p_object_key: stored.key,
-      p_size: stored.size,
-      p_has_attachments: parsed.attachments.length > 0,
-      p_subject: subject,
-      p_party_name: partyName,
-      p_party_email: sealedEmail,
-      p_party_lookup: partyLookup,
-      p_rfc_message_id: parsed.messageId,
-      p_in_reply_to: parsed.inReplyTo,
-      p_content_hash: hash,
-      p_folder: spam ? 'deleted' : 'inbox',
-    });
-    if (error || !id) {
-      await deps.store.delete([stored.key]);
-      if (error) throw new Error(`Mesajul nu a putut fi indexat (${error.code ?? 'necunoscut'}).`);
-      return { action: 'duplicate', forwardTo: null };
-    }
-    return { action: 'stored', forwardTo };
-  } catch (error) {
-    // Dacă arhivarea eșuează, mesajul ajunge totuși la titular prin redirecționare.
-    if (forwardTo) {
+  const raw = await envelope.readRaw();
+  const parsed = await parseMime(raw);
+  const partyEmail = normalizeEmail(parsed.from?.address) ?? from;
+  let stored = false;
+  if (deps.store) {
+    try {
+      const result = await archive(deps.store, deps, cipher, route.mailbox_id, raw, parsed, partyEmail, spam);
+      if (result === 'duplicate') return { action: 'duplicate', forwardTo: [] };
+      stored = true;
+    } catch (error) {
+      // Dacă arhivarea eșuează, mesajul ajunge totuși la destinatari prin redirecționare.
+      if (!forwards.length) throw error;
       console.error('Arhivarea e-mailului a eșuat; se folosește redirecționarea', { message: error instanceof Error ? error.message : 'necunoscut' });
-      return { action: 'forward-only', forwardTo };
+      if (direct) return forwardOnly;
     }
-    throw error;
+  }
+  if (direct) return { action: 'stored', forwardTo: forwards };
+  if (forwards.length) {
+    await forwardViaPlatform(deps, settings as InboundSettings & { domain: string }, `${local}@${domain}`, parsed, partyEmail, forwards);
+  }
+  return stored ? { action: 'stored', forwardTo: [] } : { action: 'forwarded' };
+}
+
+async function archive(
+  store: MailObjectStore,
+  deps: InboundDeps,
+  cipher: PersonalDataCipher,
+  mailbox: string,
+  raw: Uint8Array,
+  parsed: ParsedMail,
+  partyEmail: string,
+  spam: boolean,
+): Promise<'stored' | 'duplicate'> {
+  const stored = await storeRaw(store, raw);
+  const [subject, partyName, sealedEmail, partyLookup, hash] = await Promise.all([
+    cipher.seal('mail_subject', parsed.subject.replace(/[\r\n]+/g, ' ').slice(0, 300) || '(Fără subiect)'),
+    seal(cipher, 'display_name', parsed.from?.name, 120),
+    cipher.seal('email', partyEmail),
+    cipher.lookup('email', partyEmail),
+    sha256Hex(raw),
+  ]);
+  const { data: id, error } = await deps.admin.rpc('mail_ingest', {
+    p_mailbox: mailbox,
+    p_message: stored.id,
+    p_object_key: stored.key,
+    p_size: stored.size,
+    p_has_attachments: parsed.attachments.length > 0,
+    p_subject: subject,
+    p_party_name: partyName,
+    p_party_email: sealedEmail,
+    p_party_lookup: partyLookup,
+    p_rfc_message_id: parsed.messageId,
+    p_in_reply_to: parsed.inReplyTo,
+    p_content_hash: hash,
+    p_folder: spam ? 'deleted' : 'inbox',
+  });
+  if (error || !id) {
+    await store.delete([stored.key]);
+    if (error) throw new Error(`Mesajul nu a putut fi indexat (${error.code ?? 'necunoscut'}).`);
+    return 'duplicate';
+  }
+  return 'stored';
+}
+
+/** Subiectul copiei redirecționate: adresa interlocutorului între paranteze, ca răspunsul să ajungă la el. */
+export function forwardSubject(partyEmail: string, subject: string): string {
+  const clean = subject.replace(/[\r\n]+/g, ' ').trim() || '(Fără subiect)';
+  return clean.toLowerCase().includes(`[${partyEmail}]`) ? clean : `[${partyEmail}] ${clean}`;
+}
+
+/**
+ * Copia trimisă prin platformă către adresele de redirecționare ale căsuței, de la adresa de redirecționare: un răspuns
+ * („Reply”) din adresa înregistrată ajunge înapoi la platformă și pleacă în numele căsuței (vezi `relay`).
+ */
+async function forwardViaPlatform(
+  deps: InboundDeps,
+  settings: InboundSettings & { domain: string },
+  mailboxAddress: string,
+  parsed: ParsedMail,
+  partyEmail: string,
+  targets: readonly string[],
+): Promise<void> {
+  const relayAddress = `${settings.relay_local}@${settings.domain}`;
+  const sender = parsed.from?.name ? `${parsed.from.name.replace(/[\r\n]+/g, ' ').trim()} <${partyEmail}>` : partyEmail;
+  const text = [
+    `Mesaj primit la ${mailboxAddress} de la ${sender}.`,
+    `Pentru a răspunde folosiți „Reply”: răspunsul trece prin ${relayAddress} și pleacă în numele ${mailboxAddress} către adresa dintre paranteze de la începutul subiectului.`,
+    '',
+    '----------',
+    '',
+    parsed.text,
+  ].join('\n');
+  const attachments = parsed.attachments.map((file) => ({ filename: file.filename, contentType: file.contentType, content: file.content }));
+  for (const target of targets) {
+    const result = await sendExternal(deps.email, {
+      from: { address: relayAddress, name: 'Corespondența parohiei' },
+      to: target,
+      subject: forwardSubject(partyEmail, parsed.subject),
+      text,
+      attachments,
+      messageId: newMessageId(settings.domain),
+    });
+    if (result.status !== 'acceptat') console.error('Redirecționarea prin platformă a eșuat', { status: result.status, error: result.error });
   }
 }
 
-/** Mesaj de la adresa privată verificată a unui preot către adresa de redirecționare: se trimite în numele căsuței lui. */
+interface RelaySender {
+  mailbox_id: string;
+  kind: 'preot' | 'parohie';
+  owner_profile_id: string | null;
+  owner_name: string | null;
+  mailbox_name: string | null;
+  local_part: string;
+}
+
+/**
+ * Mesaj de la o adresă de redirecționare înregistrată către adresa de redirecționare a platformei: pleacă în numele
+ * căsuței preotului (adresa lui privată) sau al căsuței comune (adresele ei). Alte adrese sunt ignorate.
+ */
 async function relay(
   deps: InboundDeps,
   cipher: PersonalDataCipher,
@@ -130,15 +224,13 @@ async function relay(
   envelope: InboundEnvelope,
   from: string | null,
 ): Promise<InboundOutcome> {
-  if (!from || !envelope.authenticated) {
-    return reject('Doar adresa privată verificată a unui preot poate trimite prin această adresă.');
-  }
+  if (!from || !envelope.authenticated) return { action: 'ignored' };
   const { data: senders, error: senderError } = await deps.admin.rpc('mail_relay_sender', {
     p_forward_lookup: await cipher.lookup('email', from),
   });
   if (senderError) throw new Error(`Expeditorul nu poate fi verificat (${senderError.code ?? 'necunoscut'}).`);
-  const sender = (senders as { mailbox_id: string; owner_profile_id: string; owner_name: string; local_part: string }[] | null)?.[0];
-  if (!sender) return reject('Doar adresa privată verificată a unui preot poate trimite prin această adresă.');
+  const sender = (senders as RelaySender[] | null)?.[0];
+  if (!sender) return { action: 'ignored' };
   if (envelope.size > MAX_COMPOSE_BYTES) return reject('Mesaj prea mare (maximum 20 MB).');
   if (!deps.store) return reject('Stocarea corespondenței nu este configurată.');
 
@@ -146,15 +238,18 @@ async function relay(
   const spec = parseRelaySubject(parsed.subject);
   if (!spec) return reject('Subiectul trebuie să înceapă cu [ID cont], [ID cont intern] sau [adresa@exemplu.ro].');
 
-  const ownerName = (await reveal(cipher, 'display_name', sender.owner_name)) ?? 'Preot';
+  const fromName = sender.kind === 'parohie'
+    ? (sender.mailbox_name ?? 'Parohia')
+    : ((await reveal(cipher, 'display_name', sender.owner_name)) ?? 'Preot');
   const fromAddress = `${await cipher.open('email', sender.local_part)}@${domain}`;
+  const actor = sender.kind === 'parohie' ? null : sender.owner_profile_id;
 
   let targetProfile: string | null = null;
   let recipientName: string | null = null;
   let recipientEmail: string | null = null;
   if (spec.target.kind === 'cont') {
     const { data, error } = await deps.admin.rpc('mail_resolve_account_as', {
-      p_actor: sender.owner_profile_id,
+      p_actor: actor,
       p_mailbox: sender.mailbox_id,
       p_account: spec.target.accountId,
     });
@@ -168,9 +263,9 @@ async function relay(
   }
 
   return sendAsMailbox(deps, cipher, parsed, {
-    actor: sender.owner_profile_id,
+    actor,
     mailbox: sender.mailbox_id,
-    from: { address: fromAddress, name: ownerName },
+    from: { address: fromAddress, name: fromName },
     subject: spec.subject,
     targetProfile,
     recipientName,
@@ -183,7 +278,8 @@ async function sendAsMailbox(
   cipher: PersonalDataCipher,
   parsed: ParsedMail,
   options: {
-    actor: string;
+    /** `null` doar pentru căsuța comună (fără utilizator). */
+    actor: string | null;
     mailbox: string;
     from: { address: string; name: string };
     subject: string;

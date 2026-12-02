@@ -22,15 +22,21 @@ interface WaitUntilContext {
   waitUntil(promise: Promise<unknown>): void;
 }
 
-function mailDeps(env: WorkerEnv): InboundDeps {
+async function mailDeps(env: WorkerEnv): Promise<InboundDeps> {
   if (!env.SUPABASE_URL || !env.SUPABASE_SECRET_KEY) throw new Error('Configurarea Supabase lipsește din Worker.');
   const admin = createClient(env.SUPABASE_URL, env.SUPABASE_SECRET_KEY, {
     global: { fetch: (input, init) => fetch(input, { ...init, signal: init?.signal ?? AbortSignal.timeout(8000) }) },
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
   });
+  let store: InboundDeps['store'] = null;
+  try {
+    store = await mailStoreFromEnv(env, admin, env.APP_CONFIG_ENCRYPTION_KEY);
+  } catch (error) {
+    console.error('Stocarea corespondenței nu a putut fi încărcată', { message: error instanceof Error ? error.message : 'necunoscut' });
+  }
   return {
     admin,
-    store: mailStoreFromEnv(env),
+    store,
     cipher: env.PERSONAL_DATA_ENCRYPTION_KEY ? createPersonalDataCipher(env.PERSONAL_DATA_ENCRYPTION_KEY) : null,
     email: createEmailService(() => loadEmailProvider(() => admin, env.APP_CONFIG_ENCRYPTION_KEY)),
   };
@@ -42,7 +48,7 @@ export default {
   async email(message: CloudflareEmailMessage, env: WorkerEnv): Promise<void> {
     let deps: InboundDeps;
     try {
-      deps = mailDeps(env);
+      deps = await mailDeps(env);
     } catch (error) {
       console.error('Recepția e-mailului nu este configurată', { message: error instanceof Error ? error.message : 'necunoscut' });
       message.setReject('Mesajul nu a putut fi procesat momentan. Încercați din nou mai târziu.');
@@ -53,8 +59,8 @@ export default {
 
   async scheduled(_controller: unknown, env: WorkerEnv, context: WaitUntilContext): Promise<void> {
     context.waitUntil(
-      Promise.resolve()
-        .then(() => runMailMaintenance(mailDeps(env)))
+      mailDeps(env)
+        .then((deps) => runMailMaintenance(deps))
         .catch((error: unknown) => console.error('Sarcina programată a eșuat', { message: error instanceof Error ? error.message : 'necunoscut' })),
     );
   },

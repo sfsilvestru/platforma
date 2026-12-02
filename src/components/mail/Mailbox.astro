@@ -216,8 +216,8 @@ const ICONS = {
     <form class="mb-form" data-mb-settings-form>
       <p class="muted">
         Mesajele externe primite la adresa căsuței pot fi redirecționate și către o adresă privată (Gmail, Yahoo etc.).
-        Redirecționarea pornește după ce developerul confirmă adresa în Cloudflare (primiți un e-mail de verificare de la Cloudflare).
-        Mesajele interne de la enoriași rămân doar în platformă.
+        Copia vine de la adresa platformei, cu adresa expeditorului la începutul subiectului; „Reply” pleacă în numele
+        căsuței. Redirecționarea pornește după ce developerul confirmă adresa. Mesajele interne de la enoriași rămân doar în platformă.
       </p>
       <label class="field"><span>Adresa privată</span><input class="input" type="email" name="forward_address" maxlength="254" autocomplete="email" /></label>
       <label class="mb-check"><input type="checkbox" name="forward_enabled" /> Redirecționează mesajele externe către această adresă</label>
@@ -226,6 +226,19 @@ const ICONS = {
       <p class="mb-form-status" data-mb-settings-status role="status"></p>
       <div class="mb-form-actions"><button type="submit" class="btn btn-primary"><Save size={18} aria-hidden="true" />Salvează</button></div>
     </form>
+    <div class="mb-form" data-mb-forwards hidden>
+      <p class="muted">
+        Copiile mesajelor externe primite la adresa căsuței comune pleacă de la adresa platformei către adresele de mai jos
+        (cel mult 10, diferite de adresele personale ale preoților). Din aceste adrese, „Reply” pleacă în numele căsuței comune.
+        Adresele noi primesc copii după confirmarea developerului.
+      </p>
+      <ul class="mb-forwards" data-mb-forward-list></ul>
+      <form class="mb-forward-add" data-mb-forward-form>
+        <label class="field"><span>Adresă nouă</span><input class="input" type="email" name="address" maxlength="254" required autocomplete="off" /></label>
+        <button type="submit" class="btn btn-primary">Adaugă</button>
+      </form>
+      <p class="mb-form-status" data-mb-forward-status role="status"></p>
+    </div>
   </dialog>
 
   <template data-mb-icons>
@@ -314,6 +327,7 @@ const ICONS = {
   .mailbox :global(.mb-file-content pre) { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; text-align: left; font-size: 0.8rem; }
 
   .mb-form { display: grid; gap: 0.9rem; padding: 1rem; }
+  .mb-form[hidden] { display: none; }
   .mb-form p { margin: 0; font-size: 0.875rem; }
   .mb-recipient, .mb-retained { display: grid; gap: 0.7rem; min-width: 0; margin: 0; padding: 0.8rem; border: 1px solid var(--border); border-radius: 0.6rem; }
   .mb-recipient legend, .mb-retained legend { padding: 0 0.3rem; font-weight: 600; }
@@ -324,6 +338,10 @@ const ICONS = {
   .mb-check { display: flex; gap: 0.5rem; align-items: flex-start; }
   .mailbox :global(.mb-form-status) { color: var(--danger); overflow-wrap: anywhere; }
   .mb-form-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+  .mb-forwards { display: grid; gap: 0.4rem; margin: 0; padding: 0; list-style: none; font-size: 0.875rem; }
+  .mb-forwards :global(li) { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; overflow-wrap: anywhere; }
+  .mb-forward-add { display: flex; flex-wrap: wrap; align-items: end; gap: 0.5rem; }
+  .mb-forward-add .field { flex: 1 1 14rem; display: grid; gap: 0.3rem; }
 
   .mb-contacts-body { display: grid; gap: 0.75rem; padding: 1rem; }
   .mb-contacts-body > .mb-status { padding: 0; }

@@ -1,9 +1,14 @@
 import type { APIRoute } from 'astro';
 import { AccountError } from '../../../lib/auth/provider';
-import { sealedIdentityParams } from '../../../lib/personal-data/cipher';
+import { sealedIdentityParams, sealedNameParams } from '../../../lib/personal-data/cipher';
 import { createSupabaseAdminClient } from '../../../lib/supabase/server';
 import { hashInvitationToken, isInvitationToken } from '../../../lib/users/invitation';
-import { parseDisplayName, parseOptionalPhone, passwordProblem } from '../../../lib/users/validation';
+import {
+  parseDisplayName,
+  parseOptionalPhone,
+  parseRequiredPersonName,
+  passwordProblem,
+} from '../../../lib/users/validation';
 import { HOME_AFTER_LOGIN } from '../../../lib/permissions/routes';
 
 // Ruta este publică: invitatul nu are încă sesiune, deci operațiile trec prin cheia secretă (doar pe server).
@@ -15,6 +20,10 @@ export const POST: APIRoute = async ({ request, locals, redirect }) => {
 
   const name = parseDisplayName(form?.get('nume'));
   if (!name.ok) return back('nume');
+  const lastName = parseRequiredPersonName(form?.get('nume_familie'), 'Numele de familie');
+  if (!lastName.ok) return back('nume-familie');
+  const firstName = parseRequiredPersonName(form?.get('prenume'), 'Prenumele');
+  if (!firstName.ok) return back('prenume');
   const phone = parseOptionalPhone(form?.get('telefon'));
   if (!phone.ok) return back('telefon');
   const password = form?.get('parola');
@@ -27,6 +36,7 @@ export const POST: APIRoute = async ({ request, locals, redirect }) => {
     return back('serviciu');
   }
   const identity = await sealedIdentityParams(locals.personalData, { displayName: name.value, phone: phone.value });
+  const names = await sealedNameParams(locals.personalData, { lastName: lastName.value, firstName: firstName.value });
   const tokenHash = await hashInvitationToken(token);
   const { data: statusRows, error: statusError } = await admin.rpc('invitation_status', { p_token_hash: tokenHash });
   if (statusError) {
@@ -53,6 +63,7 @@ export const POST: APIRoute = async ({ request, locals, redirect }) => {
     p_token_hash: tokenHash,
     p_display_name: identity.p_display_name,
     p_display_name_lookup: identity.p_display_name_lookup,
+    ...names,
     p_phone: identity.p_phone,
     p_phone_lookup: identity.p_phone_lookup,
   });

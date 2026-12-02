@@ -59,6 +59,46 @@ export const INTEGRATIONS = [
     ],
     required: ['accountId', 'bucket', 'accessKeyId', 'secretAccessKey'],
   },
+  {
+    key: 'mail_dns.cloudflare',
+    label: 'Cloudflare (DNS și Email Routing)',
+    fields: [
+      { key: 'apiToken', label: 'API token', secret: true },
+      { key: 'accountId', label: 'Account ID', secret: false },
+      { key: 'zoneId', label: 'Zone ID (domeniul parohiei)', secret: false },
+      { key: 'workerName', label: 'Numele Workerului (pentru rutare)', secret: false },
+    ],
+    required: ['apiToken', 'accountId', 'zoneId'],
+  },
+  {
+    key: 'mail_storage.r2_binding',
+    label: 'Cloudflare R2 prin binding (MAIL_STORAGE)',
+    fields: [],
+    required: [],
+  },
+  {
+    key: 'mail_storage.r2',
+    label: 'Cloudflare R2 cu cheie de acces',
+    fields: [
+      { key: 'accountId', label: 'Account ID', secret: false },
+      { key: 'bucket', label: 'Nume bucket', secret: false },
+      { key: 'accessKeyId', label: 'Access key ID', secret: false },
+      { key: 'secretAccessKey', label: 'Secret access key', secret: true },
+    ],
+    required: ['accountId', 'bucket', 'accessKeyId', 'secretAccessKey'],
+  },
+  {
+    key: 'mail_storage.s3',
+    label: 'Stocare compatibilă S3',
+    fields: [
+      { key: 'endpoint', label: 'Endpoint (https://…)', secret: false },
+      { key: 'region', label: 'Regiune', secret: false },
+      { key: 'bucket', label: 'Nume bucket', secret: false },
+      { key: 'accessKeyId', label: 'Access key ID', secret: false },
+      { key: 'secretAccessKey', label: 'Secret access key', secret: true },
+    ],
+    required: ['endpoint', 'region', 'bucket', 'accessKeyId', 'secretAccessKey'],
+  },
 ] as const;
 
 export type IntegrationKey = (typeof INTEGRATIONS)[number]['key'];
@@ -129,11 +169,51 @@ export async function decryptIntegrationConfig(encodedKey: string, payload: stri
   }
 }
 
-export function integrationIsComplete(key: IntegrationKey, values: IntegrationValues): boolean {
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const CLOUDFLARE_ID_RE = /^[0-9a-f]{32}$/i;
+const BUCKET_RE = /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/;
+const WORKER_NAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+function isHttpsEndpoint(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && !url.username && !url.password && !url.search && !url.hash;
+  } catch {
+    return false;
+  }
+}
+
+/** Motivul pentru care configurarea nu poate fi salvată sau `null`. Mesajele nu conțin valorile introduse. */
+export function integrationProblem(key: IntegrationKey, values: IntegrationValues): string | null {
   const definition = INTEGRATIONS.find((integration) => integration.key === key);
-  if (!definition || definition.required.some((field) => !values[field]?.trim())) return false;
-  if (key.startsWith('email.')) return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(values.fromAddress.trim());
-  return true;
+  if (!definition) return 'Integrare necunoscută.';
+  if ((definition.required as readonly string[]).some((field) => !values[field]?.trim())) {
+    return 'Completați toate câmpurile obligatorii înainte de salvare.';
+  }
+  const value = (field: string) => values[field]?.trim() ?? '';
+  if (key.startsWith('email.') && !EMAIL_RE.test(value('fromAddress'))) return 'Adresa expeditorului nu este validă.';
+  if (key === 'email.brevo' && /^xsmtpsib-/i.test(value('apiKey'))) {
+    return 'Ați introdus cheia SMTP Brevo („xsmtpsib-…”). Platforma folosește API-ul: în Brevo → SMTP & API → API Keys generați o cheie „xkeysib-…”.';
+  }
+  if ((key === 'mail_storage.r2' || key === 'mail_dns.cloudflare') && !CLOUDFLARE_ID_RE.test(value('accountId'))) {
+    return 'Account ID trebuie să aibă 32 de caractere hexazecimale (Cloudflare → pagina contului).';
+  }
+  if (key === 'mail_dns.cloudflare') {
+    if (!CLOUDFLARE_ID_RE.test(value('zoneId'))) return 'Zone ID trebuie să aibă 32 de caractere hexazecimale (Cloudflare → domeniu → Overview).';
+    if (value('workerName') && !WORKER_NAME_RE.test(value('workerName'))) return 'Numele Workerului conține doar litere mici, cifre și „-”.';
+  }
+  if (key.startsWith('mail_storage.') && definition.required.length && !BUCKET_RE.test(value('bucket'))) {
+    return 'Numele bucketului nu este valid.';
+  }
+  if (key === 'mail_storage.s3') {
+    if (!isHttpsEndpoint(value('endpoint'))) return 'Endpointul trebuie să fie o adresă https:// fără parametri.';
+    if (!/^[a-z0-9-]{1,32}$/.test(value('region'))) return 'Regiunea nu este validă (ex. auto, eu-central-1).';
+  }
+  return null;
+}
+
+export function integrationIsComplete(key: IntegrationKey, values: IntegrationValues): boolean {
+  return integrationProblem(key, values) === null;
 }
 
 export async function loadIntegrationConfig(

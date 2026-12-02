@@ -17,6 +17,7 @@ const USERS_PAGE_FUNCTIONS: readonly FunctionKey[] = [
   'utilizatori.stergere',
 ];
 const GROUPS_FUNCTIONS: readonly FunctionKey[] = ['familie.administrare', 'grupuri_sociale.solicitare'];
+const USER_CREATION_FUNCTIONS: readonly FunctionKey[] = ['utilizatori.creare_manuala', 'utilizatori.invitare'];
 
 export const SECTIONS: readonly Section[] = [
   { href: '/spovedanie/gestionare', label: 'Gestionare spovedanie', requires: 'spovedanie.programare', hidden: true },
@@ -43,6 +44,8 @@ export const SECTIONS: readonly Section[] = [
   { href: '/api/utilizatori/creare', label: 'Creare utilizator', requires: 'utilizatori.creare_manuala', hidden: true },
   { href: '/api/utilizatori/invitatie', label: 'Invitație', requires: 'utilizatori.invitare', hidden: true },
   { href: '/api/utilizatori/inrolare', label: 'Înrolare', requires: 'utilizatori.invitare', hidden: true },
+  { href: '/api/utilizatori/anunt', label: 'Anunț cont creat', requires: 'utilizatori.invitare', hidden: true },
+  { href: '/api/utilizatori/cont', label: 'Administrare conturi', requires: USER_CREATION_FUNCTIONS, hidden: true },
   { href: '/api/utilizatori/invitatie-revocare', label: 'Revocare invitație', requires: 'utilizatori.invitare', hidden: true },
   { href: '/api/utilizatori/administratori-familie', label: 'Administratori familie', requires: 'familie.acordare', hidden: true },
   { href: '/api/utilizatori/aprobari', label: 'Aprobări grupuri', requires: 'grupuri.aprobare', hidden: true },

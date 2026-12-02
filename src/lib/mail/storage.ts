@@ -2,8 +2,9 @@ import type { MailCipher } from './cipher';
 
 /**
  * Stocarea originalelor .eml, independentă de furnizor. Restul aplicației folosește doar `MailObjectStore`;
- * adaptorul concret (azi R2, prin bindingul Workerului `MAIL_STORAGE`) se înlocuiește aici. Conținutul ajunge la
- * adaptor deja criptat (`createEncryptedStore`).
+ * adaptoarele concrete (R2 prin bindingul Workerului `MAIL_STORAGE`, R2 cu cheie de acces sau altă stocare S3, vezi
+ * `s3.ts`) se aleg în consola developer → Corespondență (`MAIL_STORAGE_ADAPTERS` din `runtime.ts`). Conținutul ajunge
+ * la adaptor deja criptat (`createEncryptedStore`).
  */
 export interface MailObjectStore {
   put(key: string, data: Uint8Array): Promise<void>;
@@ -72,6 +73,29 @@ export function createMemoryStore(): MailObjectStore & { readonly objects: Map<s
     },
     async delete(keys) {
       for (const key of keys) objects.delete(key);
+    },
+  };
+}
+
+/**
+ * Mai multe adaptoare active: mesajele noi ajung în cel principal; citirea încearcă în ordine și celelalte (mesaje
+ * vechi, după schimbarea stocării), iar ștergerea se face peste tot.
+ */
+export function createLayeredStore(stores: readonly MailObjectStore[]): MailObjectStore {
+  const [primary] = stores;
+  if (!primary) throw new Error('Niciun adaptor de stocare.');
+  if (stores.length === 1) return primary;
+  return {
+    put: (key, data) => primary.put(key, data),
+    async get(key) {
+      for (const store of stores) {
+        const data = await store.get(key);
+        if (data) return data;
+      }
+      return null;
+    },
+    async delete(keys) {
+      for (const store of stores) await store.delete(keys);
     },
   };
 }

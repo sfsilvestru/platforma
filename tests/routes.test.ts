@@ -38,6 +38,12 @@ describe('rute', () => {
     expect(users && canAccessSection(users, new Set(['avizier.vizualizare']))).toBe(false);
     expect(sectionFor('/api/utilizatori/stergere')?.requires).toBe('utilizatori.stergere');
     expect(sectionFor('/api/utilizatori/aprobari')?.requires).toBe('grupuri.aprobare');
+    const accounts = sectionFor('/api/utilizatori/cont');
+    expect(accounts && canAccessSection(accounts, new Set(['utilizatori.creare_manuala']))).toBe(true);
+    expect(accounts && canAccessSection(accounts, new Set(['utilizatori.invitare']))).toBe(true);
+    expect(accounts && canAccessSection(accounts, new Set(['utilizatori.stergere']))).toBe(false);
+    expect(sectionFor('/api/utilizatori/anunt')?.requires).toBe('utilizatori.invitare');
+    expect(sectionFor('/api/profil/date')?.hidden).toBe(true);
     expect(sectionFor('/api/cont/export')).toBeUndefined();
   });
 

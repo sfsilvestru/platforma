@@ -18,7 +18,7 @@ Funcții folosite din consolă (implicite pentru developer):
 
 | Cheie | Funcție | Stare |
 | --- | --- | --- |
-| `utilizatori.creare_manuala` | Creare manuală de conturi, cu orice rol de bază | activ |
+| `utilizatori.creare_manuala` | Creare manuală de conturi, cu orice rol de bază; lista, suspendarea și ștergerea oricărui cont non-developer | activ |
 | `utilizatori.invitare` | Invitare utilizatori prin e-mail, cu orice rol de bază | activ |
 | `utilizatori.stergere` | Ștergerea oricărui cont (în afară de developeri), chiar fără cerere | activ |
 | `grupuri.aprobare` | Aprobare grupuri sociale, cote de membri și adăugări | activ |
@@ -28,10 +28,11 @@ Funcții folosite din consolă (implicite pentru developer):
 
 Instrumentele sunt grupate pe taburi (`/admin/developer?tab=…`):
 
+- **Creare și administrare utilizatori** (`creare`, primul tab și cel implicit): formular comun (nume vizual, nume de familie, prenume, telefon, e-mail, rol de bază, parolă inițială) – cu e-mail se rezervă ID-ul și se pregătește invitația (parola se dezactivează, cu excepție explicită pentru un cont activ cu parolă), fără e-mail sunt obligatorii numele vizual și parola; lista tuturor utilizatorilor (fără developeri) cu ID, nume, nume vizual, e-mail, starea invitației și butoanele „Trimite invitația”, „Suspendă” și „Șterge”; jurnalul operațiilor (cine a creat, invitat, suspendat sau șters pe cine);
 - **Utilizatori și privilegii** (`privilegii`): matricea utilizatori × funcții, rolul de bază, titlul de administrator și asocierea calendarelor de spovedanie cu profilurile preoților;
-- **Creare utilizatori** (`creare`): cont creat manual (nume vizual, e-mail, telefon, rol, parolă inițială) sau invitație doar cu e-mailul; lista și anularea invitațiilor în așteptare;
 - **Funcții platformă** (`functii`): afișarea/ascunderea componentelor vizuale (capitolele din antet, nota de informare privind datele personale pe pagina de autentificare și în profil) și activarea/dezactivarea globală a funcțiilor;
-- **Integrări** (`integrari`): configurările OAuth, Brevo, Cloudinary și R2; e-mail de test prin furnizorul activ;
+- **Integrări** (`integrari`): configurările OAuth, Cloudinary și R2 (foto);
+- **Corespondență** (`corespondenta`): domeniul și recepția, furnizorul de trimitere (Brevo, Cloudflare; test de conexiune și e-mail de test), adaptorul DNS / Email Routing, stocarea .eml, modul de redirecționare, căsuțele, redirecționările și șabloanele;
 - **Date personale** (`date`): starea criptării și criptarea datelor rămase în clar după migrare;
 - **Ghiduri** (`ghiduri`): pașii de înrolare în servicii (Brevo, Cloudflare, Supabase) și schimbarea furnizorului de e-mail; disponibil și în modul doar citire.
 

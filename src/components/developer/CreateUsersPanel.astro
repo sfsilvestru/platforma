@@ -7,156 +7,231 @@ import { revealRows } from '../../lib/personal-data/cipher';
 const { supabase, readOnly, functions, profile, personalData, email } = Astro.locals;
 const canCreate = !readOnly && functions.has('utilizatori.creare_manuala');
 const canInvite = !readOnly && functions.has('utilizatori.invitare');
+const canManage = canCreate || canInvite;
 const canChooseRole = Boolean(profile?.is_developer);
+const canViewLog = !readOnly && Boolean(profile?.is_developer || profile?.is_admin);
 const emailConfigured = canInvite && (await email.isConfigured());
-const canDeleteActive = !readOnly && functions.has('utilizatori.stergere');
 
-interface Enrollment {
+interface ManagedUser {
   profile_id: string | null;
   account_id: number | null;
   invitation_id: string | null;
   display_name: string | null;
+  last_name: string | null;
+  first_name: string | null;
   email: string | null;
   role: keyof typeof ROLE_LABELS;
+  is_admin: boolean;
   pending: boolean;
   suspended: boolean;
   is_active: boolean;
+  has_access: boolean;
+  invitation_accepted_at: string | null;
+  notice_sent_at: string | null;
   sent_at: string | null;
   expires_at: string | null;
+  created_at: string;
+  can_manage: boolean;
 }
 
-const enrollmentsResult = canInvite ? await supabase.rpc('enrollments_list') : null;
-if (enrollmentsResult?.error) console.error('Înrolările nu au putut fi încărcate', { code: enrollmentsResult.error.code });
-const enrollments = await revealRows(
-  personalData,
-  await revealRows(personalData, (enrollmentsResult?.data ?? []) as Enrollment[], 'email', 'email'),
-  'display_name',
-  'display_name',
-);
+interface LogEntry {
+  created_at: string;
+  action: keyof typeof LOG_ACTIONS;
+  actor_account_id: number | null;
+  actor_display_name: string | null;
+  target_account_id: number | null;
+  target_display_name: string | null;
+}
+
+const LOG_ACTIONS = {
+  creare: 'a creat contul',
+  inrolare: 'a adăugat pentru înrolare',
+  invitatie: 'a trimis invitația pentru',
+  anunt: 'a trimis invitația (cont existent) pentru',
+  acceptare: 'a acceptat invitația',
+  suspendare: 'a suspendat contul',
+  reactivare: 'a reactivat contul',
+  stergere: 'a șters contul',
+} as const;
+const LOG_LIMIT = 100;
+const LIST_LIMIT = 500;
+
+const [usersResult, logResult] = await Promise.all([
+  canManage ? supabase.rpc('managed_users_list') : Promise.resolve(null),
+  canViewLog ? supabase.rpc('user_admin_log_list', { p_limit: LOG_LIMIT }) : Promise.resolve(null),
+]);
+if (usersResult?.error) console.error('Lista utilizatorilor nu a putut fi încărcată', { code: usersResult.error.code });
+if (logResult?.error) console.error('Jurnalul nu a putut fi încărcat', { code: logResult.error.code });
+
+let users = (usersResult?.data ?? []) as ManagedUser[];
+for (const [key, field] of [
+  ['display_name', 'display_name'],
+  ['last_name', 'last_name'],
+  ['first_name', 'first_name'],
+  ['email', 'email'],
+] as const) {
+  users = await revealRows(personalData, users, key, field);
+}
+let log = (logResult?.data ?? []) as LogEntry[];
+log = await revealRows(personalData, log, 'actor_display_name', 'display_name');
+log = await revealRows(personalData, log, 'target_display_name', 'display_name');
 
 const DAY_MS = 86_400_000;
 const now = Date.now();
-function isOpen(row: Enrollment): boolean {
+const dateFormat = new Intl.DateTimeFormat('ro-RO', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Bucharest' });
+const formatDate = (value: string) => dateFormat.format(new Date(value));
+
+function isOpen(row: ManagedUser): boolean {
   return Boolean(row.expires_at && Date.parse(row.expires_at) > now);
 }
-function validity(row: Enrollment): string {
-  if (!row.pending) return row.is_active ? 'acceptată' : row.suspended ? 'acceptată · cont suspendat' : 'acceptată · cont inactiv';
-  const suffix = row.suspended ? ' · suspendată' : '';
-  if (!row.expires_at) return `netrimisă${suffix}`;
-  const remaining = Date.parse(row.expires_at) - now;
-  if (remaining <= 0) return `expirată${suffix}`;
-  const days = Math.ceil(remaining / DAY_MS);
-  return `${remaining < DAY_MS ? 'expiră azi' : `${days} ${days === 1 ? 'zi' : 'zile'} până expiră`}${suffix}`;
+
+function fullName(row: ManagedUser): string | null {
+  return [row.last_name, row.first_name].filter(Boolean).join(' ') || null;
+}
+
+function invitationState(row: ManagedUser): string {
+  const suffix = row.suspended ? ' · cont suspendat' : '';
+  if (row.pending) {
+    if (!row.expires_at) return `netrimisă${suffix}`;
+    const remaining = Date.parse(row.expires_at) - now;
+    if (remaining <= 0) return `expirată${suffix}`;
+    const days = Math.ceil(remaining / DAY_MS);
+    const validity = remaining < DAY_MS ? 'expiră azi' : `${days} ${days === 1 ? 'zi' : 'zile'} până expiră`;
+    return `${row.profile_id ? 'trimisă' : 'invitație veche'} · ${validity}${suffix}`;
+  }
+  if (row.invitation_accepted_at) return `acceptată${suffix}`;
+  if (!row.has_access) return 'fără acces propriu';
+  if (row.notice_sent_at) return `cont cu parolă · trimisă ${formatDate(row.notice_sent_at)}${suffix}`;
+  return `cont cu parolă · ${row.email ? 'netrimisă' : 'fără e-mail'}${suffix}`;
+}
+
+type SendKind = 'invitatie' | 'anunt' | null;
+function sendKind(row: ManagedUser): SendKind {
+  if (!row.profile_id) return null;
+  if (row.pending) return 'invitatie';
+  if (row.is_active && row.has_access && !row.invitation_accepted_at && row.email) return 'anunt';
+  return null;
+}
+
+function sendBlocked(row: ManagedUser, kind: SendKind): string | undefined {
+  if (!kind) {
+    if (row.invitation_accepted_at) return 'Invitația a fost deja acceptată.';
+    if (!row.has_access) return 'Contul nu are acces propriu.';
+    if (row.suspended) return 'Contul este suspendat.';
+    return 'Contul nu are adresă de e-mail.';
+  }
+  if (!canInvite) return 'Trimiterea invitațiilor cere funcția „Invitare utilizatori prin e-mail”.';
+  if (!emailConfigured) return 'Trimiterea e-mailurilor nu este configurată.';
+  if (!row.can_manage) return 'Nu puteți gestiona acest cont.';
+  if (row.suspended) return 'Contul este suspendat.';
+  return undefined;
 }
 ---
 
-<div class="create-grid" data-create-users>
-  <section class="card dev-block" aria-labelledby="titlu-manual">
-    <h2 id="titlu-manual">Cont creat manual</h2>
+<div class="users-admin" data-create-users data-can-create={canCreate ? '1' : '0'} data-can-invite={canInvite ? '1' : '0'}>
+  <section class="card dev-block" aria-labelledby="titlu-utilizator-nou">
+    <h2 id="titlu-utilizator-nou">Utilizator nou</h2>
     <p class="muted intro">
-      Completați datele cunoscute. Numele vizual și parola inițială sunt obligatorii; e-mailul și telefonul sunt opționale.
-      Comunicați personal utilizatorului ID-ul contului și parola.
-    </p>
-    <p class="alert dev-feedback" role="status" aria-live="polite" hidden data-feedback="manual"></p>
-
-    <form class="stack" data-form="manual" novalidate>
-      <fieldset disabled={!canCreate}>
-        <div class="field">
-          <label for="manual-nume">Nume vizual *</label>
-          <input class="input" id="manual-nume" name="displayName" required minlength="2" maxlength="80" autocomplete="off" />
-        </div>
-        <div class="row">
-          <div class="field">
-            <label for="manual-email">E-mail</label>
-            <input class="input" id="manual-email" name="email" type="email" maxlength="254" autocomplete="off" />
-          </div>
-          <div class="field">
-            <label for="manual-telefon">Telefon</label>
-            <input class="input" id="manual-telefon" name="phone" type="tel" maxlength="20" autocomplete="off" />
-          </div>
-        </div>
-        <div class="row">
-          <div class="field">
-            <label for="manual-rol">Rol de bază</label>
-            <select class="input" id="manual-rol" name="role" disabled={!canChooseRole}>
-              {Object.entries(ROLE_LABELS).map(([value, label]) => <option value={value}>{label}</option>)}
-            </select>
-          </div>
-          <div class="field">
-            <label for="manual-parola">Parolă inițială *</label>
-            <input
-              class="input"
-              id="manual-parola"
-              name="password"
-              type="text"
-              required
-              minlength={MIN_PASSWORD_LENGTH}
-              maxlength="256"
-              autocomplete="off"
-              spellcheck="false"
-              aria-describedby="manual-parola-hint"
-            />
-            <span class="hint" id="manual-parola-hint">Minim {MIN_PASSWORD_LENGTH} caractere, cu litere și cifre.</span>
-          </div>
-        </div>
-        <div class="actions">
-          <button type="button" class="btn" data-generate-password>Generează parolă</button>
-          <button type="submit" class="btn btn-primary">Creează contul</button>
-        </div>
-      </fieldset>
-    </form>
-  </section>
-
-  <section class="card dev-block enroll-card" aria-labelledby="titlu-invitatie">
-    <h2 id="titlu-invitatie">Înrolare prin invitație</h2>
-    <p class="muted intro">
-      Introduceți adresa de e-mail (și, opțional, numele). Persoana apare în lista de mai jos cu ID-ul contului rezervat;
-      de acolo trimiteți invitația. Linkul este valabil {INVITATION_VALID_DAYS} zile, iar la acceptare persoana își alege
-      numele vizual și parola.
+      <strong>Cu e-mail</strong>, adresa este suficientă: contul primește un ID, iar invitația se pregătește în lista de
+      mai jos, de unde se trimite (linkul este valabil {INVITATION_VALID_DAYS} zile). La înregistrare persoana completează
+      cel puțin numele vizual, numele de familie și prenumele; câmpurile precompletate aici le poate modifica.
+      <strong>Fără e-mail</strong> sunt obligatorii numele vizual și parola inițială, comunicate personal.
     </p>
     {
       canInvite && !emailConfigured && (
         <p class="alert alert-error dev-feedback" role="alert">
           Trimiterea e-mailurilor nu este configurată sau activată: puteți adăuga persoane, dar invitațiile se trimit după
-          configurare (consola developer → Integrări; ghid în tabul „Ghiduri”).
+          configurare (consola developer → Corespondență; ghid în tabul „Ghiduri”).
         </p>
       )
     }
-    <p class="alert dev-feedback" role="status" aria-live="polite" hidden data-feedback="invite"></p>
+    <div class="dev-feedback" hidden data-feedback-wrap="create">
+      <p class="alert" role="status" aria-live="polite" data-feedback="create"></p>
+      <button type="button" class="btn small-btn" hidden data-reload>Actualizează lista</button>
+    </div>
 
-    <form class="enroll-form" data-form="enroll" novalidate>
-      <fieldset disabled={!canInvite}>
-        <div class="field">
-          <label for="inrolare-email">E-mail *</label>
-          <input class="input" id="inrolare-email" name="email" type="email" required maxlength="254" autocomplete="off" />
+    <form class="create-form" data-form="create" novalidate>
+      <fieldset disabled={!canManage}>
+        <div class="row">
+          <div class="field">
+            <label for="creare-nume">Nume vizual (utilizator) <span data-required-mark>*</span></label>
+            <input class="input" id="creare-nume" name="displayName" minlength="2" maxlength="80" autocomplete="off" />
+          </div>
+          <div class="field">
+            <label for="creare-nume-familie">Nume de familie</label>
+            <input class="input" id="creare-nume-familie" name="lastName" maxlength="80" autocomplete="off" />
+          </div>
+          <div class="field">
+            <label for="creare-prenume">Prenume</label>
+            <input class="input" id="creare-prenume" name="firstName" maxlength="80" autocomplete="off" />
+          </div>
         </div>
-        <div class="field">
-          <label for="inrolare-nume">Nume (opțional)</label>
-          <input class="input" id="inrolare-nume" name="displayName" minlength="2" maxlength="80" autocomplete="off" />
+        <div class="row">
+          <div class="field">
+            <label for="creare-telefon">Telefon</label>
+            <input class="input" id="creare-telefon" name="phone" type="tel" maxlength="20" autocomplete="off" />
+          </div>
+          <div class="field">
+            <label for="creare-email">E-mail</label>
+            <input class="input" id="creare-email" name="email" type="email" maxlength="254" autocomplete="off" />
+          </div>
+          <div class="field">
+            <label for="creare-rol">Rol de bază</label>
+            <select class="input" id="creare-rol" name="role" disabled={!canChooseRole}>
+              {Object.entries(ROLE_LABELS).map(([value, label]) => <option value={value}>{label}</option>)}
+            </select>
+          </div>
         </div>
-        <div class="field">
-          <label for="inrolare-rol">Rol de bază</label>
-          <select class="input" id="inrolare-rol" name="role" disabled={!canChooseRole}>
-            {Object.entries(ROLE_LABELS).map(([value, label]) => <option value={value}>{label}</option>)}
-          </select>
-        </div>
-        <div class="actions">
-          <button type="submit" class="btn btn-primary" disabled data-enroll-submit>Adaugă pentru înrolare</button>
+
+        <label class="exception" hidden data-exception-wrap>
+          <input type="checkbox" name="passwordException" data-exception />
+          <span>
+            Excepție: creez contul direct, cu parolă inițială.
+            <span class="hint">
+              Invitația trimisă din listă va conține numele de utilizator, mențiunea că există un cont și că parola
+              inițială se află de la reprezentanții parohiei; linkul duce la pagina de autentificare.
+            </span>
+          </span>
+        </label>
+
+        <div class="row password-row">
+          <div class="field">
+            <label for="creare-parola">Parolă inițială <span data-password-mark>*</span></label>
+            <input
+              class="input"
+              id="creare-parola"
+              name="password"
+              type="text"
+              minlength={MIN_PASSWORD_LENGTH}
+              maxlength="256"
+              autocomplete="off"
+              spellcheck="false"
+              aria-describedby="creare-parola-hint"
+            />
+            <span class="hint" id="creare-parola-hint" data-password-hint>Minim {MIN_PASSWORD_LENGTH} caractere, cu litere și cifre.</span>
+          </div>
+          <div class="actions">
+            <button type="button" class="btn" data-generate-password>Generează parolă</button>
+            <button type="submit" class="btn btn-primary" data-submit>Creează contul</button>
+          </div>
         </div>
       </fieldset>
     </form>
+  </section>
 
-    <h3>Persoane înrolate</h3>
+  <section class="card dev-block" aria-labelledby="titlu-utilizatori">
+    <h2 id="titlu-utilizatori">Utilizatori</h2>
+    <p class="alert dev-feedback" role="status" aria-live="polite" hidden data-feedback="list"></p>
     {
-      enrollmentsResult?.error && (
+      usersResult?.error && (
         <p class="alert alert-error dev-feedback" role="alert">
           Lista nu a putut fi încărcată.
         </p>
       )
     }
     {
-      enrollments.length === 0 ? (
-        <p class="muted">{readOnly ? 'Indisponibil în modul doar citire.' : 'Nu există înrolări.'}</p>
+      users.length === 0 ? (
+        <p class="muted">{readOnly ? 'Indisponibil în modul doar citire.' : 'Nu există utilizatori.'}</p>
       ) : (
         <div class="dev-table-wrap">
           <table class="dev-table">
@@ -164,57 +239,66 @@ function validity(row: Enrollment): string {
               <tr>
                 <th scope="col">ID cont</th>
                 <th scope="col">Nume</th>
+                <th scope="col">Nume vizual</th>
                 <th scope="col">E-mail</th>
                 <th scope="col">Invitație</th>
                 <th scope="col"><span class="sr-only">Acțiuni</span></th>
               </tr>
             </thead>
             <tbody>
-              {enrollments.map((row) => {
-                const who = row.display_name ?? row.email ?? 'această persoană';
+              {users.map((row) => {
+                const who = row.display_name ?? fullName(row) ?? row.email ?? 'această persoană';
+                const kind = sendKind(row);
+                const blocked = sendBlocked(row, kind);
+                const resend = kind === 'invitatie' ? isOpen(row) : Boolean(row.notice_sent_at);
                 return (
-                  <tr data-enrollment={row.profile_id ?? ''}>
+                  <tr data-user={row.profile_id ?? ''}>
                     <th scope="row">
                       {row.account_id ?? '—'}
-                      {row.pending && row.account_id && <span class="muted reserved">rezervat</span>}
+                      {row.pending && row.account_id && <span class="muted tag">rezervat</span>}
                     </th>
-                    <td>{row.display_name ?? '—'}{row.role === 'preot' && <span class="muted"> · {ROLE_LABELS.preot}</span>}</td>
+                    <td>{fullName(row) ?? '—'}</td>
+                    <td>
+                      {row.display_name ?? '—'}
+                      {row.role === 'preot' && (
+                        <span class="muted"> · {row.is_admin ? `${ROLE_LABELS.preot} · Administrator` : ROLE_LABELS.preot}</span>
+                      )}
+                    </td>
                     <td class="email">{row.email ?? '—'}</td>
-                    <td>{validity(row)}</td>
+                    <td class:list={[{ accepted: Boolean(row.invitation_accepted_at) }]}>{invitationState(row)}</td>
                     <td>
                       <div class="row-actions">
                         {row.profile_id ? (
                           <>
-                            {row.pending && (
-                              <button
-                                type="button"
-                                class="btn btn-primary small-btn"
-                                data-send
-                                disabled={readOnly || row.suspended || !emailConfigured}
-                                aria-label={`${isOpen(row) ? 'Retrimite' : 'Trimite'} invitația pentru ${who}`}
-                              >
-                                {isOpen(row) ? 'Retrimite invitația' : 'Trimite invitația'}
-                              </button>
-                            )}
+                            <button
+                              type="button"
+                              class="btn btn-primary small-btn"
+                              data-send={kind ?? ''}
+                              disabled={Boolean(blocked)}
+                              title={blocked}
+                              aria-label={`${resend ? 'Retrimite' : 'Trimite'} invitația pentru ${who}`}
+                            >
+                              {resend ? 'Retrimite invitația' : 'Trimite invitația'}
+                            </button>
                             <button
                               type="button"
                               class="btn small-btn"
                               data-suspend={row.suspended ? 'reactiveaza' : 'suspenda'}
-                              disabled={readOnly}
+                              disabled={!row.can_manage}
                               aria-label={`${row.suspended ? 'Reactivează' : 'Suspendă'} contul ${who}`}
                             >
-                              {row.suspended ? 'Reactivează' : 'Suspendă cont'}
+                              {row.suspended ? 'Reactivează' : 'Suspendă'}
                             </button>
                             <button
                               type="button"
                               class="btn small-btn danger-btn"
                               data-delete={row.pending ? 'inrolare' : 'cont'}
                               data-name={who}
-                              disabled={readOnly || (!row.pending && !canDeleteActive)}
-                              title={!row.pending && !canDeleteActive ? 'Conturile activate se șterg prin cererea titularului, de un administrator.' : undefined}
+                              disabled={!row.can_manage}
+                              title={row.can_manage ? undefined : 'Nu puteți șterge acest cont.'}
                               aria-label={`Șterge contul ${who}`}
                             >
-                              Șterge cont
+                              Șterge
                             </button>
                           </>
                         ) : (
@@ -233,19 +317,66 @@ function validity(row: Enrollment): string {
       )
     }
     <p class="muted dev-note">
-      ID-ul rămâne rezervat până la acceptare și nu se refolosește după ștergere. Un cont suspendat nu se poate autentifica
-      și nu poate accepta invitația. Retrimiterea invalidează linkul anterior. Pe rândurile fără ID sunt invitații vechi,
-      trimise înainte de înrolarea în doi pași.
+      Developerii nu apar în listă. ID-urile nu se refolosesc după ștergere. Un cont suspendat nu se poate autentifica și
+      nu poate accepta invitația; retrimiterea invalidează linkul anterior. Ștergerea elimină definitiv contul și datele
+      asociate. {users.length >= LIST_LIMIT && `Se afișează cele mai recente ${LIST_LIMIT} de conturi.`}
     </p>
   </section>
+
+  {
+    canViewLog && (
+      <section class="card dev-block" aria-labelledby="titlu-jurnal">
+        <h2 id="titlu-jurnal">Jurnal</h2>
+        {logResult?.error && (
+          <p class="alert alert-error dev-feedback" role="alert">
+            Jurnalul nu a putut fi încărcat.
+          </p>
+        )}
+        {log.length === 0 ? (
+          <p class="muted">Nu există înregistrări.</p>
+        ) : (
+          <div class="dev-table-wrap log-wrap">
+            <table class="dev-table">
+              <thead>
+                <tr>
+                  <th scope="col">Data</th>
+                  <th scope="col">Cine</th>
+                  <th scope="col">Acțiune</th>
+                  <th scope="col">Cont</th>
+                </tr>
+              </thead>
+              <tbody>
+                {log.map((entry) => (
+                  <tr>
+                    <th scope="row">{formatDate(entry.created_at)}</th>
+                    <td>
+                      {entry.actor_account_id ?? '—'}
+                      {entry.actor_display_name && <span class="muted"> · {entry.actor_display_name}</span>}
+                    </td>
+                    <td>{LOG_ACTIONS[entry.action] ?? entry.action}</td>
+                    <td>
+                      {entry.target_account_id ?? '—'}
+                      {entry.target_display_name && <span class="muted"> · {entry.target_display_name}</span>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <p class="muted dev-note">
+          Ultimele {LOG_LIMIT} operații: creare, înrolare, invitații, suspendare și ștergere (inclusiv procesarea cererilor
+          de ștergere). Vizibil developerului și administratorilor; după ștergere rămân doar ID-urile conturilor.
+        </p>
+      </section>
+    )
+  }
 </div>
 
 <style>
-  .create-grid {
+  .users-admin {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr));
     gap: 1.5rem;
-    align-items: start;
   }
 
   .intro {
@@ -263,8 +394,34 @@ function validity(row: Enrollment): string {
 
   .row {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
     gap: 1rem;
+  }
+
+  .password-row {
+    align-items: end;
+  }
+
+  .exception {
+    display: flex;
+    gap: 0.6rem;
+    align-items: flex-start;
+  }
+
+  .exception[hidden] {
+    display: none;
+  }
+
+  .exception input {
+    width: 1.15rem;
+    height: 1.15rem;
+    margin-top: 0.15rem;
+    accent-color: var(--accent);
+    flex: none;
+  }
+
+  .exception .hint {
+    display: block;
   }
 
   .actions {
@@ -274,8 +431,19 @@ function validity(row: Enrollment): string {
     gap: 0.6rem;
   }
 
-  h3 {
-    margin-top: 1.5rem;
+  [data-feedback-wrap] {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.6rem;
+  }
+
+  [data-feedback-wrap][hidden] {
+    display: none;
+  }
+
+  [data-feedback-wrap] .alert {
+    margin: 0;
   }
 
   .small-btn {
@@ -284,16 +452,7 @@ function validity(row: Enrollment): string {
     font-weight: 500;
   }
 
-  .enroll-card {
-    grid-column: 1 / -1;
-  }
-
-  .enroll-form fieldset {
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
-    align-items: end;
-  }
-
-  .reserved {
+  .tag {
     display: block;
     font-size: 0.75rem;
     font-weight: 400;
@@ -301,6 +460,11 @@ function validity(row: Enrollment): string {
 
   .email {
     overflow-wrap: anywhere;
+  }
+
+  .accepted {
+    color: var(--success);
+    font-weight: 600;
   }
 
   .row-actions {
@@ -312,12 +476,18 @@ function validity(row: Enrollment): string {
   .danger-btn {
     color: var(--liturgic);
   }
+
+  .log-wrap {
+    max-height: 24rem;
+  }
 </style>
 
 <script>
   import { postJson } from '../../lib/client/post-json';
 
   const root = document.querySelector<HTMLElement>('[data-create-users]');
+  const canCreate = root?.dataset.canCreate === '1';
+  const canInvite = root?.dataset.canInvite === '1';
 
   function feedback(name: string, message: string, ok: boolean) {
     const box = root?.querySelector<HTMLElement>(`[data-feedback="${name}"]`);
@@ -326,97 +496,139 @@ function validity(row: Enrollment): string {
     box.classList.toggle('alert-error', !ok);
     box.classList.toggle('alert-success', ok);
     box.hidden = false;
+    const wrap = root?.querySelector<HTMLElement>(`[data-feedback-wrap="${name}"]`);
+    if (wrap) wrap.hidden = false;
   }
 
-  function fields(form: HTMLFormElement) {
-    return Object.fromEntries([...new FormData(form).entries()].map(([k, v]) => [k, String(v).trim()]));
+  const form = root?.querySelector<HTMLFormElement>('[data-form="create"]');
+  const input = (name: string) => form?.querySelector<HTMLInputElement>(`[name="${name}"]`);
+  const emailInput = input('email');
+  const displayNameInput = input('displayName');
+  const passwordInput = input('password');
+  const exception = form?.querySelector<HTMLInputElement>('[data-exception]');
+  const exceptionWrap = form?.querySelector<HTMLElement>('[data-exception-wrap]');
+  const generate = form?.querySelector<HTMLButtonElement>('[data-generate-password]');
+  const submitButton = form?.querySelector<HTMLButtonElement>('[data-submit]');
+  const reload = root?.querySelector<HTMLButtonElement>('[data-reload]');
+
+  /** Cu e-mail: înrolare (fără parolă), cu excepția explicită; fără e-mail: cont creat cu parolă. */
+  function mode(): 'manual' | 'inrolare' {
+    const hasEmail = Boolean(emailInput?.value.trim());
+    return !hasEmail || exception?.checked ? 'manual' : 'inrolare';
   }
 
-  async function submit(form: HTMLFormElement, name: string, path: string, success: (data: Record<string, unknown>) => string) {
-    const fieldset = form.querySelector('fieldset');
-    const role = form.querySelector<HTMLSelectElement>('select[name="role"]');
-    const body = { ...fields(form), role: role?.value ?? 'enorias' };
-    if (fieldset) fieldset.disabled = true;
-    const result = await postJson(path, body);
-    if (fieldset) fieldset.disabled = false;
-    if (result.ok) {
-      form.reset();
-      feedback(name, success(result.data), true);
-      return true;
+  function updateMode() {
+    const hasEmail = Boolean(emailInput?.value.trim());
+    if (exception && exceptionWrap) {
+      exceptionWrap.hidden = !hasEmail || !canCreate;
+      if (!hasEmail || !canCreate) exception.checked = false;
+      // Fără drept de invitare, un cont cu e-mail se poate crea doar cu parolă.
+      if (hasEmail && canCreate && !canInvite) exception.checked = true;
+      exception.disabled = !canInvite;
     }
-    feedback(name, result.error, false);
-    return false;
+    const current = mode();
+    const manual = current === 'manual';
+    if (passwordInput) {
+      passwordInput.disabled = !manual || !canCreate;
+      passwordInput.required = manual;
+      if (passwordInput.disabled) passwordInput.value = '';
+    }
+    if (generate) generate.disabled = !manual || !canCreate;
+    if (displayNameInput) displayNameInput.required = manual;
+    for (const mark of form?.querySelectorAll<HTMLElement>('[data-required-mark], [data-password-mark]') ?? []) {
+      mark.hidden = !manual;
+    }
+    if (submitButton) {
+      submitButton.textContent = manual ? 'Creează contul' : 'Adaugă și pregătește invitația';
+      submitButton.disabled = manual ? !canCreate : !canInvite || !emailInput?.checkValidity();
+    }
   }
 
-  root?.querySelector<HTMLButtonElement>('[data-generate-password]')?.addEventListener('click', () => {
+  emailInput?.addEventListener('input', updateMode);
+  exception?.addEventListener('change', updateMode);
+  updateMode();
+
+  generate?.addEventListener('click', () => {
     const alphabet = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
     const bytes = crypto.getRandomValues(new Uint8Array(14));
     let password = [...bytes].map((b) => alphabet[b % alphabet.length]).join('');
     if (!/\d/.test(password)) password = `${password.slice(0, -1)}7`;
     if (!/[a-zA-Z]/.test(password)) password = `k${password.slice(1)}`;
-    const input = root.querySelector<HTMLInputElement>('#manual-parola');
-    if (input) input.value = password;
+    if (passwordInput) passwordInput.value = password;
   });
 
-  root?.querySelector<HTMLFormElement>('[data-form="manual"]')?.addEventListener('submit', (event) => {
-    event.preventDefault();
-    const form = event.currentTarget as HTMLFormElement;
-    const password = form.querySelector<HTMLInputElement>('#manual-parola')?.value ?? '';
-    void submit(form, 'manual', '/api/utilizatori/creare', (data) =>
-      `Cont creat: ${String(data.displayName)}, ID ${String(data.accountId)}. Parola inițială: ${password} — notați-o acum, nu va mai fi afișată.`,
-    );
-  });
+  reload?.addEventListener('click', () => window.location.reload());
 
-  const enrollForm = root?.querySelector<HTMLFormElement>('[data-form="enroll"]');
-  const enrollEmail = enrollForm?.querySelector<HTMLInputElement>('input[name="email"]');
-  const enrollSubmit = enrollForm?.querySelector<HTMLButtonElement>('[data-enroll-submit]');
-  const updateEnrollSubmit = () => {
-    if (enrollSubmit && enrollEmail) enrollSubmit.disabled = !enrollEmail.value.trim() || !enrollEmail.checkValidity();
-  };
-  enrollEmail?.addEventListener('input', updateEnrollSubmit);
-  updateEnrollSubmit();
-
-  enrollForm?.addEventListener('submit', async (event) => {
+  form?.addEventListener('submit', async (event) => {
     event.preventDefault();
-    updateEnrollSubmit();
-    if (enrollSubmit?.disabled) return;
-    const role = enrollForm.querySelector<HTMLSelectElement>('select[name="role"]');
-    const fieldset = enrollForm.querySelector('fieldset');
+    updateMode();
+    if (submitButton?.disabled) return;
+    const value = (name: string) => input(name)?.value.trim() ?? '';
+    const role = form.querySelector<HTMLSelectElement>('select[name="role"]')?.value ?? 'enorias';
+    const common = {
+      displayName: value('displayName'),
+      lastName: value('lastName'),
+      firstName: value('firstName'),
+      phone: value('phone'),
+      email: value('email'),
+      role,
+    };
+    const current = mode();
+    const password = passwordInput?.value ?? '';
+    const fieldset = form.querySelector('fieldset');
     if (fieldset) fieldset.disabled = true;
-    const result = await postJson('/api/utilizatori/inrolare', { ...fields(enrollForm), role: role?.value ?? 'enorias', action: 'adauga' });
+    const result = current === 'manual'
+      ? await postJson('/api/utilizatori/creare', { ...common, password })
+      : await postJson('/api/utilizatori/inrolare', { ...common, action: 'adauga' });
     if (fieldset) fieldset.disabled = false;
     if (!result.ok) {
-      feedback('invite', result.error, false);
-      updateEnrollSubmit();
+      feedback('create', result.error, false);
+      updateMode();
       return;
     }
-    feedback('invite', `Adăugat în lista de înrolare cu ID-ul ${String(result.data.accountId)}. Trimiteți invitația din listă.`, true);
-    setTimeout(() => window.location.reload(), 1200);
+    form.reset();
+    updateMode();
+    if (current === 'inrolare') {
+      feedback('create', `Adăugat cu ID-ul ${String(result.data.accountId)}. Trimiteți invitația din listă.`, true);
+      setTimeout(() => window.location.reload(), 1200);
+      return;
+    }
+    const notice = common.email ? ' Invitația (fără parolă) se trimite din listă.' : '';
+    feedback(
+      'create',
+      `Cont creat: ${String(result.data.displayName)}, ID ${String(result.data.accountId)}. Parola inițială: ${password} — notați-o acum, nu va mai fi afișată.${notice}`,
+      true,
+    );
+    if (reload) reload.hidden = false;
   });
 
   async function rowAction(button: HTMLButtonElement, path: string, body: Record<string, unknown>, success: string) {
     button.disabled = true;
     const result = await postJson(path, body);
     if (result.ok) {
-      feedback('invite', success, true);
-      setTimeout(() => window.location.reload(), 800);
+      const warning = typeof result.data.warning === 'string' ? ` ${result.data.warning}` : '';
+      feedback('list', `${success}${warning}`, true);
+      setTimeout(() => window.location.reload(), warning ? 2500 : 800);
       return;
     }
-    feedback('invite', result.error, false);
+    feedback('list', result.error, false);
     button.disabled = false;
   }
 
-  for (const row of root?.querySelectorAll<HTMLTableRowElement>('tr[data-enrollment]') ?? []) {
-    const profileId = row.dataset.enrollment;
+  for (const row of root?.querySelectorAll<HTMLTableRowElement>('tr[data-user]') ?? []) {
+    const profileId = row.dataset.user;
     if (!profileId) continue;
     const send = row.querySelector<HTMLButtonElement>('[data-send]');
-    send?.addEventListener('click', () => rowAction(send, '/api/utilizatori/invitatie', { profileId }, 'Invitația a fost trimisă.'));
+    send?.addEventListener('click', () => {
+      const path = send.dataset.send === 'anunt' ? '/api/utilizatori/anunt' : '/api/utilizatori/invitatie';
+      void rowAction(send, path, { profileId }, 'Invitația a fost trimisă.');
+    });
 
     const suspend = row.querySelector<HTMLButtonElement>('[data-suspend]');
     suspend?.addEventListener('click', () => {
       const action = suspend.dataset.suspend;
       if (action === 'suspenda' && !window.confirm('Suspendați contul? Persoana nu se va mai putea autentifica, iar invitația trimisă nu mai funcționează.')) return;
-      void rowAction(suspend, '/api/utilizatori/inrolare', { action, profileId }, action === 'suspenda' ? 'Contul a fost suspendat.' : 'Contul a fost reactivat.');
+      void rowAction(suspend, '/api/utilizatori/cont', { action, profileId }, action === 'suspenda' ? 'Contul a fost suspendat.' : 'Contul a fost reactivat.');
     });
 
     const remove = row.querySelector<HTMLButtonElement>('[data-delete]');
@@ -426,12 +638,7 @@ function validity(row: Enrollment): string {
         ? `Ștergeți înrolarea pentru ${remove.dataset.name ?? ''}? ID-ul rezervat nu se va refolosi.`
         : `Ștergeți definitiv contul ${remove.dataset.name ?? ''} și toate datele asociate? Operația nu poate fi anulată.`;
       if (!window.confirm(question)) return;
-      void rowAction(
-        remove,
-        pending ? '/api/utilizatori/inrolare' : '/api/utilizatori/stergere',
-        pending ? { action: 'sterge', profileId } : { profileId },
-        'Contul a fost șters.',
-      );
+      void rowAction(remove, '/api/utilizatori/cont', { action: 'sterge', profileId }, 'Contul a fost șters.');
     });
   }
 
@@ -442,7 +649,7 @@ function validity(row: Enrollment): string {
       const result = await postJson('/api/utilizatori/invitatie-revocare', { invitationId: button.dataset.revoke });
       if (result.ok) window.location.reload();
       else {
-        feedback('invite', result.error, false);
+        feedback('list', result.error, false);
         button.disabled = false;
       }
     });

@@ -1,5 +1,5 @@
 import type { APIRoute } from 'astro';
-import { EmailDeliveryError, EmailNotConfiguredError } from '../../../lib/email/provider';
+import { describeDeliveryError, EmailDeliveryError, EmailNotConfiguredError } from '../../../lib/email/provider';
 import { renderEmail } from '../../../lib/email/templates';
 import { isSameOrigin, jsonResponse } from '../../../lib/http';
 import { parseRequiredEmail } from '../../../lib/users/validation';
@@ -23,12 +23,9 @@ export const POST: APIRoute = async ({ request, url, locals }) => {
     });
   } catch (error) {
     if (error instanceof EmailNotConfiguredError) return jsonResponse({ error: error.message }, 503);
-    const status = error instanceof EmailDeliveryError ? error.status : null;
-    console.error('E-mailul de test a eșuat', { status });
-    const hint = status === 401
-      ? ' Verificați cheia API și, dacă este activă, restricția pe adrese IP din Brevo.'
-      : status === 400 ? ' Verificați adresa expeditorului (trebuie validată în Brevo).' : '';
-    return jsonResponse({ error: `Furnizorul a refuzat mesajul${status ? ` (HTTP ${status})` : ''}.${hint}` }, 502);
+    console.error('E-mailul de test a eșuat', { status: error instanceof EmailDeliveryError ? error.status : null });
+    if (error instanceof EmailDeliveryError) return jsonResponse({ error: `Furnizorul a refuzat mesajul. ${describeDeliveryError(error)}` }, 502);
+    return jsonResponse({ error: 'Trimiterea a eșuat dintr-un motiv neașteptat.' }, 502);
   }
   return jsonResponse({ ok: true });
 };

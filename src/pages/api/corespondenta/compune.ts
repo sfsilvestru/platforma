@@ -12,7 +12,7 @@ import {
   safeFilename,
   type MimeAttachment,
 } from '../../../lib/mail/mime';
-import { loadMailStore } from '../../../lib/mail/runtime';
+import { loadRequestMailStore } from '../../../lib/mail/request-store';
 import { messageDomain, sendExternal, senderAddress, senderName, storeRaw } from '../../../lib/mail/service';
 import { reveal } from '../../../lib/personal-data/cipher';
 
@@ -45,7 +45,7 @@ export const POST: APIRoute = async ({ request, url, locals }) => {
   const { supabase, personalData: cipher, profile } = locals;
   if (!cipher) return personalDataUnavailableResponse();
   if (!profile) return fail('Neautorizat.', 401);
-  const store = await loadMailStore();
+  const store = await loadRequestMailStore();
   if (!store) return storageUnavailableResponse();
 
   let form: FormData;

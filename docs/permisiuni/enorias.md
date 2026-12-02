@@ -26,6 +26,7 @@ Poate primi de la un preot cu `familie.acordare` (sau de la developer):
 - Vede doar propriul profil; nu vede lista celorlalți utilizatori.
 - Poate fi invitat într-o familie (una singură) și în oricâte grupuri sociale; intră doar după ce acceptă din profil și poate părăsi oricând grupul. Administratorul grupului îl poate programa la spovedanie în numele lui.
 - Din profil își poate descărca datele (JSON) și poate cere ștergerea contului.
+- Din profil își modifică datele personale (nume vizual, nume de familie, prenume, telefon, e-mail); schimbarea numelui vizual, a e-mailului sau a telefonului (identificatori de autentificare) cere parola curentă.
 - În `/abonamente` cere abonarea la serviciile parohiei (de exemplu ziarul „Lumina”) și vede, pentru abonamentele proprii, până când sunt plătite, restanța și istoricul plăților. Plățile se înregistrează de parohie.
 - Duhovnicul se fixează la prima programare sau se alege din profil. Schimbarea lui anulează programările viitoare la ceilalți preoți.
 - În `/spovedanie` vede „Programările mele”; o programare dintr-o sesiune ștearsă de preot apare ca inactivă, nu mai contează la intervalul minim și poate fi ștearsă sau păstrată ca referință.
