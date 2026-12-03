@@ -1,5 +1,7 @@
 ---
+import ParishionerPicker from './ParishionerPicker.astro';
 import { dayName, formatGridMinute, plusDays, type GridCell } from '../../lib/confession/calendar';
+import type { CandidateOption } from '../../lib/confession/candidates';
 
 export interface EditorDay {
   date: string;
@@ -35,7 +37,7 @@ interface Props {
   viewQuery: string;
   monthParam: string | null;
   cancelledBookings: { booking_id: string; starts_at: string; ends_at: string; booked_by: string | null }[];
-  candidates: { display_name: string | null; account_id: number }[];
+  candidates: CandidateOption[];
   calendarError: boolean;
 }
 
@@ -408,11 +410,8 @@ const hourLabel = (hour: number) => `${String(hour % 24).padStart(2, '0')}:00${h
             <input type="hidden" name="de_la" value={startDate} />
             <input type="hidden" name="interval" data-seat-assign-slot />
             <input type="hidden" name="loc" data-seat-assign-number />
-            <label class="field">
-              <span data-seat-assign-label>Programează un enoriaș</span>
-              <input class="input" name="enorias" list="enoriasi-programare" autocomplete="off" required placeholder={candidates.length > 0 ? 'Nume · ID sau ID-ul contului' : 'ID-ul contului'} />
-            </label>
-            <button class="btn btn-primary" type="submit">Salvează pe loc</button>
+            <ParishionerPicker options={candidates} label="Enoriaș pe acest loc" />
+            <button class="btn btn-primary" type="submit" data-seat-assign-submit>Salvează pe loc</button>
             <p class="muted form-note">Enoriașul trebuie să vă aibă duhovnic sau să nu fi ales încă unul; intervalul minim nu se aplică.</p>
           </form>
         </>
@@ -422,11 +421,6 @@ const hourLabel = (hour: number) => `${String(hour % 24).padStart(2, '0')}:00${h
       <div class="dialog-actions"><button class="btn" type="button" data-close-dialog>Închide</button></div>
     </div>
   </dialog>
-  {editing && candidates.length > 0 && (
-    <datalist id="enoriasi-programare">
-      {candidates.map((candidate) => <option value={`${candidate.display_name ?? 'Enoriaș'} · ID ${candidate.account_id}`} />)}
-    </datalist>
-  )}
 </section>
 
 <style>
@@ -689,14 +683,19 @@ const hourLabel = (hour: number) => `${String(hour % 24).padStart(2, '0')}:00${h
       const cancelBooking = seatDialog.querySelector<HTMLInputElement>('[data-seat-cancel-booking]');
       const assignSlot = seatDialog.querySelector<HTMLInputElement>('[data-seat-assign-slot]');
       const assignNumber = seatDialog.querySelector<HTMLInputElement>('[data-seat-assign-number]');
-      const assignLabel = seatDialog.querySelector<HTMLElement>('[data-seat-assign-label]');
+      const assignSubmit = seatDialog.querySelector<HTMLButtonElement>('[data-seat-assign-submit]');
+      const filter = seatDialog.querySelector<HTMLInputElement>('[data-picker-filter]');
       if (title) title.textContent = `${button.dataset.seatDay ?? ''}, ${button.dataset.seatTime ?? ''} · locul ${button.dataset.seatNumber ?? ''}`;
       if (person) person.textContent = name ? `Programat: ${name}` : 'Loc liber';
       if (cancelForm) cancelForm.hidden = !booking;
       if (cancelBooking) cancelBooking.value = booking;
       if (assignSlot) assignSlot.value = button.dataset.seatSlot ?? '';
       if (assignNumber) assignNumber.value = button.dataset.seatNumber ?? '';
-      if (assignLabel) assignLabel.textContent = name ? 'Înlocuiește cu alt enoriaș' : 'Programează un enoriaș';
+      if (assignSubmit) assignSubmit.textContent = name ? 'Înlocuiește titularul' : 'Programează pe loc';
+      if (filter) {
+        filter.value = '';
+        filter.dispatchEvent(new Event('input'));
+      }
       seatDialog.showModal();
     });
 

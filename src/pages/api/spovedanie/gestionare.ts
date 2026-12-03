@@ -1,26 +1,12 @@
 import type { APIRoute } from 'astro';
 import { isSameOrigin, isUuid, jsonResponse, rpcErrorResponse } from '../../../lib/http';
-import {
-  confessionLink,
-  confessionNotificationEmail,
-  parseAccountChoice,
-  type ConfessionNotificationKind,
-} from '../../../lib/confession/notifications';
+import { parseAccountChoice, sendConfessionNotifications } from '../../../lib/confession/notifications';
 
 const PRIEST_KEYS = new Set(['alexandru_gherasim', 'adrian_argintariu', 'cristian_galeriu']);
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const LOCAL_DATETIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
 const TIME_RE = /^\d{2}:\d{2}$/;
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
-const NOTIFICATION_BATCH = 20;
-
-interface ClaimedNotification {
-  notification_kind: ConfessionNotificationKind;
-  was_cancelled: boolean;
-  was_added: boolean;
-  was_moved: boolean;
-  recipient_email: string | null;
-}
 
 function value(form: FormData, key: string): string {
   const field = form.get(key);
@@ -85,43 +71,12 @@ function feedbackResponse(
 
 /** Trimite un lot din coada notificărilor preotului; restul rămâne pentru apelurile următoare. */
 async function sendNotificationBatch(locals: App.Locals, url: URL, priest: string): Promise<Response> {
-  if (!locals.personalData || !(await locals.email.isConfigured())) {
+  const result = await sendConfessionNotifications(locals, url.origin, priest);
+  if (result === 'neconfigurat') {
     return jsonResponse({ error: 'Trimiterea e-mailurilor nu este configurată; notificările rămân în așteptare.' }, 503);
   }
-  const { data, error } = await locals.supabase.rpc('claim_confession_notifications', {
-    p_priest_key: priest,
-    p_limit: NOTIFICATION_BATCH,
-  });
-  if (error) return rpcErrorResponse(error);
-  const link = confessionLink(url.origin);
-  let sent = 0;
-  let failed = 0;
-  let skipped = 0;
-  for (const row of (data ?? []) as ClaimedNotification[]) {
-    if (!row.recipient_email) {
-      skipped += 1;
-      continue;
-    }
-    try {
-      await locals.email.send({
-        to: await locals.personalData.open('email', row.recipient_email),
-        ...confessionNotificationEmail(link, {
-          kind: row.notification_kind,
-          cancelled: row.was_cancelled,
-          added: row.was_added,
-          moved: row.was_moved,
-        }),
-        tags: ['programare'],
-      });
-      sent += 1;
-    } catch (sendError) {
-      failed += 1;
-      console.error('Notificarea programării nu a putut fi trimisă', { message: sendError instanceof Error ? sendError.message : 'necunoscut' });
-    }
-  }
-  const state = await locals.supabase.rpc('confession_edit_state', { p_priest_key: priest });
-  const remaining = Number((state.data as { queued_notifications: number }[] | null)?.[0]?.queued_notifications ?? 0);
-  return jsonResponse({ ok: true, sent, failed, skipped, remaining });
+  if ('error' in result) return rpcErrorResponse(result.error);
+  return jsonResponse({ ok: true, ...result });
 }
 
 export const POST: APIRoute = async ({ request, url, locals }) => {

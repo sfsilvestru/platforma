@@ -37,6 +37,8 @@ Un enoriaș este asignat unui singur duhovnic: asignarea se face la prima rezerv
 
 Programul se modifică doar în modul editare, pornit explicit din `/spovedanie/gestionare` și păstrat în baza de date până la confirmare (se poate întrerupe și relua). Modificările care privesc locurile (anulare, înlocuire, ștergere, setări) se aplică imediat, ca disponibilitatea live a enoriașilor să nu permită conflicte; sesiunile noi și notificările așteaptă confirmarea. Notificările (modificări și locuri noi) intră într-o coadă golită de pagina gestionarului în loturi de câte 20 de e-mailuri; enoriașii fără e-mail sau fără acces propriu nu primesc notificarea.
 
+În `/spovedanie`, numele apare pe locurile pe care utilizatorul le poate gestiona (proprii, ale membrilor reprezentați, toate pentru gestionar). Administratorii de familie/grup social aleg la rezervare „PERSONAL” sau un membru și pot schimba titularul; gestionarul programează, înlocuiește sau anulează direct din aceeași fereastră (confirmare și notificare imediată dacă nu are o editare deschisă).
+
 Lista completă a funcțiilor și a stării lor: [docs/permisiuni/functii.md](docs/permisiuni/functii.md).
 
 ## Arhitectură

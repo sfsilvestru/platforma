@@ -17,6 +17,7 @@ interface CalendarRow {
   occupied: boolean | null;
   booking_id: string | null;
   booked_by: string | null;
+  holder_profile_id: string | null;
 }
 
 function validDate(value: string | null): value is string {
@@ -58,13 +59,13 @@ export const GET: APIRoute = async ({ url, locals }) => {
     endsAt: string;
     occupied: boolean;
     myBookingId: string | null;
+    holder?: string | null;
     bookedBy?: string | null;
   }[] = [];
   const blocks: { id: string; startsAt: string; endsAt: string; label: string | null }[] = [];
-  // Numele sunt returnate de baza de date doar gestionarilor programului.
-  const rows = canManage
-    ? await revealRows(locals.personalData, (calendarResult.data ?? []) as CalendarRow[], 'booked_by', 'display_name')
-    : (calendarResult.data ?? []) as CalendarRow[];
+  // Baza de date dă programarea și numele doar titularului, reprezentantului lui sau gestionarului.
+  const rows = await revealRows(locals.personalData, (calendarResult.data ?? []) as CalendarRow[], 'booked_by', 'display_name');
+  const me = locals.profile?.id;
 
   for (const row of rows) {
     if (row.item_type === 'block') {
@@ -81,8 +82,10 @@ export const GET: APIRoute = async ({ url, locals }) => {
       startsAt,
       endsAt: addMinutes(startsAt, minutes),
       occupied: Boolean(row.occupied),
-      myBookingId: !canManage ? row.booking_id : null,
-      ...(canManage ? { bookedBy: row.booked_by } : {}),
+      myBookingId: row.booking_id,
+      ...(row.booking_id
+        ? { holder: row.holder_profile_id === me ? 'personal' : row.holder_profile_id, bookedBy: row.booked_by }
+        : {}),
     });
   }
 

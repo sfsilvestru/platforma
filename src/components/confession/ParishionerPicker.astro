@@ -1,0 +1,64 @@
+---
+import type { CandidateOption } from '../../lib/confession/candidates';
+
+interface Props {
+  options: CandidateOption[];
+  label?: string;
+  name?: string;
+}
+
+const { options, label = 'Enoriaș', name = 'enorias' } = Astro.props;
+const searchKey = (value: string) => value.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
+---
+
+<div class="picker" data-parishioner-picker>
+  {options.length > 0 ? (
+    <>
+      <label class="field">
+        <span>Caută</span>
+        <input class="input" type="search" data-picker-filter placeholder="Nume, prenume sau ID" autocomplete="off" enterkeyhint="search" />
+      </label>
+      <label class="field">
+        <span>{label}</span>
+        <select class="input" name={name} required data-picker-select>
+          <option value="" data-picker-placeholder>Alegeți din listă ({options.length})</option>
+          {options.map((option) => (
+            <option value={option.accountId} data-search={searchKey(`${option.label} ${option.accountId}`)}>{option.label} · ID {option.accountId}</option>
+          ))}
+        </select>
+      </label>
+    </>
+  ) : (
+    <label class="field">
+      <span>ID-ul contului enoriașului</span>
+      <input class="input" name={name} inputmode="numeric" pattern="[0-9]{1,12}" required autocomplete="off" />
+    </label>
+  )}
+</div>
+
+<style>
+  .picker { display: grid; gap: 0.5rem; }
+  .picker .input { width: 100%; }
+</style>
+
+<script>
+  const searchKey = (value: string) => value.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().trim();
+
+  for (const picker of document.querySelectorAll<HTMLElement>('[data-parishioner-picker]')) {
+    const filter = picker.querySelector<HTMLInputElement>('[data-picker-filter]');
+    const select = picker.querySelector<HTMLSelectElement>('[data-picker-select]');
+    const placeholder = select?.querySelector<HTMLOptionElement>('[data-picker-placeholder]');
+    if (!filter || !select || !placeholder) continue;
+    // Opțiunile se scot din listă (nu doar se ascund), pentru că Safari pe iOS ignoră `hidden` pe <option>.
+    const all = [...select.querySelectorAll<HTMLOptionElement>('option[data-search]')];
+    filter.addEventListener('input', () => {
+      const terms = searchKey(filter.value).split(/\s+/).filter(Boolean);
+      const matches = all.filter((option) => terms.every((term) => option.dataset.search?.includes(term)));
+      const selected = select.value;
+      select.replaceChildren(placeholder, ...matches);
+      placeholder.textContent = matches.length === 0 ? 'Niciun rezultat' : `Alegeți din listă (${matches.length})`;
+      if (matches.length === 1) select.value = matches[0].value;
+      else select.value = matches.some((option) => option.value === selected) ? selected : '';
+    });
+  }
+</script>

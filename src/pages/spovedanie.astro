@@ -1,7 +1,9 @@
 ---
 import AppLayout from '../layouts/AppLayout.astro';
 import SectionHeading from '../components/SectionHeading.astro';
+import ParishionerPicker from '../components/confession/ParishionerPicker.astro';
 import { revealRows } from '../lib/personal-data/cipher';
+import { candidateOptions, type CandidateRow } from '../lib/confession/candidates';
 
 interface PriestOption {
   priest_key: string;
@@ -22,6 +24,8 @@ interface CalendarItem {
   occupied: boolean | null;
   booking_id: string | null;
   booked_by: string | null;
+  published?: boolean | null;
+  holder_profile_id?: string | null;
 }
 
 type PublicEvent =
@@ -38,6 +42,9 @@ type PublicEvent =
       occupied: boolean;
       my_booking_id: string | null;
       booked_by: string | null;
+      /** `personal` pentru programarea proprie, altfel profilul titularului (doar pentru programările gestionabile). */
+      holder: string | null;
+      published: boolean;
     };
 
 type SessionGroup = {
@@ -45,6 +52,7 @@ type SessionGroup = {
   id: string;
   starts_at: string;
   ends_at: string;
+  published: boolean;
   slots: Extract<PublicEvent, { type: 'slot' }>[];
 };
 type DayEvent = Extract<PublicEvent, { type: 'block' }> | SessionGroup;
@@ -140,10 +148,25 @@ const restrictedBookingDays = new Set(
   ((restrictionResult.data ?? []) as { blocked_day: string }[]).map((row) => row.blocked_day),
 );
 const calendarRows = (calendarResult.data ?? []) as CalendarItem[];
-// Numele celor programați vin din baza de date doar pentru gestionarii programului.
-const calendar = selected?.can_manage
-  ? await revealRows(Astro.locals.personalData, calendarRows, 'booked_by', 'display_name')
-  : calendarRows;
+// Baza de date dă numele doar pentru programarea proprie, a membrilor reprezentați sau gestionarului.
+const calendar = await revealRows(Astro.locals.personalData, calendarRows, 'booked_by', 'display_name');
+const me = Astro.locals.profile?.id;
+const membersResult = selected && !selected.can_manage
+  ? await Astro.locals.supabase.rpc('confession_bookable_members', { p_priest_key: selected.priest_key })
+  : { data: [], error: null };
+const members = await revealRows(
+  Astro.locals.personalData,
+  (membersResult.data ?? []) as { profile_id: string; display_name: string | null }[],
+  'display_name',
+  'display_name',
+);
+const candidatesResult = selected?.can_manage
+  ? await Astro.locals.supabase.rpc('confession_booking_candidates', { p_priest_key: selected.priest_key })
+  : { data: [], error: null };
+// Delegații nu primesc lista enoriașilor; introduc ID-ul contului.
+const candidates = candidatesResult.error
+  ? []
+  : await candidateOptions(Astro.locals.personalData, (candidatesResult.data ?? []) as CandidateRow[]);
 const events: PublicEvent[] = calendar.flatMap((item): PublicEvent[] => {
   if (item.item_type === 'block') return [{
     type: 'block', id: item.item_id, starts_at: item.starts_at, ends_at: item.ends_at, label: item.label,
@@ -161,8 +184,10 @@ const events: PublicEvent[] = calendar.flatMap((item): PublicEvent[] => {
     starts_at: startsAt,
     ends_at: addMinutes(startsAt, minutesPerSeat),
     occupied: Boolean(item.occupied),
-    my_booking_id: !selected?.can_manage ? item.booking_id : null,
-    booked_by: selected?.can_manage ? item.booked_by : null,
+    my_booking_id: item.booking_id,
+    booked_by: item.booking_id ? item.booked_by : null,
+    holder: item.booking_id ? (item.holder_profile_id === me ? 'personal' : item.holder_profile_id ?? null) : null,
+    published: item.published !== false,
   }];
 }).sort((a, b) => a.starts_at.localeCompare(b.starts_at));
 const eventsByDay = new Map<string, typeof events>();
@@ -185,6 +210,7 @@ const weekDays = Array.from({ length: 7 }, (_, index) => {
       id: event.session_id,
       starts_at: event.session_starts_at,
       ends_at: event.session_ends_at,
+      published: event.published,
       slots: [],
     };
     session.slots.push(event);
@@ -275,7 +301,15 @@ const notices: Record<string, string> = {
     )}
 
     {selected && (
-      <section class="schedule" aria-labelledby="selected-priest" data-selected-priest={selected.priest_key} data-live-from={startDate} data-live-until={endDate}>
+      <section
+        class="schedule"
+        aria-labelledby="selected-priest"
+        data-selected-priest={selected.priest_key}
+        data-live-from={startDate}
+        data-live-until={endDate}
+        data-can-manage={String(selected.can_manage)}
+        data-has-members={String(members.length > 0)}
+      >
         <div class="live-status" role="status" aria-live="polite">
           <span class="live-indicator" data-live-indicator></span>
           <span data-live-state>Se conectează la disponibilitatea live…</span>
@@ -319,7 +353,7 @@ const notices: Record<string, string> = {
                 ) : (
                   <article class="appointment-session">
                     <header class="appointment-session-heading">
-                      <strong>Spovedanii</strong>
+                      <strong>{event.published ? 'Spovedanii' : 'Nepublicată'}</strong>
                       <time>{event.starts_at.slice(11, 16)}–{event.ends_at.slice(11, 16)}</time>
                     </header>
                     <div class="appointment-slots">
@@ -327,52 +361,35 @@ const notices: Record<string, string> = {
                         <article
                           class:list={[
                             'slot-event',
-                            { occupied: slot.occupied, available: !slot.occupied, mine: Boolean(slot.my_booking_id), restricted: day.restricted },
+                            {
+                              occupied: slot.occupied,
+                              available: !slot.occupied,
+                              mine: slot.holder === 'personal',
+                              managed: Boolean(slot.my_booking_id) && slot.holder !== 'personal',
+                              restricted: day.restricted,
+                            },
                           ]}
                           data-live-slot={slot.id}
                           data-session-id={slot.session_id}
                           data-seat-number={slot.seat_number}
                           data-occupied={slot.occupied}
                           data-my-booking={slot.my_booking_id ?? ''}
+                          data-holder={slot.holder ?? ''}
+                          data-holder-name={slot.booked_by ?? ''}
                           data-restricted={day.restricted}
+                          data-day-label={day.label}
+                          data-time={`${slot.starts_at.slice(11, 16)}–${slot.ends_at.slice(11, 16)}`}
                         >
                           <button
                             class="slot-action"
                             type="button"
                             data-open-reservation={slot.id}
-                            aria-pressed={slot.occupied || Boolean(slot.my_booking_id) || day.restricted}
-                            disabled={slot.occupied || Boolean(slot.my_booking_id) || day.restricted || restrictionsUnavailable}
-                            aria-label={`${day.label}, ${slot.starts_at.slice(11, 16)}–${slot.ends_at.slice(11, 16)}, ${day.restricted ? 'indisponibil: interval minim între programări' : slot.occupied ? 'ocupat' : 'disponibil'}`}
+                            aria-haspopup="dialog"
+                            aria-label={`${day.label}, ${slot.starts_at.slice(11, 16)}–${slot.ends_at.slice(11, 16)}, ${slot.booked_by ? `programat: ${slot.booked_by}` : slot.occupied ? 'ocupat' : day.restricted ? 'indisponibil pentru dumneavoastră: interval minim între programări' : 'disponibil'}`}
                           >
                             <span class="slot-clock"><time>{slot.starts_at.slice(11, 16)}</time><span>–</span><time>{slot.ends_at.slice(11, 16)}</time></span>
-                            {selected.can_manage && <span class="slot-person" data-slot-person>{slot.booked_by ?? ''}</span>}
+                            <span class="slot-person" data-slot-person>{slot.booked_by ?? ''}</span>
                           </button>
-                          {!selected.can_manage && (
-                            <form class="cancel-booking" method="post" action="/api/spovedanie/rezervare" data-own-booking hidden>
-                              <input type="hidden" name="actiune" value="anulare" />
-                              <input type="hidden" name="programare" value={slot.my_booking_id ?? ''} data-own-booking-id />
-                              <input type="hidden" name="preot" value={selected.priest_key} />
-                              <input type="hidden" name="de_la" value={startDate} />
-                              <button class="text-action" type="submit">Anulează programarea mea</button>
-                            </form>
-                          )}
-                          {!selected.can_manage && (
-                            <div class="reservation-popover" data-reservation-popover popover="auto" hidden role="dialog" aria-label="Confirmare programare">
-                              <p class="popover-eyebrow">Confirmare</p>
-                              <h4>{day.label}</h4>
-                              <p class="popover-time">{slot.starts_at.slice(11, 16)}–{slot.ends_at.slice(11, 16)}</p>
-                              <form method="post" action="/api/spovedanie/rezervare" data-reserve-form>
-                                <input type="hidden" name="actiune" value="rezervare" />
-                                <input type="hidden" name="interval" value={slot.session_id} />
-                                <input type="hidden" name="loc" value={slot.seat_number} />
-                                <input type="hidden" name="preot" value={selected.priest_key} />
-                                <input type="hidden" name="de_la" value={startDate} />
-                                <button class="btn btn-primary" type="submit">Confirmă rezervarea</button>
-                              </form>
-                              <p class="booking-feedback" role="alert" data-booking-feedback hidden></p>
-                              <button class="popover-cancel" type="button" data-close-reservation>Renunță</button>
-                            </div>
-                          )}
                         </article>
                       ))}
                     </div>
@@ -382,6 +399,37 @@ const notices: Record<string, string> = {
             ))}
           </div>
         </div>
+
+        <dialog class="slot-dialog" data-slot-dialog aria-labelledby="slot-dialog-title">
+          <div class="slot-dialog-content">
+            <p class="popover-eyebrow" data-dialog-eyebrow>Programare</p>
+            <h2 id="slot-dialog-title" data-dialog-day></h2>
+            <p class="popover-time" data-dialog-time></p>
+            <p class="dialog-holder" data-dialog-holder hidden></p>
+            <form class="dialog-form" data-dialog-main>
+              {selected.can_manage ? (
+                <ParishionerPicker options={candidates} label="Enoriaș" />
+              ) : members.length > 0 ? (
+                <fieldset class="holder-choice">
+                  <legend data-choice-legend>Pentru cine este programarea?</legend>
+                  <div class="holder-options">
+                    <label class="holder-option"><input type="radio" name="pentru" value="personal" checked /><span>PERSONAL</span></label>
+                    {members.map((member) => (
+                      <label class="holder-option"><input type="radio" name="pentru" value={member.profile_id} /><span>{member.display_name}</span></label>
+                    ))}
+                  </div>
+                  <p class="choice-note" data-personal-note hidden>Pentru dumneavoastră ziua este indisponibilă (interval minim între programări); puteți alege un membru.</p>
+                </fieldset>
+              ) : (
+                <input type="hidden" name="pentru" value="personal" />
+              )}
+              <button class="btn btn-primary" type="submit" data-dialog-submit>Confirmă rezervarea</button>
+            </form>
+            <button class="btn btn-danger" type="button" data-dialog-cancel-booking hidden>Anulează programarea</button>
+            <p class="booking-feedback" role="alert" data-booking-feedback hidden></p>
+            <button class="popover-cancel" type="button" data-close-reservation>Renunță</button>
+          </div>
+        </dialog>
       </section>
     )}
   </section>
@@ -517,6 +565,33 @@ const notices: Record<string, string> = {
   .week-day-column .slot-action:has(.slot-person:not(:empty)) { flex-wrap: wrap; }
   .slot-person { flex-basis: 100%; min-width: 0; overflow: hidden; font-size: 0.68rem; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
   .slot-person:empty { display: none; }
+  .week-day-column .slot-event.mine .slot-action, .week-day-column .slot-event.managed .slot-action { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 30%, var(--surface)); box-shadow: 0 2px 0 color-mix(in srgb, var(--accent) 60%, var(--surface)); cursor: pointer; }
+  .schedule[data-can-manage='true'] .slot-event .slot-action:not(:disabled) { cursor: pointer; }
+  .schedule[data-has-members='true'] .week-day-column .slot-event.restricted.available .slot-action:not(:disabled) { filter: none; cursor: pointer; }
+  .slot-dialog { width: min(100% - 2rem, 26rem); max-height: calc(100dvh - 2rem); padding: 0; border: 1px solid var(--accent); border-radius: 0.5rem; background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
+  .slot-dialog::backdrop { background: rgb(0 0 0 / 0.55); }
+  .slot-dialog-content { display: grid; gap: 0.6rem; padding: 1rem; }
+  .slot-dialog h2 { margin: 0; font-size: 1rem; }
+  .slot-dialog .popover-eyebrow, .slot-dialog .popover-time { margin: 0; }
+  .dialog-holder { margin: 0; padding: 0.45rem 0.6rem; border-left: 3px solid var(--accent); background: var(--surface-2); font-weight: 650; }
+  .dialog-holder[hidden] { display: none; }
+  .dialog-form { display: grid; gap: 0.7rem; margin: 0; }
+  .dialog-form .btn, .slot-dialog .btn-danger { width: 100%; }
+  .dialog-form .btn[hidden] { display: none; }
+  .btn-danger { border-color: var(--danger); color: var(--danger); }
+  .btn-danger[hidden] { display: none; }
+  .holder-choice { display: grid; gap: 0.45rem; min-width: 0; margin: 0; padding: 0; border: 0; }
+  .holder-choice legend { margin-bottom: 0.4rem; font-weight: 650; }
+  .holder-options { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+  .holder-option { position: relative; }
+  .holder-option input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+  .holder-option span { min-height: 2.6rem; display: grid; place-items: center; padding: 0.35rem 0.8rem; border: 1px solid var(--border); border-radius: 2rem; background: var(--surface-2); color: var(--text); font-weight: 650; }
+  .holder-option input:checked + span { border-color: var(--accent); background: var(--accent); color: var(--bg); }
+  .holder-option input:focus-visible + span { outline: 3px solid var(--focus); outline-offset: 2px; }
+  .holder-option input:disabled + span { opacity: 0.45; text-decoration: line-through; }
+  .holder-option input:disabled { cursor: not-allowed; }
+  .choice-note { margin: 0; color: var(--text-muted); font-size: 0.8rem; }
+  .choice-note[hidden] { display: none; }
   .slot-event.removed .slot-action { opacity: 0.45; text-decoration: line-through; }
   .schedule-changed { margin: 0; padding: 0.55rem 0.7rem; border: 1px solid var(--accent); border-radius: 0.35rem; background: var(--surface-2); font-size: 0.85rem; }
   .schedule-changed[hidden] { display: none; }
@@ -556,22 +631,14 @@ const notices: Record<string, string> = {
     .slot-action { min-height: 4.5rem; padding: 0.65rem 0.8rem; }
     .slot-clock { font-size: 0.96rem; }
     .slot-availability { font-size: 0.82rem; }
-    .reservation-popover { right: 1rem; bottom: calc(1rem + env(safe-area-inset-bottom)); left: 1rem; width: auto; transform: none; }
     .inactive-notice[data-position='mobile'] { right: 1rem; bottom: 1rem; left: 1rem; width: auto; }
+    .slot-dialog { width: 100%; max-width: none; margin: auto 0 0; border-radius: 0.75rem 0.75rem 0 0; }
+    .slot-dialog-content { padding-bottom: calc(1rem + env(safe-area-inset-bottom)); }
   }
   @media (max-width: 480px) {
     .week-header, .week-columns { grid-auto-columns: calc((100vw - 3.3rem) / 3); }
     .week-day-heading strong { max-width: 4.4rem; }
     .week-nav { gap: 0.4rem; font-size: 0.9rem; }
-  }
-  @supports (position-area: bottom) and (position-anchor: auto) {
-    .reservation-popover {
-      inset: auto;
-      position-anchor: auto;
-      position-area: bottom;
-      position-try-fallbacks: flip-block, flip-inline;
-      transform: none;
-    }
   }
 </style>
 
@@ -584,10 +651,15 @@ const notices: Record<string, string> = {
     endsAt: string;
     occupied: boolean;
     myBookingId: string | null;
+    holder?: string | null;
     bookedBy?: string | null;
   }
 
   const schedule = document.querySelector<HTMLElement>('[data-selected-priest]');
+  const canManage = schedule?.dataset.canManage === 'true';
+  const hasMembers = schedule?.dataset.hasMembers === 'true';
+  const slotDialog = document.querySelector<HTMLDialogElement>('[data-slot-dialog]');
+  let openSlot: { article: HTMLElement; signature: string } | null = null;
   const scheduleChanged = document.querySelector<HTMLElement>('[data-schedule-changed]');
   const liveState = document.querySelector<HTMLElement>('[data-live-state]');
   const liveIndicator = document.querySelector<HTMLElement>('[data-live-indicator]');
@@ -636,15 +708,21 @@ const notices: Record<string, string> = {
     syncStaleControls();
   }
 
+  /** Locul se poate deschide dacă e liber (și rezervabil pentru cineva) sau dacă programarea e gestionabilă. */
+  function slotOpenable(article: HTMLElement) {
+    if (canManage || article.dataset.myBooking) return true;
+    if (article.dataset.occupied === 'true') return false;
+    return article.dataset.restricted !== 'true' || hasMembers;
+  }
+
   function syncStaleControls() {
     const stale = !liveActive || !availabilityConnected;
     for (const button of schedule?.querySelectorAll<HTMLButtonElement>('[data-open-reservation]') ?? []) {
       const article = button.closest<HTMLElement>('[data-live-slot]');
-      button.disabled = stale || article?.dataset.restricted === 'true' || Boolean(article?.dataset.occupied === 'true' || article?.dataset.myBooking);
+      button.disabled = stale || !article || article.classList.contains('removed') || !slotOpenable(article);
     }
-    for (const button of schedule?.querySelectorAll<HTMLButtonElement>('[data-reserve-form] button[type="submit"], [data-own-booking] button[type="submit"]') ?? []) {
-      const article = button.closest<HTMLElement>('[data-live-slot]');
-      button.disabled = stale || reservationPending || Boolean(button.closest('[data-reserve-form]') && article?.dataset.restricted === 'true');
+    for (const button of slotDialog?.querySelectorAll<HTMLButtonElement>('[data-dialog-submit], [data-dialog-cancel-booking]') ?? []) {
+      button.disabled = stale || reservationPending || (button.matches('[data-dialog-submit]') && button.dataset.unchanged === 'true');
     }
   }
 
@@ -662,7 +740,6 @@ const notices: Record<string, string> = {
       for (const article of column?.querySelectorAll<HTMLElement>('[data-live-slot]') ?? []) {
         article.dataset.restricted = String(restricted);
         article.classList.toggle('restricted', restricted);
-        if (restricted) closePopover(article);
       }
     }
     syncStaleControls();
@@ -726,7 +803,7 @@ const notices: Record<string, string> = {
   }
 
   function hasOwnBooking() {
-    return Boolean(schedule?.querySelector('[data-live-slot][data-my-booking]:not([data-my-booking=""])'));
+    return Boolean(schedule?.querySelector('[data-live-slot][data-holder="personal"]'));
   }
 
   function scheduleAvailabilityPoll() {
@@ -796,6 +873,10 @@ const notices: Record<string, string> = {
     }, 250);
   }, { passive: true });
 
+  function slotSignature(article: HTMLElement) {
+    return [article.dataset.occupied, article.dataset.myBooking, article.dataset.holder].join('|');
+  }
+
   function applySlot(slot: LiveSlot) {
     const article = schedule?.querySelector<HTMLElement>(`[data-live-slot="${slot.id}"]`);
     if (!article) return false;
@@ -804,29 +885,17 @@ const notices: Record<string, string> = {
     article.classList.remove('removed');
     article.dataset.occupied = String(slot.occupied);
     article.dataset.myBooking = slot.myBookingId ?? '';
+    article.dataset.holder = slot.holder ?? '';
+    article.dataset.holderName = slot.bookedBy ?? '';
     article.classList.toggle('full', slot.occupied);
-    article.classList.toggle('available', !slot.occupied && !slot.myBookingId);
-    article.classList.toggle('mine', Boolean(slot.myBookingId));
-
-    const button = article.querySelector<HTMLButtonElement>('[data-open-reservation]');
-    const label = article.querySelector<HTMLElement>('[data-slot-availability]');
-    const cancelForm = article.querySelector<HTMLFormElement>('[data-own-booking]');
-    const bookingId = cancelForm?.querySelector<HTMLInputElement>('[data-own-booking-id]');
-    if (button) {
-      button.disabled = !liveActive || !availabilityConnected || article.dataset.restricted === 'true' || slot.occupied || Boolean(slot.myBookingId);
-      button.setAttribute('aria-pressed', String(slot.occupied || Boolean(slot.myBookingId)));
+    article.classList.toggle('occupied', slot.occupied);
+    article.classList.toggle('available', !slot.occupied);
+    article.classList.toggle('mine', slot.holder === 'personal');
+    article.classList.toggle('managed', Boolean(slot.myBookingId) && slot.holder !== 'personal');
+    if (openSlot?.article === article && openSlot.signature !== slotSignature(article)) {
+      closeDialog();
+      if (liveState) liveState.textContent = 'Locul s-a modificat între timp; programul a fost actualizat.';
     }
-    if (label) {
-      label.textContent = slot.myBookingId
-        ? 'Programarea ta'
-        : slot.occupied ? 'Ocupat' : 'Disponibil';
-    }
-    if (cancelForm) {
-      cancelForm.hidden = !slot.myBookingId;
-      if (bookingId) bookingId.value = slot.myBookingId ?? '';
-    }
-    syncStaleControls();
-    if (slot.occupied) closePopover(article);
     return true;
   }
 
@@ -841,16 +910,13 @@ const notices: Record<string, string> = {
       if (current.has(article.dataset.liveSlot ?? '')) continue;
       changed = true;
       article.dataset.occupied = 'true';
+      article.dataset.myBooking = '';
       article.classList.add('removed', 'occupied');
       article.classList.remove('available');
-      const button = article.querySelector<HTMLButtonElement>('[data-open-reservation]');
-      if (button) {
-        button.disabled = true;
-        button.setAttribute('aria-pressed', 'true');
-      }
-      closePopover(article);
+      if (openSlot?.article === article) closeDialog();
     }
     if (scheduleChanged) scheduleChanged.hidden = !changed;
+    syncStaleControls();
   }
 
   function updateDayAvailability() {
@@ -872,17 +938,14 @@ const notices: Record<string, string> = {
     }
   }
 
-  function closePopover(article: HTMLElement) {
-    const button = article.querySelector<HTMLButtonElement>('[data-open-reservation]');
-    const popover = article.querySelector<HTMLElement>('[data-reservation-popover]');
-    if (popover) {
-      if (popover.matches(':popover-open')) popover.hidePopover();
-      popover.hidden = true;
-    }
-    button?.setAttribute('aria-expanded', 'false');
-    article.classList.remove('confirming');
-    scheduleAvailabilityPoll();
+  function closeDialog() {
+    if (slotDialog?.open) slotDialog.close();
   }
+
+  slotDialog?.addEventListener('close', () => {
+    openSlot = null;
+    scheduleAvailabilityPoll();
+  });
 
   async function refreshAvailability() {
     if (!liveActive || !priest || !from || !until || refreshing || document.hidden) return;
@@ -933,93 +996,129 @@ const notices: Record<string, string> = {
     }
   }
 
-  for (const button of schedule?.querySelectorAll<HTMLButtonElement>('[data-open-reservation]') ?? []) {
-    button.setAttribute('aria-expanded', 'false');
-    const article = button.closest<HTMLElement>('[data-live-slot]');
-    const popover = article?.querySelector<HTMLElement>('[data-reservation-popover]');
-    popover?.addEventListener('toggle', () => {
-      if (popover.matches(':popover-open')) return;
-      button.setAttribute('aria-expanded', 'false');
-      article?.classList.remove('confirming');
-      scheduleAvailabilityPoll();
-    });
-    button.addEventListener('click', () => {
-      if (!article || !popover || button.disabled || reservationPending) return;
-      for (const open of schedule?.querySelectorAll<HTMLElement>('.slot-event.confirming') ?? []) closePopover(open);
-      popover.hidden = false;
-      popover.showPopover?.({ source: button });
-      article.classList.add('confirming');
-      button.setAttribute('aria-expanded', 'true');
-      scheduleAvailabilityPoll();
-    });
+  const dialogDay = slotDialog?.querySelector<HTMLElement>('[data-dialog-day]');
+  const dialogTime = slotDialog?.querySelector<HTMLElement>('[data-dialog-time]');
+  const dialogEyebrow = slotDialog?.querySelector<HTMLElement>('[data-dialog-eyebrow]');
+  const dialogHolder = slotDialog?.querySelector<HTMLElement>('[data-dialog-holder]');
+  const dialogForm = slotDialog?.querySelector<HTMLFormElement>('[data-dialog-main]');
+  const dialogSubmit = slotDialog?.querySelector<HTMLButtonElement>('[data-dialog-submit]');
+  const dialogCancel = slotDialog?.querySelector<HTMLButtonElement>('[data-dialog-cancel-booking]');
+  const dialogFeedback = slotDialog?.querySelector<HTMLElement>('[data-booking-feedback]');
+  const personalNote = slotDialog?.querySelector<HTMLElement>('[data-personal-note]');
+  const choiceLegend = slotDialog?.querySelector<HTMLElement>('[data-choice-legend]');
+  const holderRadios = [...(slotDialog?.querySelectorAll<HTMLInputElement>('input[type="radio"][name="pentru"]') ?? [])];
+  const pickerFilter = slotDialog?.querySelector<HTMLInputElement>('[data-picker-filter]');
+  const pickerSelect = slotDialog?.querySelector<HTMLSelectElement>('[data-picker-select]');
+
+  function selectedHolder(): string {
+    if (holderRadios.length === 0) return 'personal';
+    return holderRadios.find((radio) => radio.checked)?.value ?? '';
   }
 
-  for (const button of schedule?.querySelectorAll<HTMLButtonElement>('[data-close-reservation]') ?? []) {
+  /** Butonul principal rămâne inactiv până când alegerea schimbă ceva (titularul actual sau nicio persoană). */
+  function refreshSubmitState() {
+    if (!dialogSubmit || !openSlot) return;
+    const holder = selectedHolder();
+    const booked = Boolean(openSlot.article.dataset.myBooking);
+    dialogSubmit.dataset.unchanged = String(!canManage && (!holder || (booked && holder === openSlot.article.dataset.holder)));
+    syncStaleControls();
+  }
+  for (const radio of holderRadios) radio.addEventListener('change', refreshSubmitState);
+
+  function openDialog(article: HTMLElement) {
+    if (!slotDialog || reservationPending) return;
+    const booked = Boolean(article.dataset.myBooking);
+    const restricted = article.dataset.restricted === 'true';
+    const current = article.dataset.holder ?? '';
+    openSlot = { article, signature: slotSignature(article) };
+    if (dialogDay) dialogDay.textContent = article.dataset.dayLabel ?? '';
+    if (dialogTime) dialogTime.textContent = article.dataset.time ?? '';
+    if (dialogEyebrow) dialogEyebrow.textContent = booked ? 'Loc programat' : 'Programare nouă';
+    if (dialogHolder) {
+      dialogHolder.hidden = !booked;
+      dialogHolder.textContent = `Titular: ${article.dataset.holderName || (current === 'personal' ? 'dumneavoastră' : 'enoriaș')}`;
+    }
+    if (dialogFeedback) dialogFeedback.hidden = true;
+    if (dialogCancel) dialogCancel.hidden = !booked;
+    if (canManage) {
+      if (dialogSubmit) dialogSubmit.textContent = booked ? 'Schimbă titularul' : 'Programează';
+      if (pickerFilter) {
+        pickerFilter.value = '';
+        pickerFilter.dispatchEvent(new Event('input'));
+      }
+      if (pickerSelect) pickerSelect.value = '';
+    } else {
+      for (const radio of holderRadios) {
+        radio.disabled = radio.value === 'personal' && restricted && current !== 'personal';
+        radio.checked = booked ? radio.value === current : radio.value === 'personal' && !radio.disabled;
+      }
+      if (personalNote) personalNote.hidden = !(restricted && current !== 'personal');
+      if (choiceLegend) choiceLegend.textContent = booked ? 'Titularul locului' : 'Pentru cine este programarea?';
+      if (dialogSubmit) {
+        dialogSubmit.textContent = booked ? 'Schimbă titularul' : 'Confirmă rezervarea';
+        dialogSubmit.hidden = booked && holderRadios.length === 0;
+      }
+    }
+    refreshSubmitState();
+    slotDialog.showModal();
+    scheduleAvailabilityPoll();
+  }
+
+  for (const button of schedule?.querySelectorAll<HTMLButtonElement>('[data-open-reservation]') ?? []) {
     button.addEventListener('click', () => {
       const article = button.closest<HTMLElement>('[data-live-slot]');
-      if (article) closePopover(article);
+      if (article && !button.disabled && slotOpenable(article)) openDialog(article);
     });
   }
+  slotDialog?.querySelector('[data-close-reservation]')?.addEventListener('click', closeDialog);
 
-  schedule?.addEventListener('click', (event) => {
-    const target = event.target;
-    if (!(target instanceof Element)) return;
-    const form = target.closest<HTMLFormElement>('[data-reserve-form], [data-own-booking]');
-    if (!form) return;
-    event.preventDefault();
-    if (reservationPending) return;
+  async function submitAction(fields: Record<string, string>) {
+    if (!openSlot || reservationPending || !priest || !from) return;
     reservationPending = true;
-    for (const confirm of schedule?.querySelectorAll<HTMLButtonElement>('[data-reserve-form] button[type="submit"]') ?? []) {
-      confirm.disabled = true;
-    }
-    const submit = form.querySelector<HTMLButtonElement>('button[type="submit"]');
-    const feedback = form.closest<HTMLElement>('[data-reservation-popover]')?.querySelector<HTMLElement>('[data-booking-feedback]');
-    if (submit) submit.disabled = true;
-    if (feedback) feedback.hidden = true;
-
-    void fetch(form.action, {
-      method: 'POST',
-      headers: { Accept: 'application/json' },
-      body: new FormData(form),
-    }).then(async (response) => {
-      const result = await response.json().catch(() => ({})) as { ok?: boolean; error?: string; message?: string };
-      const article = form.closest<HTMLElement>('[data-live-slot]');
-      if (response.status === 409 && form.matches('[data-reserve-form]')) {
-        if (article) {
-          article.classList.remove('available', 'mine');
-          article.classList.add('occupied');
-          const button = article.querySelector<HTMLButtonElement>('[data-open-reservation]');
-          const label = article.querySelector<HTMLElement>('[data-slot-availability]');
-          if (button) {
-            button.disabled = true;
-            button.setAttribute('aria-pressed', 'true');
-          }
-          if (label) label.textContent = 'Ocupat';
-          closePopover(article);
-        }
-        if (liveState) liveState.textContent = 'Slotul s-a ocupat între timp; programul a fost actualizat.';
-        await refreshAvailability();
-        return;
-      }
+    syncStaleControls();
+    if (dialogFeedback) dialogFeedback.hidden = true;
+    const body = new FormData();
+    body.set('preot', priest);
+    body.set('de_la', from);
+    for (const [key, value] of Object.entries(fields)) body.set(key, value);
+    try {
+      const response = await fetch('/api/spovedanie/rezervare', { method: 'POST', headers: { Accept: 'application/json' }, body });
+      const result = await response.json().catch(() => ({})) as { error?: string; message?: string };
       if (!response.ok) throw new Error(result.error ?? 'Operația nu a putut fi efectuată.');
-      if (article) closePopover(article);
-      if (liveState) liveState.textContent = result.message ?? 'Programare actualizată';
-      await refreshAvailability();
-    }).catch((error: unknown) => {
-      if (feedback) {
-        feedback.textContent = error instanceof Error ? error.message : 'Locul nu mai este disponibil.';
-        feedback.hidden = false;
-      } else if (liveState) {
-        liveState.textContent = error instanceof Error ? error.message : 'Locul nu mai este disponibil.';
+      closeDialog();
+      if (liveState) liveState.textContent = result.message ?? 'Programare actualizată.';
+    } catch (error) {
+      if (dialogFeedback) {
+        dialogFeedback.textContent = error instanceof Error ? error.message : 'Operația nu a putut fi efectuată.';
+        dialogFeedback.hidden = false;
       }
-    }).finally(() => {
+    } finally {
       reservationPending = false;
-      for (const confirm of schedule?.querySelectorAll<HTMLButtonElement>('[data-reserve-form] button[type="submit"]') ?? []) {
-        const article = confirm.closest<HTMLElement>('[data-live-slot]');
-        confirm.disabled = Boolean(article?.dataset.restricted === 'true' || article?.classList.contains('occupied') || article?.classList.contains('mine'));
-      }
+      await refreshAvailability();
       syncStaleControls();
-    });
+    }
+  }
+
+  dialogForm?.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (!openSlot) return;
+    const article = openSlot.article;
+    const booking = article.dataset.myBooking ?? '';
+    const seat = { interval: article.dataset.sessionId ?? '', loc: article.dataset.seatNumber ?? '' };
+    if (canManage) {
+      void submitAction({ actiune: 'preot-programeaza', ...seat, enorias: pickerSelect?.value ?? String(new FormData(dialogForm).get('enorias') ?? '') });
+    } else if (booking) {
+      void submitAction({ actiune: 'schimba-titular', programare: booking, titular: selectedHolder() });
+    } else {
+      const holder = selectedHolder();
+      void submitAction({ actiune: 'rezervare', ...seat, membru: holder === 'personal' ? '' : holder });
+    }
+  });
+
+  dialogCancel?.addEventListener('click', () => {
+    const booking = openSlot?.article.dataset.myBooking;
+    if (!booking || !window.confirm('Anulați această programare?')) return;
+    void submitAction({ actiune: canManage ? 'preot-anuleaza' : 'anulare', programare: booking });
   });
 
   if (schedule && priest) {

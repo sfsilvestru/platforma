@@ -44,3 +44,57 @@ export function parseAccountChoice(raw: string): number | null {
   const account = Number(digits);
   return digits && Number.isSafeInteger(account) && account > 0 ? account : null;
 }
+
+const NOTIFICATION_BATCH = 20;
+
+interface ClaimedNotification {
+  notification_kind: ConfessionNotificationKind;
+  was_cancelled: boolean;
+  was_added: boolean;
+  was_moved: boolean;
+  recipient_email: string | null;
+}
+
+export type NotificationBatchResult =
+  | 'neconfigurat'
+  | { error: { code?: string } }
+  | { sent: number; failed: number; skipped: number; remaining: number };
+
+/** Trimite un lot din coada notificărilor preotului (sesiunea gestionarului); restul rămâne în coadă. */
+export async function sendConfessionNotifications(locals: App.Locals, origin: string, priest: string): Promise<NotificationBatchResult> {
+  if (!locals.personalData || !(await locals.email.isConfigured())) return 'neconfigurat';
+  const { data, error } = await locals.supabase.rpc('claim_confession_notifications', {
+    p_priest_key: priest,
+    p_limit: NOTIFICATION_BATCH,
+  });
+  if (error) return { error };
+  const link = confessionLink(origin);
+  let sent = 0;
+  let failed = 0;
+  let skipped = 0;
+  for (const row of (data ?? []) as ClaimedNotification[]) {
+    if (!row.recipient_email) {
+      skipped += 1;
+      continue;
+    }
+    try {
+      await locals.email.send({
+        to: await locals.personalData.open('email', row.recipient_email),
+        ...confessionNotificationEmail(link, {
+          kind: row.notification_kind,
+          cancelled: row.was_cancelled,
+          added: row.was_added,
+          moved: row.was_moved,
+        }),
+        tags: ['programare'],
+      });
+      sent += 1;
+    } catch (sendError) {
+      failed += 1;
+      console.error('Notificarea programării nu a putut fi trimisă', { message: sendError instanceof Error ? sendError.message : 'necunoscut' });
+    }
+  }
+  const state = await locals.supabase.rpc('confession_edit_state', { p_priest_key: priest });
+  const remaining = Number((state.data as { queued_notifications: number }[] | null)?.[0]?.queued_notifications ?? 0);
+  return { sent, failed, skipped, remaining };
+}

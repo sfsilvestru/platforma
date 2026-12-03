@@ -308,3 +308,64 @@ describe('endpoint gestionare spovedanie', () => {
     });
   });
 });
+
+describe('endpoint rezervare: membri, titular și acțiunile preotului', () => {
+  const MEMBER = '33333333-3333-4333-8333-333333333333';
+  const BOOKING = '22222222-2222-4222-8222-222222222222';
+
+  function reserveContext(fields: Record<string, string>, locals: Record<string, unknown>) {
+    const url = new URL('http://localhost:8787/api/spovedanie/rezervare');
+    const request = new Request(url, {
+      method: 'POST',
+      headers: { Origin: url.origin, Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ preot: 'alexandru_gherasim', de_la: '2026-11-30', ...fields }),
+    });
+    return { request, url, locals } as unknown as Parameters<NonNullable<APIRoute>>[0];
+  }
+
+  it('rezervă în nume personal implicit sau pentru membrul ales', async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: 'booking', error: null });
+    await reserve?.(reserveContext({ actiune: 'rezervare', interval: SLOT, loc: '2', membru: '' }, { supabase: { rpc } }));
+    expect(rpc).toHaveBeenLastCalledWith('book_confession_seat', { p_slot: SLOT, p_seat_number: 2 });
+    await reserve?.(reserveContext({ actiune: 'rezervare', interval: SLOT, loc: '2', membru: MEMBER }, { supabase: { rpc } }));
+    expect(rpc).toHaveBeenLastCalledWith('book_confession_seat_for', { p_profile: MEMBER, p_slot: SLOT, p_seat: 2 });
+  });
+
+  it('schimbă titularul pe sine sau pe un membru și refuză valori arbitrare', async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: 'booking', error: null });
+    const personal = await reserve?.(reserveContext({ actiune: 'schimba-titular', programare: BOOKING, titular: 'personal' }, { supabase: { rpc } }));
+    expect(await personal?.json()).toEqual({ ok: true, message: 'Titularul locului a fost schimbat.' });
+    expect(rpc).toHaveBeenLastCalledWith('change_confession_booking_holder', { p_booking: BOOKING, p_profile: null });
+
+    rpc.mockClear();
+    const invalid = await reserve?.(reserveContext({ actiune: 'schimba-titular', programare: BOOKING, titular: 'altcineva' }, { supabase: { rpc } }));
+    expect(invalid?.status).toBe(400);
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it('preotul programează direct și enoriașii afectați sunt notificați imediat', async () => {
+    const rpc = vi.fn(async (name: string) => {
+      if (name === 'manager_assign_confession_seat_now') return { data: true, error: null };
+      if (name === 'claim_confession_notifications') return { data: [], error: null };
+      return { data: [{ queued_notifications: 0 }], error: null };
+    });
+    const locals = {
+      supabase: { rpc },
+      email: { isConfigured: vi.fn().mockResolvedValue(true), send: vi.fn() },
+      personalData: { open: vi.fn() },
+    };
+    const response = await reserve?.(reserveContext({ actiune: 'preot-programeaza', interval: SLOT, loc: '1', enorias: '42' }, locals));
+
+    expect(await response?.json()).toEqual({ ok: true, message: 'Programarea a fost salvată. Enoriașii afectați au fost notificați.' });
+    expect(rpc).toHaveBeenCalledWith('manager_assign_confession_seat_now', { p_slot: SLOT, p_seat: 1, p_account: 42 });
+    expect(rpc).toHaveBeenCalledWith('claim_confession_notifications', { p_priest_key: 'alexandru_gherasim', p_limit: 20 });
+  });
+
+  it('în timpul editării deschise, anularea preotului așteaptă confirmarea', async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: false, error: null });
+    const response = await reserve?.(reserveContext({ actiune: 'preot-anuleaza', programare: BOOKING }, { supabase: { rpc } }));
+
+    expect(await response?.json()).toEqual({ ok: true, message: 'Programarea a fost anulată. Enoriașii vor fi notificați la confirmarea editării în curs.' });
+    expect(rpc).toHaveBeenCalledTimes(1);
+  });
+});

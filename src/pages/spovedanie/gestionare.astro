@@ -5,6 +5,7 @@ import ScheduleEditor, { type EditorDay } from '../../components/confession/Sche
 import MonthOverview from '../../components/confession/MonthOverview.astro';
 import EligibilityForm from '../../components/confession/EligibilityForm.astro';
 import { reveal, revealRows } from '../../lib/personal-data/cipher';
+import { candidateOptions, type CandidateRow } from '../../lib/confession/candidates';
 import {
   DEFAULT_GRID_END_HOUR,
   DEFAULT_GRID_START_HOUR,
@@ -132,7 +133,7 @@ const delegates = await revealRows(Astro.locals.personalData, (delegatesResult.d
 const candidates = await revealRows(Astro.locals.personalData, (candidatesResult.data ?? []) as PersonRow[], 'display_name', 'display_name', { sort: true });
 const bookingCandidates = bookingCandidatesResult.error
   ? []
-  : await revealRows(Astro.locals.personalData, (bookingCandidatesResult.data ?? []) as PersonRow[], 'display_name', 'display_name', { sort: true });
+  : await candidateOptions(Astro.locals.personalData, (bookingCandidatesResult.data ?? []) as CandidateRow[]);
 
 const notices: Record<string, string> = {
   salvat: 'Modificarea a fost aplicată. Enoriașii vor fi notificați la confirmarea modificărilor.',
