@@ -210,12 +210,13 @@ const notice = NOTICES[Astro.url.searchParams.get('stare') ?? ''];
 
   <main
     id="continut"
-    class="live-main"
+    class:list={['live-main', { split: !manager && Boolean(myCard) }]}
     data-live-session
     data-mode={manager ? 'preot' : 'enorias'}
     data-has-booking={myCard ? 'true' : 'false'}
     data-refresh-url={selected ? `/spovedanie/live?preot=${selected.priest_key}` : ''}
   >
+    <div class="live-top">
     {selected && <p class="live-meta">{selected.display_name} · {dayName(today)} <span class="live-state" data-live-state></span></p>}
     {notice && <p class:list={['alert', { 'alert-error': notice.error }]} role={notice.error ? 'alert' : 'status'}>{notice.text}</p>}
     {!selected && <p class="alert alert-error" role="alert">Programul de spovedanie nu este disponibil.</p>}
@@ -289,35 +290,50 @@ const notice = NOTICES[Astro.url.searchParams.get('stare') ?? ''];
     {selected && !manager && !myCard && sessionCount > 0 && (
       <p class="live-meta">Nu aveți programare astăzi la acest preot; puteți urmări desfășurarea sesiunii.</p>
     )}
+    </div>
 
-    {publicSessions.map((session) => (
-      <section class="live-session" aria-label={`Sesiunea ${time(session.starts_at)}–${time(session.ends_at)}`}>
-        <h2>
-          <span>Sesiunea {time(session.starts_at)}–{time(session.ends_at)}</span>
-          <small id={`progres-${session.id}`} data-live-patch data-fp={fingerprint(session.seats.map((seat) => [seat.occupied, seat.done]))}>
-            {session.seats.filter((seat) => seat.done).length}/{session.seats.filter((seat) => seat.occupied).length} bifate
-          </small>
-        </h2>
-        <ol class="seat-list">
-          {session.seats.map((seat) => (
-            <li
-              id={`loc-${seat.slot_id}-${seat.seat_number}`}
-              class:list={['seat', 'public-seat', { free: !seat.occupied, done: seat.done, mine: seat.mine }]}
-              data-seat
-              data-live-patch
-              data-fp={fingerprint([seat.occupied, seat.done, seat.mine])}
-              data-start={time(seat.seat_starts_at)}
-              data-end={time(seat.seat_ends_at)}
-            >
-              <time class="seat-time" datetime={seat.seat_starts_at.replace(' ', 'T')}>{time(seat.seat_starts_at)}–{time(seat.seat_ends_at)}</time>
-              <span class="seat-state">
-                {seat.mine ? 'Programarea dumneavoastră' : seat.done ? '✓ Bifat' : seat.occupied ? 'Ocupat' : 'Liber'}
-              </span>
-            </li>
+    {publicSessions.length > 0 && (
+      <section class="live-schedule" aria-labelledby="live-schedule-title">
+        <header class="live-schedule-head">
+          <h2 id="live-schedule-title">Programul zilei</h2>
+          <div class="live-jumps">
+            {myCard && <button class="jump jump-mine" type="button" data-jump="mine">Programarea mea</button>}
+            <button class="jump jump-current" type="button" data-jump="current">În curs</button>
+          </div>
+        </header>
+        <div class="live-schedule-scroll" data-schedule-scroll>
+          {publicSessions.map((session) => (
+            <section class="live-session" aria-label={`Sesiunea ${time(session.starts_at)}–${time(session.ends_at)}`}>
+              <h3>
+                <span>Sesiunea {time(session.starts_at)}–{time(session.ends_at)}</span>
+                <small id={`progres-${session.id}`} data-live-patch data-fp={fingerprint(session.seats.map((seat) => [seat.occupied, seat.done]))}>
+                  {session.seats.filter((seat) => seat.done).length}/{session.seats.filter((seat) => seat.occupied).length} bifate
+                </small>
+              </h3>
+              <ol class="seat-list">
+                {session.seats.map((seat) => (
+                  <li
+                    id={`loc-${seat.slot_id}-${seat.seat_number}`}
+                    class:list={['seat', 'public-seat', { free: !seat.occupied, done: seat.done, mine: seat.mine }]}
+                    data-seat
+                    data-live-patch
+                    data-fp={fingerprint([seat.occupied, seat.done, seat.mine])}
+                    data-start={time(seat.seat_starts_at)}
+                    data-end={time(seat.seat_ends_at)}
+                  >
+                    <time class="seat-time" datetime={seat.seat_starts_at.replace(' ', 'T')}>{time(seat.seat_starts_at)}–{time(seat.seat_ends_at)}</time>
+                    <span class="seat-badge" data-live-badge hidden>În curs</span>
+                    <span class="seat-state">
+                      {seat.mine ? 'Programarea dumneavoastră' : seat.done ? '✓ Bifat' : seat.occupied ? 'Ocupat' : 'Liber'}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            </section>
           ))}
-        </ol>
+        </div>
       </section>
-    ))}
+    )}
 
     {selected && priestSessions.map((session) => {
       const occupied = session.seats.filter((seat) => seat.booking_id || seat.attendee_name).length;
@@ -448,18 +464,27 @@ const notice = NOTICES[Astro.url.searchParams.get('stare') ?? ''];
   @keyframes live-pulse { from { transform: scale(0.9); opacity: 0.9; } to { transform: scale(1.6); opacity: 0; } }
   @media (prefers-reduced-motion: reduce) { .live-pulse::after { animation: none; opacity: 0.5; } }
   .live-main { width: min(100% - 1.5rem, 46rem); margin: 0 auto; padding: 0.75rem 0 40vh; display: grid; gap: 1rem; }
+  .live-top { display: grid; gap: 1rem; }
+  .live-schedule { display: grid; gap: 0.5rem; }
+  .live-schedule-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; }
+  .live-schedule-head h2 { margin: 0; font-size: 1.1rem; }
+  .live-jumps { display: flex; gap: 0.35rem; }
+  .jump { min-height: 2.5rem; padding: 0.3rem 0.8rem; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-2); color: var(--text); font: inherit; font-size: 0.85rem; font-weight: 650; cursor: pointer; touch-action: manipulation; }
+  .jump-mine { border-color: var(--accent); color: var(--accent-strong); }
+  .jump-current { border-color: var(--success); color: var(--success); }
+  .live-schedule-scroll { display: grid; gap: 1rem; }
   .live-meta { margin: 0; color: var(--text-muted); font-size: 0.95rem; }
   .live-state { font-size: 0.8rem; }
   .live-empty { padding: 2rem 0; color: var(--text-muted); font-size: 1.1rem; text-align: center; }
   .live-session { display: grid; gap: 0.5rem; }
-  .live-session h2 { margin: 0.5rem 0 0; display: flex; align-items: baseline; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; font-size: 1.1rem; }
-  .live-session h2 small { color: var(--text-muted); font-family: system-ui, sans-serif; font-size: 0.85rem; font-weight: 500; }
+  .live-session h2, .live-session h3 { margin: 0.5rem 0 0; display: flex; align-items: baseline; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; font-size: 1.1rem; }
+  .live-session h2 small, .live-session h3 small { color: var(--text-muted); font-family: system-ui, sans-serif; font-size: 0.85rem; font-weight: 500; }
   .seat-list { margin: 0; padding: 0; display: grid; gap: 0.6rem; list-style: none; }
   .seat { display: grid; gap: 0.65rem; padding: 0.85rem; border: 2px solid var(--border); border-left-width: 0.45rem; border-radius: 0.6rem; background: var(--surface); scroll-margin: 5rem 0 2rem; }
   .seat.free { background: color-mix(in srgb, var(--text-muted) 8%, var(--surface)); }
   .seat[data-status='prezent'], .seat.done { border-left-color: var(--success); }
   .seat[data-status='absent'] { border-left-color: var(--danger); }
-  .seat.current { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent); }
+  [data-mode='preot'] .seat.current { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent); }
   .seat-info { display: grid; grid-template-columns: auto 1fr auto; align-items: baseline; gap: 0.2rem 0.75rem; }
   .seat-time { font-size: 1.15rem; font-weight: 750; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .seat-name { min-width: 0; overflow-wrap: anywhere; font-size: 1.15rem; font-weight: 650; }
@@ -468,11 +493,15 @@ const notice = NOTICES[Astro.url.searchParams.get('stare') ?? ''];
   .seat-status { grid-column: 3; grid-row: 1; font-size: 0.85rem; font-weight: 700; text-transform: uppercase; }
   .seat[data-status='prezent'] .seat-status { color: var(--success); }
   .seat[data-status='absent'] .seat-status { color: var(--danger); }
-  .public-seat { grid-template-columns: auto 1fr; align-items: center; padding: 0.6rem 0.85rem; }
-  .public-seat .seat-state { justify-self: end; color: var(--text-muted); font-weight: 650; }
+  .public-seat { grid-template-columns: auto 1fr auto; align-items: center; gap: 0.5rem; padding: 0.6rem 0.85rem; }
+  .public-seat .seat-state { grid-column: 3; justify-self: end; color: var(--text-muted); font-weight: 650; text-align: right; }
   .public-seat.done .seat-state { color: var(--success); }
-  .public-seat.mine { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
+  .public-seat.mine { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, var(--surface)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent); }
   .public-seat.mine .seat-state { color: var(--accent-strong); }
+  .public-seat.in-progress { border-color: var(--success); border-left-color: var(--success); background: color-mix(in srgb, var(--success) 16%, var(--surface)); }
+  .public-seat.mine.in-progress { box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 35%, transparent); }
+  .seat-badge { grid-column: 2; justify-self: start; padding: 0.1rem 0.55rem; border-radius: 999px; background: var(--success); color: var(--surface); font-size: 0.72rem; font-weight: 800; letter-spacing: 0.03em; text-transform: uppercase; white-space: nowrap; }
+  .seat-badge[hidden] { display: none; }
   .seat-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
   .attendance-form { display: contents; }
   .mark { min-height: 2.75rem; padding: 0.45rem 0.9rem; display: inline-flex; align-items: center; justify-content: center; gap: 0.35rem; border: 1px solid var(--border); border-radius: 0.5rem; background: var(--surface-2); color: var(--text); font: inherit; font-size: 0.95rem; font-weight: 650; cursor: pointer; list-style: none; }
@@ -509,6 +538,41 @@ const notice = NOTICES[Astro.url.searchParams.get('stare') ?? ''];
   .call-banner p { margin: 0; font-size: 1.05rem; }
   .call-banner form { grid-column: 1 / -1; margin: 0; }
   .call-banner .btn { width: 100%; background: var(--accent-contrast); border-color: var(--accent-contrast); color: var(--accent); }
+  /* Enoriașul cu programare: jumătatea de sus (antet inclus) pentru programarea proprie, jumătatea de jos pentru program. */
+  @media (min-height: 540px) {
+    :global(body:has(.live-main.split)) { height: 100vh; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
+    :global(body:has(.live-main.split) .site-footer) { display: none; }
+    :global(body:has(.live-main.split) .live-header) { flex: none; }
+    .live-main.split {
+      flex: 1 1 auto;
+      min-height: 0;
+      width: min(100% - 1rem, 46rem);
+      padding: 0.5rem 0 max(0.5rem, env(safe-area-inset-bottom));
+      grid-template-rows: minmax(0, 1fr) calc(50vh - 0.5rem - env(safe-area-inset-bottom, 0px));
+      grid-template-rows: minmax(0, 1fr) calc(50dvh - 0.5rem - env(safe-area-inset-bottom, 0px));
+      gap: 0.5rem;
+      overflow: hidden;
+    }
+    .split .live-top { min-height: 0; display: flex; flex-direction: column; gap: 0.45rem; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+    .split .live-top > * { flex: none; }
+    .split .live-top .my-card { flex: 1 0 auto; }
+    .split .live-meta { font-size: 0.85rem; }
+    .split .my-card { gap: 0.45rem; padding: 0.75rem; }
+    .split .my-card h2 { font-size: 1.05rem; }
+    .split .live-schedule { min-height: 0; grid-template-rows: auto minmax(0, 1fr); gap: 0; border: 2px solid var(--border); border-radius: 0.7rem; background: var(--surface); overflow: hidden; }
+    .split .live-schedule-head { padding: 0.45rem 0.6rem; border-bottom: 1px solid var(--border); background: var(--surface-2); }
+    .split .live-schedule-head h2 { font-size: 1rem; }
+    .split .live-schedule-scroll { min-height: 0; align-content: start; gap: 0.6rem; padding: 0 0.6rem 0.6rem; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; scroll-padding-block: 2.5rem 0.6rem; }
+    .split .live-session { gap: 0.4rem; }
+    .split .live-session h3 { position: sticky; top: 0; z-index: 1; margin: 0; padding: 0.45rem 0 0.3rem; background: var(--surface); font-size: 0.95rem; }
+    .split .seat-list { gap: 0.4rem; }
+    .split .public-seat { padding: 0.5rem 0.7rem; }
+    .split .seat-time { font-size: 1.05rem; }
+  }
+  @media (max-width: 480px) {
+    .public-seat .seat-state { font-size: 0.85rem; }
+    .split .my-actions .btn { min-height: 2.75rem; }
+  }
   @media (min-width: 720px) {
     .live-header { padding-inline: max(1.5rem, calc((100% - 46rem) / 2)); }
     .seat:not(.public-seat) { grid-template-columns: 1fr auto; align-items: center; }
@@ -544,25 +608,61 @@ const notice = NOTICES[Astro.url.searchParams.get('stare') ?? ''];
   function highlightCurrent(): HTMLElement | undefined {
     const now = bucharestTime();
     const all = seats();
-    const current = all.find((seat) => (seat.dataset.start ?? '') <= now && now < (seat.dataset.end ?? ''))
+    const running = all.find((seat) => (seat.dataset.start ?? '') <= now && now < (seat.dataset.end ?? ''));
+    const current = running
       ?? all.find((seat) => (seat.dataset.start ?? '') > now)
       ?? all.at(-1);
     for (const seat of all) {
       seat.classList.toggle('current', seat === current);
+      seat.classList.toggle('in-progress', seat === running);
+      const badge = seat.querySelector<HTMLElement>('[data-live-badge]');
+      if (badge) badge.hidden = seat !== running;
       if (seat === current) seat.setAttribute('aria-current', 'time');
       else seat.removeAttribute('aria-current');
     }
     return current;
   }
 
+  function scheduleBox(): HTMLElement | null {
+    return main?.classList.contains('split') ? main.querySelector<HTMLElement>('[data-schedule-scroll]') : null;
+  }
+
+  /** Centrează locul în panoul programului (vederea împărțită) sau în pagină. */
+  function centerSeat(seat: HTMLElement | null | undefined, smooth = false) {
+    if (!seat) return;
+    const behavior: ScrollBehavior = smooth && !window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'auto';
+    const box = scheduleBox();
+    if (!box || !box.contains(seat)) {
+      seat.scrollIntoView({ block: 'center', behavior });
+      return;
+    }
+    const boxRect = box.getBoundingClientRect();
+    const rect = seat.getBoundingClientRect();
+    box.scrollTo({ top: box.scrollTop + rect.top - boxRect.top - (box.clientHeight - rect.height) / 2, behavior });
+  }
+
+  function mySeat(): HTMLElement | null {
+    return main?.querySelector<HTMLElement>('.public-seat.mine') ?? null;
+  }
+
   function centerOnLoad() {
     const target = location.hash ? document.getElementById(decodeURIComponent(location.hash.slice(1))) : null;
     const current = highlightCurrent();
-    if (!target && main?.dataset.hasBooking === 'true') return;
     requestAnimationFrame(() => requestAnimationFrame(() => {
-      (target ?? current)?.scrollIntoView({ block: 'center' });
+      if (scheduleBox()) {
+        centerSeat(target?.matches('[data-seat]') ? target : mySeat() ?? current);
+        return;
+      }
+      if (!target && main?.dataset.hasBooking === 'true') return;
+      centerSeat(target ?? current);
     }));
   }
+
+  main?.addEventListener('click', (event) => {
+    const jump = event.target instanceof Element ? event.target.closest<HTMLButtonElement>('[data-jump]') : null;
+    if (!jump) return;
+    centerSeat(jump.dataset.jump === 'mine' ? mySeat() : highlightCurrent(), true);
+  });
 
   function announceCall() {
     const callAt = main?.querySelector<HTMLElement>('#programarea-mea')?.dataset.callAt ?? '';
@@ -576,7 +676,9 @@ const notice = NOTICES[Astro.url.searchParams.get('stare') ?? ''];
   }
 
   function isBusy(element: Element): boolean {
-    return element.contains(document.activeElement) || Boolean(element.querySelector('details[open]'));
+    const focused = document.activeElement;
+    const editing = Boolean(focused && element.contains(focused) && !focused.matches('[data-jump]'));
+    return editing || Boolean(element.querySelector('details[open]'));
   }
 
   function setOnline(online: boolean) {
@@ -596,8 +698,14 @@ const notice = NOTICES[Astro.url.searchParams.get('stare') ?? ''];
       const ids = (root: Element) => [...root.querySelectorAll('[data-live-patch]')].map((element) => element.id).join('|');
       if (ids(main) !== ids(next)) {
         if (!isBusy(main)) {
+          const scrollTop = scheduleBox()?.scrollTop;
+          const wasSplit = main.classList.contains('split');
           main.replaceChildren(...[...next.childNodes].map((node) => document.importNode(node, true)));
+          main.className = next.className;
           main.dataset.hasBooking = next.dataset.hasBooking;
+          const box = scheduleBox();
+          if (box && wasSplit && scrollTop !== undefined) box.scrollTop = scrollTop;
+          else if (box) requestAnimationFrame(() => centerSeat(mySeat() ?? highlightCurrent()));
         }
       } else {
         for (const fresh of next.querySelectorAll<HTMLElement>('[data-live-patch]')) {

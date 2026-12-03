@@ -544,7 +544,7 @@ const notices: Record<string, string> = {
   .week-day-heading.day-free { background: color-mix(in srgb, var(--success) 20%, var(--surface-2)); }
   .week-day-heading.day-partial { background: color-mix(in srgb, var(--accent) 23%, var(--surface-2)); }
   .week-day-heading.day-full { background: color-mix(in srgb, var(--liturgic) 27%, var(--surface-2)); }
-  .week-day-heading.day-restricted { background: color-mix(in srgb, var(--text-muted) 24%, var(--surface-2)); color: var(--text-muted); }
+  .week-day-heading.day-restricted { color: var(--text-muted); filter: saturate(0.35); }
   .week-day-heading strong { overflow: hidden; font-size: 0.86rem; text-overflow: ellipsis; text-transform: capitalize; white-space: nowrap; }
   .week-day-heading time { flex: 0 0 auto; color: var(--text-muted); font-size: 0.76rem; }
   .week-day-column { min-width: 0; min-height: 13rem; display: flex; flex-direction: column; align-items: stretch; gap: 0.65rem; padding: 0.65rem; border-right: 1px solid var(--border); scroll-snap-align: start; }
@@ -560,14 +560,14 @@ const notices: Record<string, string> = {
   .week-day-column .slot-event.available .slot-action:hover { transform: translateY(-1px); background: color-mix(in srgb, var(--success) 25%, var(--surface)); box-shadow: 0 3px 0 color-mix(in srgb, var(--success) 65%, var(--surface)); }
   .week-day-column .slot-event.available .slot-action:active { transform: translateY(1px); box-shadow: inset 0 2px 3px rgb(0 0 0 / 0.28); }
   .week-day-column .slot-event.occupied .slot-action, .week-day-column .slot-event.mine .slot-action { border-color: color-mix(in srgb, var(--liturgic) 68%, var(--border)); background: color-mix(in srgb, var(--liturgic) 35%, var(--surface)); box-shadow: inset 0 2px 4px rgb(0 0 0 / 0.3); color: var(--text); cursor: not-allowed; }
-  .week-day-column .slot-event.restricted:not(.mine) .slot-action { border-color: var(--border); background: color-mix(in srgb, var(--text-muted) 17%, var(--surface)); box-shadow: none; color: var(--text-muted); filter: grayscale(1); cursor: not-allowed; }
+  .week-day-column .slot-event.restricted:not(.mine):not(.managed) .slot-action { opacity: 0.5; filter: saturate(0.35); box-shadow: none; cursor: not-allowed; }
   .week-day-column .slot-clock { display: flex; gap: 0.2rem; font-size: 0.72rem; font-weight: 700; font-variant-numeric: tabular-nums; }
   .week-day-column .slot-action:has(.slot-person:not(:empty)) { flex-wrap: wrap; }
   .slot-person { flex-basis: 100%; min-width: 0; overflow: hidden; font-size: 0.68rem; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
   .slot-person:empty { display: none; }
   .week-day-column .slot-event.mine .slot-action, .week-day-column .slot-event.managed .slot-action { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 30%, var(--surface)); box-shadow: 0 2px 0 color-mix(in srgb, var(--accent) 60%, var(--surface)); cursor: pointer; }
   .schedule[data-can-manage='true'] .slot-event .slot-action:not(:disabled) { cursor: pointer; }
-  .schedule[data-has-members='true'] .week-day-column .slot-event.restricted.available .slot-action:not(:disabled) { filter: none; cursor: pointer; }
+  .schedule[data-has-members='true'] .week-day-column .slot-event.restricted.available .slot-action:not(:disabled) { opacity: 0.75; cursor: pointer; }
   .slot-dialog { width: min(100% - 2rem, 26rem); max-height: calc(100dvh - 2rem); padding: 0; border: 1px solid var(--accent); border-radius: 0.5rem; background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
   .slot-dialog::backdrop { background: rgb(0 0 0 / 0.55); }
   .slot-dialog-content { display: grid; gap: 0.6rem; padding: 1rem; }
@@ -812,7 +812,7 @@ const notices: Record<string, string> = {
     pollTimer = window.setTimeout(async () => {
       await refreshAvailability();
       scheduleAvailabilityPoll();
-    }, hasOwnBooking() || allVisibleSlotsOccupied() ? 60_000 : 2_000);
+    }, allVisibleSlotsOccupied() ? 60_000 : hasOwnBooking() ? 5_000 : 2_000);
   }
 
   function scheduleHeartbeat() {
