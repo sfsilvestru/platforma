@@ -7,6 +7,9 @@ import {
   DEVELOPER_PASSWORD,
   DEVELOPER_USERNAME,
   PERSONAL_DATA_ENCRYPTION_KEY,
+  REALTIME_JWT_KEY,
+  SUPABASE_PUBLISHABLE_KEY,
+  SUPABASE_URL,
   VAPID_PRIVATE_KEY,
   VAPID_PUBLIC_KEY,
   VAPID_SUBJECT,
@@ -41,6 +44,7 @@ import {
 import { createPushService } from './lib/push/service';
 import { vapidFromEnv } from './lib/push/webpush';
 import { jsonResponse } from './lib/http';
+import { realtimeSignerFromEnv, type RealtimeConfig } from './lib/realtime/token';
 
 const SECURITY_HEADERS: Record<string, string> = {
   'X-Content-Type-Options': 'nosniff',
@@ -70,6 +74,20 @@ function appLock(): AppLock | null {
   return cachedLock.lock;
 }
 
+let cachedRealtime: { key: string; config: Promise<RealtimeConfig | null> } | undefined;
+
+function realtimeConfig(): Promise<RealtimeConfig | null> {
+  if (!REALTIME_JWT_KEY) return Promise.resolve(null);
+  if (cachedRealtime?.key !== REALTIME_JWT_KEY) {
+    cachedRealtime = {
+      key: REALTIME_JWT_KEY,
+      config: realtimeSignerFromEnv(REALTIME_JWT_KEY).then((signer) =>
+        signer ? { url: SUPABASE_URL, apiKey: SUPABASE_PUBLISHABLE_KEY, signer } : null),
+    };
+  }
+  return cachedRealtime.config;
+}
+
 export const onRequest = defineMiddleware(async (context, next) => {
   const pendingHeaders = new Headers();
   const supabase = createSupabaseServerClient(context, pendingHeaders);
@@ -87,6 +105,7 @@ export const onRequest = defineMiddleware(async (context, next) => {
   context.locals.push = vapid && context.locals.personalData
     ? createPushService(supabase, context.locals.personalData, vapid)
     : null;
+  context.locals.realtime = await realtimeConfig();
 
   try {
     if (await auth.getSessionAuthUserId()) {

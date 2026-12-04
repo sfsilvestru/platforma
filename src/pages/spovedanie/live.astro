@@ -1,6 +1,8 @@
 ---
 import BaseLayout from '../../layouts/BaseLayout.astro';
 import PushNotifications from '../../components/PushNotifications.astro';
+import RealtimeConfig from '../../components/RealtimeConfig.astro';
+import { realtimeConnectSrc } from '../../lib/realtime/token';
 import { Activity, Bell } from '@lucide/astro';
 import { revealRows } from '../../lib/personal-data/cipher';
 import { renderBook } from '../../lib/ui/book-markdown';
@@ -138,6 +140,8 @@ const selected = priests.find((option) => option.priest_key === requestedPriest)
   ?? priests[0];
 if (!selected) Astro.response.status = 404;
 const manager = Boolean(selected?.can_manage);
+const connectSrc = selected ? realtimeConnectSrc(Astro.locals) : null;
+if (connectSrc) Astro.csp?.insertDirective(connectSrc);
 
 const [seatsResult, candidatesResult] = !selected
   ? [{ data: [], error: null }, { data: [], error: null }]
@@ -232,6 +236,7 @@ const prayerSections = PRAYERS
   </header>
 
   {!manager && <div class="live-push"><PushNotifications variant="browser" /></div>}
+  <RealtimeConfig priest={selected?.priest_key} />
 
   <div class:list={['live-pager', { paged: prayerSections.length > 0 }]} data-live-pager>
   <div class="live-page" data-pager-page="live">
@@ -645,11 +650,16 @@ const prayerSections = PRAYERS
 </style>
 
 <script>
+  import { connectConfessionLive } from '../../lib/client/realtime';
+
   const main = document.querySelector<HTMLElement>('[data-live-session]');
   const pulse = document.querySelector<HTMLElement>('[data-live-pulse]');
   const refreshUrl = main?.dataset.refreshUrl ?? '';
   const baseTitle = document.title;
   const POLL_MS = 10_000;
+  // Cu conexiunea live activă, citirea periodică rămâne doar ca plasă de siguranță.
+  const REALTIME_POLL_MS = 120_000;
+  let realtimeConnected = false;
   let pollTimer: number | undefined;
   let refreshing = false;
   let knownCall = main?.querySelector<HTMLElement>('#programarea-mea')?.dataset.callAt ?? '';
@@ -820,7 +830,7 @@ const prayerSections = PRAYERS
     pollTimer = window.setTimeout(async () => {
       await refresh();
       schedulePoll();
-    }, POLL_MS);
+    }, realtimeConnected ? REALTIME_POLL_MS : POLL_MS);
   }
 
   main?.addEventListener('submit', (event) => {
@@ -857,4 +867,12 @@ const prayerSections = PRAYERS
     void refresh().then(schedulePoll);
   });
   schedulePoll();
+  connectConfessionLive({
+    onChange: () => void refresh(),
+    onStatus: (connected) => {
+      if (connected === realtimeConnected) return;
+      realtimeConnected = connected;
+      schedulePoll();
+    },
+  });
 </script>

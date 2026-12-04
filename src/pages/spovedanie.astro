@@ -3,6 +3,8 @@ import AppLayout from '../layouts/AppLayout.astro';
 import SectionHeading from '../components/SectionHeading.astro';
 import ParishionerPicker from '../components/confession/ParishionerPicker.astro';
 import PushNotifications from '../components/PushNotifications.astro';
+import RealtimeConfig from '../components/RealtimeConfig.astro';
+import { realtimeConnectSrc } from '../lib/realtime/token';
 import { revealRows } from '../lib/personal-data/cipher';
 import { candidateOptions, type CandidateRow } from '../lib/confession/candidates';
 
@@ -116,6 +118,8 @@ if (Astro.locals.profile?.role === 'enorias' && !assignmentResult.error && !assi
 const selected = assignmentResult.error && Astro.locals.profile?.role === 'enorias'
   ? undefined
   : priests.find((priest) => priest.priest_key === (assignment?.assigned_priest_key ?? 'cristian_galeriu'));
+const connectSrc = selected ? realtimeConnectSrc(Astro.locals) : null;
+if (connectSrc) Astro.csp?.insertDirective(connectSrc);
 const requestedDate = Astro.url.searchParams.get('de_la');
 const startDate = weekdayStart(validDate(requestedDate) ? requestedDate : localDate());
 const endDate = plusDays(startDate, 6);
@@ -268,6 +272,7 @@ const notices: Record<string, string> = {
     </header>
 
     <PushNotifications variant="browser" />
+    <RealtimeConfig priest={selected?.priest_key} />
 
     {feedback && notices[feedback] && <p class={`alert ${feedback === 'rezervare' || feedback === 'anulare' || feedback === 'stearsa' ? 'success' : 'alert-error'}`} role="status">{notices[feedback]}</p>}
     {optionsResult.error && <p class="alert alert-error" role="alert">Programul nu este disponibil momentan.</p>}
@@ -646,6 +651,8 @@ const notices: Record<string, string> = {
 </style>
 
 <script>
+  import { connectConfessionLive } from '../lib/client/realtime';
+
   interface LiveSlot {
     id: string;
     sessionId: string;
@@ -689,6 +696,8 @@ const notices: Record<string, string> = {
   let lastPointerY = window.innerHeight / 2;
   let lastPointerActivity = 0;
   let scrollRefreshTimer: number | undefined;
+  // Cu conexiunea live activă, programul se recitește la fiecare modificare anunțată, nu la câteva secunde.
+  let realtimeConnected = false;
 
   function renderLiveState() {
     const interrupted = availabilityFailures >= 2 || heartbeatFailures >= 2;
@@ -815,7 +824,7 @@ const notices: Record<string, string> = {
     pollTimer = window.setTimeout(async () => {
       await refreshAvailability();
       scheduleAvailabilityPoll();
-    }, allVisibleSlotsOccupied() ? 60_000 : hasOwnBooking() ? 5_000 : 2_000);
+    }, realtimeConnected || allVisibleSlotsOccupied() ? 60_000 : hasOwnBooking() ? 5_000 : 2_000);
   }
 
   function scheduleHeartbeat() {
@@ -1126,6 +1135,16 @@ const notices: Record<string, string> = {
 
   if (schedule && priest) {
     resumeLive();
+    connectConfessionLive({
+      onChange: () => {
+        if (liveActive) void refreshAvailability();
+      },
+      onStatus: (connected) => {
+        if (connected === realtimeConnected) return;
+        realtimeConnected = connected;
+        scheduleAvailabilityPoll();
+      },
+    });
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) {
         liveActive = false;

@@ -24,3 +24,6 @@ VAPID_PUBLIC_KEY=
 VAPID_PRIVATE_KEY=
 VAPID_SUBJECT=mailto:
 APP_LOCK_KEY=
+# Actualizări live (Supabase Realtime): cheia generată cu `npm run keys:realtime` (JWK pe o linie, între apostrofuri) și
+# importată în Supabase ca cheie JWT suplimentară, sau secretul JWT vechi al proiectului. Fără ea paginile folosesc citirea periodică.
+REALTIME_JWT_KEY=

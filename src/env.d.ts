@@ -28,5 +28,7 @@ declare namespace App {
     appLock: import('./lib/auth/app-lock').AppLock | null;
     /** Modul de blocare al dispozitivului pentru profilul curent (`nesetat` = neales încă). */
     appLockMode: import('./lib/auth/app-lock').LockMode | 'nesetat' | null;
+    /** Actualizări live (Supabase Realtime, tokenuri emise de Worker); null dacă `REALTIME_JWT_KEY` lipsește. */
+    realtime: import('./lib/realtime/token').RealtimeConfig | null;
   }
 }

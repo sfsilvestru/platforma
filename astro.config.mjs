@@ -41,6 +41,8 @@ export default defineConfig({
       VAPID_SUBJECT: envField.string({ context: 'server', access: 'secret', optional: true }),
       // Semnătura cookie-urilor de blocare a aplicației instalate.
       APP_LOCK_KEY: envField.string({ context: 'server', access: 'secret', optional: true }),
+      // Semnătura tokenurilor Realtime emise de Worker: JWK ES256 (cu kid) importat în Supabase sau secretul JWT vechi.
+      REALTIME_JWT_KEY: envField.string({ context: 'server', access: 'secret', optional: true }),
     },
   },
   // Nu se randează Markdown cu cod; Shiki ar necesita stiluri inline incompatibile cu CSP.
