@@ -9,8 +9,14 @@ export const POST: APIRoute = async (context) => {
   if (!isSameOrigin(request, url)) return jsonResponse({ error: 'Origine invalidă.' }, 403);
   const lock = locals.appLock;
   if (!lock || !locals.profile) return jsonResponse({ error: 'Blocarea aplicației nu este configurată.' }, 503);
+  const body = (await request.json().catch(() => null)) as { mod?: unknown; raspuns?: unknown; etapa?: unknown; cod?: unknown; mesaj?: unknown } | null;
+  if (body?.mod === 'eroare') {
+    // Doar codul și mesajul tehnic al browserului, pentru diagnosticare; fără date personale.
+    const text = (value: unknown, max: number) => (typeof value === 'string' ? value.replace(/[^\w .,:;()/'-]/g, '').slice(0, max) : '');
+    console.error('WebAuthn a eșuat în browser', { etapa: text(body.etapa, 20), cod: text(body.cod, 80), mesaj: text(body.mesaj, 200) });
+    return jsonResponse({ ok: true });
+  }
   if (!(await canChangeLock(lock, context))) return jsonResponse({ error: 'Aplicația este blocată.' }, 423);
-  const body = (await request.json().catch(() => null)) as { mod?: unknown; raspuns?: unknown } | null;
 
   if (body?.mod === 'login') {
     await setLockMode(lock, context, 'login');

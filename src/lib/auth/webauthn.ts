@@ -81,7 +81,8 @@ export async function registrationOptions(lock: AppLock, context: Context) {
     userID: new TextEncoder().encode(locals.profile!.id),
     attestationType: 'none',
     excludeCredentials: existing.map((item) => ({ id: item.credential_id, transports: item.transports })),
-    authenticatorSelection: { authenticatorAttachment: 'platform', residentKey: 'discouraged', userVerification: 'required' },
+    // „preferred”: unele telefoane (manageri de parole Google/Samsung pe Android 14+) refuză cheile nedescoperibile.
+    authenticatorSelection: { authenticatorAttachment: 'platform', residentKey: 'preferred', userVerification: 'required' },
     supportedAlgorithmIDs: ALGORITHMS,
   });
   await rememberChallenge(lock, context, options.challenge, 'inregistrare');

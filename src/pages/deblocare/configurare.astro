@@ -80,8 +80,9 @@ if (!Astro.locals.appLock || Astro.locals.appLockMode !== 'nesetat') return Astr
 </style>
 
 <script>
-  import { startRegistration } from '@simplewebauthn/browser';
+  import { startAuthentication, startRegistration } from '@simplewebauthn/browser';
   import { postJson } from '../../lib/client/post-json';
+  import { reportWebauthnError, webauthnErrorMessage } from '../../lib/client/webauthn-errors';
 
   const card = document.querySelector<HTMLElement>('[data-setup]');
   const back = card?.dataset.back ?? '/bun-venit';
@@ -103,6 +104,19 @@ if (!Astro.locals.appLock || Astro.locals.appLockMode !== 'nesetat') return Astr
     return PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable().catch(() => false);
   }
 
+  /** Cheia există deja pe telefon (de ex. după ștergerea cookie-urilor): se verifică și se activează deblocarea cu ea. */
+  async function activateExistingKey(): Promise<string | null> {
+    const options = await postJson('/api/deblocare/optiuni', { scop: 'deblocare' });
+    if (!options.ok) return options.error;
+    const raspuns = await startAuthentication({ optionsJSON: options.data as never });
+    const result = await postJson('/api/deblocare/verificare', { raspuns, activeaza: true });
+    if (result.ok) {
+      location.replace(back);
+      return null;
+    }
+    return result.error;
+  }
+
   register?.addEventListener('click', async () => {
     if (!status) return;
     register.disabled = true;
@@ -120,8 +134,22 @@ if (!Astro.locals.appLock || Astro.locals.appLockMode !== 'nesetat') return Astr
         return;
       }
       status.textContent = result.error;
-    } catch {
-      status.textContent = 'Activarea a fost anulată. Puteți reîncerca.';
+    } catch (error) {
+      const { code, message } = webauthnErrorMessage(error);
+      reportWebauthnError('inregistrare', code, error);
+      if (code === 'ERROR_AUTHENTICATOR_PREVIOUSLY_REGISTERED' || code === 'InvalidStateError') {
+        try {
+          const failure = await activateExistingKey();
+          if (failure) status.textContent = failure;
+          return;
+        } catch (retryError) {
+          const retry = webauthnErrorMessage(retryError);
+          reportWebauthnError('deblocare', retry.code, retryError);
+          status.textContent = `${retry.message} (cod: ${retry.code})`;
+          return;
+        }
+      }
+      status.textContent = `${message} (cod: ${code})`;
     } finally {
       register.disabled = false;
     }

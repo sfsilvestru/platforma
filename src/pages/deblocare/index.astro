@@ -63,6 +63,7 @@ Astro.cookies.delete(UNLOCK_COOKIE, { path: '/' });
 <script>
   import { startAuthentication } from '@simplewebauthn/browser';
   import { postJson } from '../../lib/client/post-json';
+  import { reportWebauthnError, webauthnErrorMessage } from '../../lib/client/webauthn-errors';
 
   const card = document.querySelector<HTMLElement>('[data-unlock]');
   const button = document.querySelector<HTMLButtonElement>('[data-unlock-button]');
@@ -88,9 +89,13 @@ Astro.cookies.delete(UNLOCK_COOKIE, { path: '/' });
         return;
       }
       status.textContent = result.error;
-    } catch {
+    } catch (error) {
       // Prima încercare (fără apăsare) poate fi refuzată de browser; butonul rămâne disponibil.
-      if (!automatic) status.textContent = 'Verificarea a fost anulată. Apăsați „Deblochează” pentru a reîncerca.';
+      if (!automatic) {
+        const { code, message } = webauthnErrorMessage(error);
+        reportWebauthnError('deblocare', code, error);
+        status.textContent = `${message} (cod: ${code})`;
+      }
     } finally {
       busy = false;
       button.disabled = false;
