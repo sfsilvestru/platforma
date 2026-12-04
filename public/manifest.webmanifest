@@ -5,7 +5,7 @@
   "description": "Platforma web a Parohiei Sfântul Silvestru din București.",
   "lang": "ro",
   "dir": "ltr",
-  "start_url": "/avizier",
+  "start_url": "/bun-venit",
   "scope": "/",
   "display": "standalone",
   "orientation": "any",

@@ -2,6 +2,7 @@
 import AppLayout from '../layouts/AppLayout.astro';
 import SectionHeading from '../components/SectionHeading.astro';
 import ParishionerPicker from '../components/confession/ParishionerPicker.astro';
+import PushNotifications from '../components/PushNotifications.astro';
 import { revealRows } from '../lib/personal-data/cipher';
 import { candidateOptions, type CandidateRow } from '../lib/confession/candidates';
 
@@ -265,6 +266,8 @@ const notices: Record<string, string> = {
         </div>
       )}
     </header>
+
+    <PushNotifications variant="browser" />
 
     {feedback && notices[feedback] && <p class={`alert ${feedback === 'rezervare' || feedback === 'anulare' || feedback === 'stearsa' ? 'success' : 'alert-error'}`} role="status">{notices[feedback]}</p>}
     {optionsResult.error && <p class="alert alert-error" role="alert">Programul nu este disponibil momentan.</p>}

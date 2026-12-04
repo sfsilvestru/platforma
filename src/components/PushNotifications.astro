@@ -1,0 +1,171 @@
+---
+import { Bell } from '@lucide/astro';
+
+interface Props {
+  /** `aplicatie`: pagina de start a aplicației instalate; `browser`: paginile care trimit notificări, doar în browser. */
+  variant: 'aplicatie' | 'browser';
+}
+
+const { variant } = Astro.props;
+const pushKey = Astro.locals.readOnly ? undefined : Astro.locals.push?.publicKey;
+---
+
+{pushKey && (
+  <section class:list={['push', variant]} data-push data-variant={variant} data-key={pushKey} aria-label="Notificări" hidden>
+    {variant === 'aplicatie' ? (
+      <>
+        <h2>Notificări</h2>
+        <p>
+          Primiți o notificare când sunteți chemat(ă) la spovedanie, când se publică locuri noi sau când o programare a
+          dumneavoastră se modifică. Pe ecranul blocat apare doar „Aveți o notificare nouă.”, fără detalii.
+        </p>
+      </>
+    ) : (
+      <p>
+        Doriți să primiți în acest browser o notificare când sunteți chemat(ă) la spovedanie, când apar locuri noi sau
+        când o programare se modifică?
+      </p>
+    )}
+    <div class="push-actions">
+      <button type="button" class="btn btn-primary" data-push-toggle>
+        <Bell size={18} aria-hidden="true" />
+        <span data-push-label>Activează notificările</span>
+      </button>
+      {variant === 'browser' && <button type="button" class="btn" data-push-dismiss>Nu acum</button>}
+    </div>
+    <p class="push-status" role="status" data-push-status></p>
+  </section>
+)}
+
+<style>
+  .push {
+    display: grid;
+    gap: 0.75rem;
+    justify-items: center;
+    text-align: center;
+  }
+
+  .push[hidden] {
+    display: none;
+  }
+
+  .push p {
+    margin: 0;
+    line-height: 1.6;
+  }
+
+  .push h2 {
+    margin: 0;
+    font-size: 1.15rem;
+  }
+
+  .aplicatie {
+    width: 100%;
+    padding-top: 1.25rem;
+    border-top: 1px solid var(--border);
+  }
+
+  .browser {
+    flex: none;
+    margin: 0 0 1rem;
+    padding: 0.75rem 1rem;
+    border: 1px solid var(--accent);
+    border-radius: 0.75rem;
+    background: var(--surface-2);
+    justify-items: start;
+    text-align: left;
+  }
+
+  .push-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  .push-actions[hidden] {
+    display: none;
+  }
+
+  .push-status {
+    color: var(--text-muted);
+  }
+
+  .push-status:empty {
+    display: none;
+  }
+</style>
+
+<script>
+  import { currentSubscription, isStandalone, pushSupported, subscribePush, unsubscribePush } from '../lib/client/push';
+
+  const POSTPONE_KEY = 'notificari-amanate-pana-la';
+  const POSTPONE_MS = 14 * 86_400_000;
+
+  function postponed(): boolean {
+    try {
+      return Number(localStorage.getItem(POSTPONE_KEY) ?? 0) > Date.now();
+    } catch {
+      return false;
+    }
+  }
+
+  async function setup(root: HTMLElement) {
+    const key = root.dataset.key;
+    const inApp = root.dataset.variant === 'aplicatie';
+    const toggle = root.querySelector<HTMLButtonElement>('[data-push-toggle]');
+    const label = root.querySelector<HTMLElement>('[data-push-label]');
+    const status = root.querySelector<HTMLElement>('[data-push-status]');
+    if (!key || !toggle) return;
+    // În aplicația instalată notificările se activează din pagina de start; în browser, din paginile care le trimit.
+    if (inApp !== isStandalone()) return;
+
+    const say = (text: string) => {
+      if (status) status.textContent = text;
+    };
+    if (!pushSupported()) {
+      if (inApp) {
+        root.hidden = false;
+        toggle.disabled = true;
+        say('Acest dispozitiv nu permite notificări (pe iPhone și iPad este nevoie de iOS 16.4 sau mai nou).');
+      }
+      return;
+    }
+
+    let subscribed = Notification.permission === 'granted' && (await currentSubscription()) !== null;
+    if (!inApp && (subscribed || Notification.permission === 'denied' || postponed())) return;
+
+    const render = () => {
+      if (label) label.textContent = subscribed ? 'Dezactivează notificările' : 'Activează notificările';
+    };
+    render();
+    if (inApp && subscribed) say('Notificările sunt active pe acest dispozitiv.');
+    root.hidden = false;
+
+    toggle.addEventListener('click', async () => {
+      toggle.disabled = true;
+      if (subscribed) {
+        await unsubscribePush().catch(() => undefined);
+        subscribed = false;
+        say('Notificările au fost dezactivate pe acest dispozitiv.');
+      } else {
+        const result = await subscribePush(key);
+        subscribed = result.ok;
+        say(result.ok ? 'Notificările sunt active pe acest dispozitiv.' : result.error);
+      }
+      render();
+      toggle.disabled = false;
+      if (!inApp && subscribed) root.querySelector<HTMLElement>('.push-actions')?.setAttribute('hidden', '');
+    });
+
+    root.querySelector<HTMLButtonElement>('[data-push-dismiss]')?.addEventListener('click', () => {
+      try {
+        localStorage.setItem(POSTPONE_KEY, String(Date.now() + POSTPONE_MS));
+      } catch {
+        // Fără stocare locală, întrebarea reapare la următoarea vizită.
+      }
+      root.hidden = true;
+    });
+  }
+
+  for (const root of document.querySelectorAll<HTMLElement>('[data-push]')) void setup(root);
+</script>

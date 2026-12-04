@@ -1,5 +1,6 @@
 ---
 import BaseLayout from '../../layouts/BaseLayout.astro';
+import PushNotifications from '../../components/PushNotifications.astro';
 import { Activity, Bell } from '@lucide/astro';
 import { revealRows } from '../../lib/personal-data/cipher';
 import { renderBook } from '../../lib/ui/book-markdown';
@@ -229,6 +230,8 @@ const prayerSections = PRAYERS
     )}
     <a class="btn live-exit" href={exitHref}>Ieșire</a>
   </header>
+
+  {!manager && <div class="live-push"><PushNotifications variant="browser" /></div>}
 
   <div class:list={['live-pager', { paged: prayerSections.length > 0 }]} data-live-pager>
   <div class="live-page" data-pager-page="live">
@@ -492,6 +495,9 @@ const prayerSections = PRAYERS
 <style>
   .live-header { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 0.5rem; padding: max(0.3rem, env(safe-area-inset-top)) max(0.75rem, env(safe-area-inset-right)) 0.3rem max(0.75rem, env(safe-area-inset-left)); border-bottom: 1px solid var(--border); background: var(--surface); }
   .live-header h1 { margin: 0; display: flex; align-items: center; gap: 0.4rem; font-size: 1rem; white-space: nowrap; }
+  .live-push { flex: none; padding: 0.5rem max(0.75rem, env(safe-area-inset-right)) 0 max(0.75rem, env(safe-area-inset-left)); }
+  .live-push:not(:has(.push:not([hidden]))) { display: none; }
+  .live-push :global(.push) { margin: 0; }
   .live-pulse { position: relative; flex: none; display: inline-grid; place-items: center; width: 1.6rem; height: 1.6rem; border-radius: 50%; background: color-mix(in srgb, var(--success) 18%, var(--surface)); color: var(--success); }
   .live-pulse::after { content: ''; position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--success); animation: live-pulse 1.8s ease-out infinite; }
   .live-pulse.offline { background: var(--surface-2); color: var(--text-muted); }

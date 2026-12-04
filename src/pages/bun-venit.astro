@@ -1,9 +1,8 @@
 ---
 import AppLayout from '../layouts/AppLayout.astro';
 import ChurchLogo from '../components/ChurchLogo.astro';
-import { Bell, Download } from '@lucide/astro';
-
-const pushKey = Astro.locals.readOnly ? undefined : Astro.locals.push?.publicKey;
+import PushNotifications from '../components/PushNotifications.astro';
+import { Download } from '@lucide/astro';
 ---
 
 <AppLayout title="Bun venit">
@@ -16,7 +15,7 @@ const pushKey = Astro.locals.readOnly ? undefined : Astro.locals.push?.publicKey
       Orice sugestii de îmbunătățire sau noi funcționalități sunt binevenite.
     </p>
 
-    <section class="install" aria-labelledby="titlu-instalare">
+    <section class="install" aria-labelledby="titlu-instalare" data-install-section>
       <h2 id="titlu-instalare" class="sr-only">Instalare ca aplicație</h2>
       <p>
         Pentru instalarea ca aplicație pe dispozitivul dumneavoastră, mai ales în scopul accesului la notificări live,
@@ -45,8 +44,23 @@ const pushKey = Astro.locals.readOnly ? undefined : Astro.locals.push?.publicKey
           <li>Deschideți meniul browserului (cele trei puncte <strong>⋮</strong>, de obicei sus în dreapta).</li>
           <li>Alegeți <strong>„Instalați aplicația”</strong> sau <strong>„Adăugați pe ecranul de pornire”</strong>.</li>
           <li>Confirmați cu <strong>„Instalați”</strong>.</li>
-          <li>Deschideți aplicația <strong>„Sf. Silvestru”</strong> de pe ecranul de pornire.</li>
+          <li>Deschideți aplicația <strong>„Sf. Silvestru”</strong> de pe ecranul de pornire și activați notificările de acolo.</li>
         </ol>
+        <p class="muted">Dacă aplicația este deja instalată, o găsiți pe ecranul de pornire.</p>
+      </div>
+
+      <div class="steps" data-steps="android-alt" hidden>
+        <h3>Android în Firefox sau alt browser</h3>
+        <p>
+          Acest browser nu poate instala aplicația printr-un buton, iar notificările lui apar ca notificări ale
+          browserului și deschid browserul. Pentru o aplicație propriu-zisă, cu notificări care o deschid, folosiți
+          <strong>Chrome</strong>:
+        </p>
+        <a class="btn btn-primary" href="https://www.google.com/chrome/" data-open-chrome>Deschide în Chrome</a>
+        <p class="muted">
+          Dacă rămâneți în acest browser: meniul <strong>⋮</strong> → <strong>„Instalați”</strong> sau
+          <strong>„Adăugați pe ecranul de pornire”</strong>.
+        </p>
       </div>
 
       <div class="steps" data-steps="desktop" hidden>
@@ -62,25 +76,7 @@ const pushKey = Astro.locals.readOnly ? undefined : Astro.locals.push?.publicKey
       </div>
     </section>
 
-    {pushKey && (
-      <section class="install notifications" aria-labelledby="titlu-notificari" data-notifications data-key={pushKey}>
-        <h2 id="titlu-notificari">Notificări</h2>
-        <p>
-          Primiți o notificare când sunteți chemat(ă) la spovedanie, când se publică locuri noi sau când o programare a
-          dumneavoastră se modifică. Pe ecranul blocat apare doar „Aveți o notificare nouă.”, fără detalii.
-        </p>
-        <p class="app-hint" data-push-app-hint hidden>
-          Dacă ați instalat aplicația, activați notificările din aplicație (deschideți „Sf. Silvestru” de pe ecranul
-          principal și apăsați pe logo), nu din browser. Altfel notificările apar ca notificări ale browserului și
-          deschid browserul.
-        </p>
-        <button type="button" class="btn" data-push-toggle disabled>
-          <Bell size={18} aria-hidden="true" />
-          <span data-push-label>Activează notificările</span>
-        </button>
-        <p class="status" role="status" data-push-status></p>
-      </section>
-    )}
+    <PushNotifications variant="aplicatie" />
   </article>
 </AppLayout>
 
@@ -121,6 +117,17 @@ const pushKey = Astro.locals.readOnly ? undefined : Astro.locals.push?.publicKey
     line-height: 1.6;
   }
 
+  .install[hidden] {
+    display: none;
+  }
+
+  /* În aplicația instalată nu mai are rost butonul de instalare. */
+  @media (display-mode: standalone) {
+    .install {
+      display: none;
+    }
+  }
+
   .status {
     min-height: 1.5em;
     color: var(--text-muted);
@@ -151,34 +158,41 @@ const pushKey = Astro.locals.readOnly ? undefined : Astro.locals.push?.publicKey
     gap: 0.4rem;
   }
 
-  .notifications h2 {
-    margin: 0;
-    font-size: 1.15rem;
+  .steps > p {
+    margin: 0 0 0.75rem;
+    line-height: 1.6;
   }
 
-  .app-hint {
-    padding: 0.75rem 1rem;
-    border: 1px solid var(--accent);
-    border-radius: 0.6rem;
-    background: var(--surface-2);
+  .steps > p.muted {
+    margin: 0.75rem 0 0;
   }
 </style>
 
 <script>
-  import { currentSubscription, isIos, isStandalone, pushSupported, subscribePush, unsubscribePush } from '../lib/client/push';
+  import { isIos, isStandalone } from '../lib/client/push';
 
   interface InstallPromptEvent extends Event {
     prompt(): Promise<void>;
     userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
   }
 
+  // Evenimentul poate sosi înaintea acestui script; îl reține scriptul din BaseLayout.
+  const installWindow = window as Window & { sfInstallPrompt?: InstallPromptEvent | null };
+  const section = document.querySelector<HTMLElement>('[data-install-section]');
   const button = document.querySelector<HTMLButtonElement>('[data-install]');
   const status = document.querySelector<HTMLElement>('[data-install-status]');
-  let deferred: InstallPromptEvent | null = null;
 
-  const ua = navigator.userAgent;
-  const isAndroid = /Android/.test(ua);
-  const platform = isIos() ? 'ios' : isAndroid ? 'android' : 'desktop';
+  const isAndroid = /Android/.test(navigator.userAgent);
+  const canPrompt = 'onbeforeinstallprompt' in window;
+  const platform = isIos() ? 'ios' : isAndroid ? (canPrompt ? 'android' : 'android-alt') : 'desktop';
+
+  if (isStandalone() && section) section.hidden = true;
+
+  const chrome = document.querySelector<HTMLAnchorElement>('[data-open-chrome]');
+  if (chrome && platform === 'android-alt') {
+    const fallback = encodeURIComponent('https://play.google.com/store/apps/details?id=com.android.chrome');
+    chrome.href = `intent://${location.host}/bun-venit#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=${fallback};end`;
+  }
 
   function say(text: string) {
     if (status) status.textContent = text;
@@ -190,30 +204,25 @@ const pushKey = Astro.locals.readOnly ? undefined : Astro.locals.push?.publicKey
     }
   }
 
-  if (isStandalone() && button) {
-    button.disabled = true;
-    say('Platforma rulează deja ca aplicație pe acest dispozitiv.');
-  }
-
   window.addEventListener('beforeinstallprompt', (event) => {
     event.preventDefault();
-    deferred = event as InstallPromptEvent;
+    installWindow.sfInstallPrompt = event as InstallPromptEvent;
   });
 
   window.addEventListener('appinstalled', () => {
-    deferred = null;
+    installWindow.sfInstallPrompt = null;
     if (button) button.disabled = true;
-    say('Aplicația a fost instalată. O găsiți pe ecranul principal sub numele „Sf. Silvestru”.');
+    say('Aplicația a fost instalată. Deschideți „Sf. Silvestru” de pe ecranul principal și activați notificările de acolo.');
   });
 
   button?.addEventListener('click', async () => {
-    if (!deferred) {
+    const prompt = installWindow.sfInstallPrompt ?? null;
+    if (!prompt) {
       showSteps();
-      say('Urmați pașii de mai jos.');
+      say(platform === 'android-alt' ? '' : 'Urmați pașii de mai jos.');
       return;
     }
-    const prompt = deferred;
-    deferred = null;
+    installWindow.sfInstallPrompt = null;
     await prompt.prompt();
     const { outcome } = await prompt.userChoice;
     if (outcome === 'dismissed') {
@@ -221,50 +230,4 @@ const pushKey = Astro.locals.readOnly ? undefined : Astro.locals.push?.publicKey
       say('Instalarea a fost anulată. O puteți relua oricând urmând pașii de mai jos.');
     }
   });
-
-  const notifications = document.querySelector<HTMLElement>('[data-notifications]');
-  const pushToggle = document.querySelector<HTMLButtonElement>('[data-push-toggle]');
-  const pushLabel = document.querySelector<HTMLElement>('[data-push-label]');
-  const pushStatus = document.querySelector<HTMLElement>('[data-push-status]');
-  const pushKey = notifications?.dataset.key;
-  let subscribed = false;
-
-  function renderPush(text = '') {
-    if (pushLabel) pushLabel.textContent = subscribed ? 'Dezactivează notificările' : 'Activează notificările';
-    if (pushStatus) pushStatus.textContent = text || (subscribed ? 'Notificările sunt active pe acest dispozitiv.' : '');
-  }
-
-  async function initPush() {
-    if (!pushToggle || !pushKey) return;
-    const hint = document.querySelector<HTMLElement>('[data-push-app-hint]');
-    if (hint) hint.hidden = !isAndroid || isStandalone();
-    if (isIos() && !isStandalone()) {
-      renderPush('Pe iPhone și iPad, notificările funcționează doar în aplicația instalată (iOS 16.4 sau mai nou).');
-      return;
-    }
-    if (!pushSupported()) {
-      renderPush('Acest browser nu permite notificări.');
-      return;
-    }
-    subscribed = Notification.permission === 'granted' && (await currentSubscription()) !== null;
-    pushToggle.disabled = false;
-    renderPush();
-  }
-
-  pushToggle?.addEventListener('click', async () => {
-    if (!pushKey) return;
-    pushToggle.disabled = true;
-    if (subscribed) {
-      await unsubscribePush().catch(() => undefined);
-      subscribed = false;
-      renderPush('Notificările au fost dezactivate pe acest dispozitiv.');
-    } else {
-      const result = await subscribePush(pushKey);
-      subscribed = result.ok;
-      renderPush(result.ok ? '' : result.error);
-    }
-    pushToggle.disabled = false;
-  });
-
-  void initPush();
 </script>

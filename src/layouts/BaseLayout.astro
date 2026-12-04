@@ -31,6 +31,11 @@ const pushKey = profile ? push?.publicKey : undefined;
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <title>{title} · Biserica Sfântul Silvestru</title>
     <script is:inline>
+      // Oferta de instalare (Chrome, Edge, Samsung Internet) poate sosi devreme; butonul „Instalează aplicația” o folosește.
+      window.addEventListener('beforeinstallprompt', (event) => {
+        event.preventDefault();
+        window.sfInstallPrompt = event;
+      });
       const positionKey = `scroll-position:${location.pathname}${location.search}`;
       const scrollElements = '[data-scroll-restoration]';
       let saveScheduled = false;
