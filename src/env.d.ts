@@ -22,5 +22,11 @@ declare namespace App {
     functions: ReadonlySet<string>;
     /** Sesiune de urgență a developerului: fără bază de date, fără scrieri. */
     readOnly: boolean;
+    /** Notificări push; null dacă cheile VAPID sau `PERSONAL_DATA_ENCRYPTION_KEY` lipsesc. */
+    push: import('./lib/push/service').PushService | null;
+    /** Blocarea aplicației; null dacă `APP_LOCK_KEY` lipsește. */
+    appLock: import('./lib/auth/app-lock').AppLock | null;
+    /** Modul de blocare al dispozitivului pentru profilul curent (`nesetat` = neales încă). */
+    appLockMode: import('./lib/auth/app-lock').LockMode | 'nesetat' | null;
   }
 }

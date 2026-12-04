@@ -53,6 +53,7 @@ export const APP_FUNCTIONS = [
   { key: 'dezvoltator.functii', title: 'Activare și dezactivare globală a funcțiilor', section: 'Dezvoltare', kind: 'dezvoltare', status: 'activ' },
   { key: 'dezvoltator.componente', title: 'Afișarea sau ascunderea globală a componentelor vizuale', section: 'Dezvoltare', kind: 'dezvoltare', status: 'activ' },
   { key: 'dezvoltator.corespondenta', title: 'Configurare corespondență: domeniu, căsuțe, membri, redirecționări, șabloane', section: 'Dezvoltare', kind: 'dezvoltare', status: 'activ' },
+  { key: 'dezvoltator.continut', title: 'Aspect și conținut: texte editabile ale platformei', section: 'Dezvoltare', kind: 'dezvoltare', status: 'activ' },
 ] as const satisfies readonly AppFunction[];
 
 export type FunctionKey = (typeof APP_FUNCTIONS)[number]['key'];

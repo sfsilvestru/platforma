@@ -1,6 +1,7 @@
 import type { APIRoute } from 'astro';
 import { isSameOrigin, isUuid, jsonResponse, personalDataUnavailableResponse, rpcErrorResponse } from '../../../lib/http';
 import { parseDisplayName } from '../../../lib/users/validation';
+import { deliverPushQuietly } from '../../../lib/push/service';
 
 const PRIEST_RE = /^[a-z0-9_]+$/;
 /** Opțiunile din lista enoriașilor au forma „Nume · ID 123”; orice alt text este un nume extern. */
@@ -86,6 +87,7 @@ export const POST: APIRoute = async ({ request, url, locals }) => {
     }
     return back(result.error.code === '42501' ? 'interzis' : result.error.code === '22023' ? 'invalid' : 'eroare');
   }
+  if (action === 'cheama') await deliverPushQuietly(locals);
   if (wantsJson) return jsonResponse({ ok: true });
   return back(action === 'anunta' ? 'anuntat' : action === 'cheama' ? 'chemat' : 'salvat');
 };

@@ -14,8 +14,9 @@ export type PersonalField =
   | 'address'
   | 'mail_subject'
   | 'mail_label'
-  | 'mail_meta';
-export type LookupField = 'display_name' | 'email' | 'phone';
+  | 'mail_meta'
+  | 'push_subscription';
+export type LookupField = 'display_name' | 'email' | 'phone' | 'push_endpoint';
 
 export interface PersonalDataCipher {
   seal(field: PersonalField, plaintext: string): Promise<string>;
@@ -140,7 +141,7 @@ export function createPersonalDataCipher(encodedKey: string): PersonalDataCipher
 /** Pereche valoare criptată + index de căutare, sau null pentru câmpuri opționale goale. */
 export async function sealWithLookup(
   cipher: PersonalDataCipher,
-  field: LookupField,
+  field: Extract<LookupField, PersonalField>,
   plaintext: string | null,
 ): Promise<{ value: string; lookup: string } | { value: null; lookup: null }> {
   if (plaintext === null) return { value: null, lookup: null };

@@ -38,6 +38,8 @@ const backHref = Astro.locals.profile ? '/profil' : '/';
         <li>Apartenența la o familie sau la grupuri sociale de pe platformă și acordul dat pentru acestea.</li>
         <li>Cererile de ștergere a contului și invitațiile trimise prin e-mail.</li>
         <li>Date tehnice: cookie-uri de sesiune și o amprentă criptografică (HMAC) a adresei IP, folosită doar pentru blocarea temporară după încercări eșuate de autentificare; adresa IP nu se stochează.</li>
+        <li>Dacă activați notificările: adresa de livrare a notificărilor primită de la browser (criptată). Notificările conțin doar textul „Aveți o notificare nouă.”, fără detalii.</li>
+        <li>Dacă folosiți aplicația instalată cu deblocare: cheia publică generată de telefon pentru amprentă, față sau cod. Amprenta, fața și codul rămân pe telefon și nu ajung la platformă.</li>
       </ul>
 
       <h2>3. Scopuri și temei juridic</h2>
@@ -63,6 +65,7 @@ const backHref = Astro.locals.profile ? '/profil' : '/';
         <li>Cloudflare – găzduirea aplicației (Cloudflare Workers).</li>
         <li>Brevo – trimiterea e-mailurilor platformei (invitații și notificări legate de cont).</li>
         <li>Cloudinary și Cloudflare R2 – doar dacă vor fi activate pentru imagini și fișiere.</li>
+        <li>Serviciul de notificări al browserului (Google, Apple, Mozilla sau Microsoft) – doar dacă activați notificările; transmite mesaje criptate, pe care nu le poate citi.</li>
       </ul>
       <p>Transferurile în afara Spațiului Economic European și garanțiile aplicabile: [de completat după verificarea contractelor cu furnizorii].</p>
 
@@ -78,6 +81,7 @@ const backHref = Astro.locals.profile ? '/profil' : '/';
         <li>Contul și programările: până la ștergerea contului [sau altă durată stabilită de Parohie – de completat].</li>
         <li>Invitațiile: cel mult 30 de zile după folosire, anulare sau expirare.</li>
         <li>Amprenta adresei IP pentru blocare: cel mult o zi după ultima încercare eșuată.</li>
+        <li>Abonamentele la notificări și cheile de deblocare: până la dezactivare, până la ștergerea contului sau până când browserul le declară expirate; se păstrează cel mult 10 dispozitive pe cont.</li>
         <li>Copiile de siguranță ale furnizorului de bază de date: [de completat].</li>
       </ul>
 
@@ -95,8 +99,9 @@ const backHref = Astro.locals.profile ? '/profil' : '/';
 
       <h2>10. Cookie-uri</h2>
       <p>
-        Platforma folosește doar cookie-uri strict necesare: sesiunea de autentificare, sesiunea de urgență a developerului și
-        preferința de temă (închisă/deschisă). Nu se folosesc cookie-uri de analiză sau de marketing.
+        Platforma folosește doar cookie-uri strict necesare: sesiunea de autentificare, sesiunea de urgență a developerului,
+        modul de blocare al aplicației instalate și deblocarea recentă (5 minute) și preferința de temă (închisă/deschisă).
+        Nu se folosesc cookie-uri de analiză sau de marketing.
       </p>
 
       <p class="note muted"><a href={backHref}>Înapoi</a></p>

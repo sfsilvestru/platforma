@@ -1,0 +1,17 @@
+/** Textele editabile din consola developer (tabul „Aspect și conținut”); cheile există în `public.app_content`. */
+export const CONTENT_CHAPTERS = [
+  {
+    title: 'Spovedanie Live – rugăciuni',
+    description: 'Pagini de carte glisabile în Spovedanie Live, la dreapta ecranului principal.',
+    items: [
+      { key: 'rugaciuni.inainte_spovedanie', title: 'Rugăciuni înainte de Sfânta Spovedanie' },
+      { key: 'rugaciuni.dupa_spovedanie', title: 'Rugăciuni după Sfânta Spovedanie' },
+    ],
+  },
+] as const;
+
+export type ContentKey = (typeof CONTENT_CHAPTERS)[number]['items'][number]['key'];
+
+export const CONTENT_KEYS: readonly string[] = CONTENT_CHAPTERS.flatMap((chapter) => chapter.items.map((item) => item.key));
+
+export const MAX_CONTENT_LENGTH = 100_000;

@@ -1,0 +1,20 @@
+{
+  "id": "/",
+  "name": "Parohia Sfântul Silvestru",
+  "short_name": "Sf. Silvestru",
+  "description": "Platforma web a Parohiei Sfântul Silvestru din București.",
+  "lang": "ro",
+  "dir": "ltr",
+  "start_url": "/avizier",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#140e0b",
+  "theme_color": "#140e0b",
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "/icons/monochrome-512.png", "sizes": "512x512", "type": "image/png", "purpose": "monochrome" }
+  ]
+}

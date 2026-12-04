@@ -55,7 +55,7 @@ export const SECTIONS: readonly Section[] = [
 /** Rutele accesibile fără autentificare. Orice altă rută cere un utilizator activ. */
 export const PUBLIC_PATHS: readonly string[] = ['/', '/api/auth/login', '/invitatie', '/api/invitatie/accepta', '/confidentialitate'];
 
-export const HOME_AFTER_LOGIN = '/avizier';
+export const HOME_AFTER_LOGIN = '/bun-venit';
 export const DEVELOPER_HOME = '/admin/developer';
 
 /** În modul doar citire sunt permise numai cereri de citire și ieșirea din cont. */

@@ -23,11 +23,14 @@
     "db:push:staging": "node scripts/db-push.mjs staging",
     "db:push:production": "node scripts/db-push.mjs production",
     "db:preview:staging": "node scripts/db-push.mjs staging --dry-run",
-    "db:preview:production": "node scripts/db-push.mjs production --dry-run"
+    "db:preview:production": "node scripts/db-push.mjs production --dry-run",
+    "keys:generate": "node scripts/generate-keys.mjs"
   },
   "dependencies": {
     "@astrojs/cloudflare": "14.4.9",
     "@lucide/astro": "1.84.0",
+    "@simplewebauthn/browser": "14.0.0",
+    "@simplewebauthn/server": "14.1.0",
     "@supabase/ssr": "0.12.7",
     "@supabase/supabase-js": "2.119.2",
     "astro": "7.4.13",

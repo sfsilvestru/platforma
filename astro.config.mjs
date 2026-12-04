@@ -35,6 +35,12 @@ export default defineConfig({
       DEVELOPER_USERNAME: envField.string({ context: 'server', access: 'secret', optional: true }),
       DEVELOPER_PASSWORD: envField.string({ context: 'server', access: 'secret', optional: true }),
       DEVELOPER_BYPASS_LOGIN_GUARD: envField.boolean({ context: 'server', access: 'secret', default: false }),
+      // Notificări push (Web Push): cheile se generează cu `npm run keys:generate`.
+      VAPID_PUBLIC_KEY: envField.string({ context: 'server', access: 'secret', optional: true }),
+      VAPID_PRIVATE_KEY: envField.string({ context: 'server', access: 'secret', optional: true }),
+      VAPID_SUBJECT: envField.string({ context: 'server', access: 'secret', optional: true }),
+      // Semnătura cookie-urilor de blocare a aplicației instalate.
+      APP_LOCK_KEY: envField.string({ context: 'server', access: 'secret', optional: true }),
     },
   },
   // Nu se randează Markdown cu cod; Shiki ar necesita stiluri inline incompatibile cu CSP.

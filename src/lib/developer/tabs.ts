@@ -5,6 +5,7 @@ export const DEVELOPER_TABS = [
   { id: 'integrari', label: 'Integrări' },
   { id: 'corespondenta', label: 'Corespondență' },
   { id: 'date', label: 'Date personale' },
+  { id: 'continut', label: 'Aspect și conținut' },
   { id: 'ghiduri', label: 'Ghiduri' },
 ] as const;
 

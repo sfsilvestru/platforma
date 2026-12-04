@@ -2,10 +2,14 @@ import type { APIContext } from 'astro';
 import { defineMiddleware } from 'astro:middleware';
 import {
   APP_CONFIG_ENCRYPTION_KEY,
+  APP_LOCK_KEY,
   DEVELOPER_BYPASS_LOGIN_GUARD,
   DEVELOPER_PASSWORD,
   DEVELOPER_USERNAME,
   PERSONAL_DATA_ENCRYPTION_KEY,
+  VAPID_PRIVATE_KEY,
+  VAPID_PUBLIC_KEY,
+  VAPID_SUBJECT,
 } from 'astro:env/server';
 import { createSupabaseAdminClient, createSupabaseServerClient } from './lib/supabase/server';
 import { createSupabaseAuthProvider } from './lib/auth/supabase-provider';
@@ -24,6 +28,19 @@ import {
   sectionFor,
 } from './lib/permissions/routes';
 import type { Profile } from './lib/permissions/profile';
+import {
+  createAppLock,
+  isLockExemptPath,
+  LOCK_COOKIE,
+  LOCK_COOKIE_OPTIONS,
+  safeReturnPath,
+  UNLOCK_COOKIE,
+  UNLOCK_TTL_SECONDS,
+  type AppLock,
+} from './lib/auth/app-lock';
+import { createPushService } from './lib/push/service';
+import { vapidFromEnv } from './lib/push/webpush';
+import { jsonResponse } from './lib/http';
 
 const SECURITY_HEADERS: Record<string, string> = {
   'X-Content-Type-Options': 'nosniff',
@@ -45,6 +62,14 @@ function personalDataCipher(): PersonalDataCipher | null {
   return cachedCipher.cipher;
 }
 
+let cachedLock: { key: string; lock: AppLock | null } | undefined;
+
+function appLock(): AppLock | null {
+  if (!APP_LOCK_KEY) return null;
+  if (cachedLock?.key !== APP_LOCK_KEY) cachedLock = { key: APP_LOCK_KEY, lock: createAppLock(APP_LOCK_KEY) };
+  return cachedLock.lock;
+}
+
 export const onRequest = defineMiddleware(async (context, next) => {
   const pendingHeaders = new Headers();
   const supabase = createSupabaseServerClient(context, pendingHeaders);
@@ -56,6 +81,12 @@ export const onRequest = defineMiddleware(async (context, next) => {
   context.locals.profile = null;
   context.locals.functions = new Set();
   context.locals.readOnly = false;
+  context.locals.appLock = appLock();
+  context.locals.appLockMode = null;
+  const vapid = vapidFromEnv(VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT);
+  context.locals.push = vapid && context.locals.personalData
+    ? createPushService(supabase, context.locals.personalData, vapid)
+    : null;
 
   try {
     if (await auth.getSessionAuthUserId()) {
@@ -110,6 +141,9 @@ async function guard(context: APIContext, next: () => Promise<Response>): Promis
 
   if (path === '/') return context.redirect(readOnly ? DEVELOPER_HOME : HOME_AFTER_LOGIN, 303);
 
+  const locked = await enforceAppLock(context, path, isApi);
+  if (locked) return locked;
+
   const section = sectionFor(path);
   if (section && !canAccessSection(section, functions)) {
     if (section.hidden || isApi) return new Response(null, { status: 404 });
@@ -117,4 +151,25 @@ async function guard(context: APIContext, next: () => Promise<Response>): Promis
   }
 
   return next();
+}
+
+/** Dispozitivele cu blocare aleasă cer deblocarea (sau autentificarea, fără blocare de ecran) după inactivitate. */
+async function enforceAppLock(context: APIContext, path: string, isApi: boolean): Promise<Response | null> {
+  const { appLock, profile, readOnly } = context.locals;
+  if (!appLock || !profile || readOnly) return null;
+  const mode = await appLock.readLock(context.cookies.get(LOCK_COOKIE)?.value, profile.id);
+  context.locals.appLockMode = mode ?? 'nesetat';
+  if (!mode || isLockExemptPath(path)) return null;
+
+  if (await appLock.isUnlocked(context.cookies.get(UNLOCK_COOKIE)?.value)) {
+    context.cookies.set(UNLOCK_COOKIE, await appLock.unlockValue(), { ...LOCK_COOKIE_OPTIONS, maxAge: UNLOCK_TTL_SECONDS });
+    return null;
+  }
+  if (mode === 'login') {
+    await context.locals.auth.signOut().catch(() => undefined);
+    return isApi ? new Response(null, { status: 401 }) : context.redirect('/', 303);
+  }
+  if (isApi) return jsonResponse({ error: 'Aplicația este blocată.', blocat: true }, 423);
+  const back = safeReturnPath(`${context.url.pathname}${context.url.search}`);
+  return context.redirect(`/deblocare?inapoi=${encodeURIComponent(back)}`, 303);
 }

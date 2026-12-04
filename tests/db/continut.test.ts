@@ -1,0 +1,34 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import type { PGlite } from '@electric-sql/pglite';
+import { asUser, createTestDatabase, createUser } from './harness';
+
+let db: PGlite;
+let developer: string;
+let parishioner: string;
+
+beforeEach(async () => {
+  db = await createTestDatabase();
+  developer = await createUser(db, 'Dezvoltator Conținut');
+  parishioner = await createUser(db, 'Enoriaș Conținut');
+  await db.query('update public.profiles set is_developer = true where id = $1', [developer]);
+});
+
+const as = async (actor: string | null, sql: string, params: unknown[] = []) =>
+  (await asUser(db, actor, (tx) => tx.query(sql, params))).rows;
+
+describe('conținut editabil', () => {
+  it('doar developerul salvează, orice utilizator autentificat citește', async () => {
+    await as(developer, 'select public.set_app_content($1, $2)', ['rugaciuni.inainte_spovedanie', '# Rugăciune\nText']);
+    await expect(as(parishioner, 'select public.set_app_content($1, $2)', ['rugaciuni.inainte_spovedanie', 'x']))
+      .rejects.toThrow(/Neautorizat/);
+    await expect(as(developer, 'select public.set_app_content($1, $2)', ['necunoscut.cheie', 'x']))
+      .rejects.toThrow(/inexistent/);
+
+    expect(await as(parishioner, 'select key, body from public.app_content_get($1)', [['rugaciuni.inainte_spovedanie', 'rugaciuni.dupa_spovedanie']]))
+      .toEqual([
+        { key: 'rugaciuni.dupa_spovedanie', body: '' },
+        { key: 'rugaciuni.inainte_spovedanie', body: '# Rugăciune\nText' },
+      ]);
+    await expect(as(null, 'select * from public.app_content_get($1)', [['rugaciuni.dupa_spovedanie']])).rejects.toThrow();
+  });
+});

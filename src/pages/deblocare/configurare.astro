@@ -1,0 +1,140 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import ChurchLogo from '../../components/ChurchLogo.astro';
+import { safeReturnPath } from '../../lib/auth/app-lock';
+
+const back = safeReturnPath(Astro.url.searchParams.get('inapoi'));
+if (!Astro.locals.appLock || Astro.locals.appLockMode !== 'nesetat') return Astro.redirect(back, 303);
+---
+
+<BaseLayout title="Protejarea aplicației">
+  <main id="continut" class="lock-page">
+    <article class="card lock-card" data-setup data-back={back}>
+      <ChurchLogo size="md" />
+      <h1 class="serif">Protejarea aplicației</h1>
+      <p class="muted" data-checking>Se verifică metoda de deblocare a telefonului…</p>
+
+      <section class="choice" data-choice="cheie" hidden>
+        <p>
+          Aplicația rămâne autentificată, dar la fiecare deschidere vă va cere amprenta, fața sau codul telefonului,
+          la fel ca la deblocarea ecranului.
+        </p>
+        <button type="button" class="btn btn-primary" data-register>Activează deblocarea</button>
+      </section>
+
+      <section class="choice" data-choice="login" hidden>
+        <p>
+          Telefonul nu are o metodă de blocare a ecranului (cod, model, amprentă sau față). Pentru siguranța datelor,
+          aplicația vă va cere autentificarea la fiecare deschidere.
+        </p>
+        <p class="muted">Dacă activați ulterior blocarea ecranului, ieșiți din cont și autentificați-vă din nou.</p>
+      </section>
+
+      <button type="button" class="btn" data-login-mode hidden>Cere autentificarea la fiecare deschidere</button>
+      <p class="status" role="status" data-setup-status></p>
+    </article>
+  </main>
+</BaseLayout>
+
+<style>
+  .lock-page {
+    min-height: 80vh;
+    display: grid;
+    place-items: center;
+    padding: 1.5rem;
+  }
+
+  .lock-card {
+    width: min(100%, 30rem);
+    padding: 2rem 1.5rem;
+    display: grid;
+    justify-items: center;
+    gap: 1rem;
+    text-align: center;
+    border-top: 3px solid var(--liturgic);
+  }
+
+  h1 {
+    margin: 0;
+    font-size: 1.5rem;
+  }
+
+  p {
+    margin: 0;
+    line-height: 1.6;
+  }
+
+  .choice {
+    display: grid;
+    justify-items: center;
+    gap: 0.9rem;
+  }
+
+  .status {
+    color: var(--danger);
+  }
+
+  .status:empty {
+    display: none;
+  }
+</style>
+
+<script>
+  import { startRegistration } from '@simplewebauthn/browser';
+  import { postJson } from '../../lib/client/post-json';
+
+  const card = document.querySelector<HTMLElement>('[data-setup]');
+  const back = card?.dataset.back ?? '/bun-venit';
+  const status = document.querySelector<HTMLElement>('[data-setup-status]');
+  const register = document.querySelector<HTMLButtonElement>('[data-register]');
+  const loginMode = document.querySelector<HTMLButtonElement>('[data-login-mode]');
+
+  function show(choice: 'cheie' | 'login') {
+    document.querySelector<HTMLElement>('[data-checking]')?.setAttribute('hidden', '');
+    for (const block of document.querySelectorAll<HTMLElement>('[data-choice]')) block.hidden = block.dataset.choice !== choice;
+    if (loginMode) {
+      loginMode.hidden = false;
+      loginMode.textContent = choice === 'login' ? 'Am înțeles' : 'Cere autentificarea la fiecare deschidere';
+    }
+  }
+
+  async function platformUnlockAvailable(): Promise<boolean> {
+    if (!window.PublicKeyCredential?.isUserVerifyingPlatformAuthenticatorAvailable) return false;
+    return PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable().catch(() => false);
+  }
+
+  register?.addEventListener('click', async () => {
+    if (!status) return;
+    register.disabled = true;
+    status.textContent = '';
+    try {
+      const options = await postJson('/api/deblocare/optiuni', { scop: 'inregistrare' });
+      if (!options.ok) {
+        status.textContent = options.error;
+        return;
+      }
+      const raspuns = await startRegistration({ optionsJSON: options.data as never });
+      const result = await postJson('/api/deblocare/inregistrare', { mod: 'cheie', raspuns });
+      if (result.ok) {
+        location.replace(back);
+        return;
+      }
+      status.textContent = result.error;
+    } catch {
+      status.textContent = 'Activarea a fost anulată. Puteți reîncerca.';
+    } finally {
+      register.disabled = false;
+    }
+  });
+
+  loginMode?.addEventListener('click', async () => {
+    if (!status) return;
+    loginMode.disabled = true;
+    const result = await postJson('/api/deblocare/inregistrare', { mod: 'login' });
+    if (result.ok) location.replace(back);
+    else status.textContent = result.error;
+    loginMode.disabled = false;
+  });
+
+  void platformUnlockAvailable().then((available) => show(available ? 'cheie' : 'login'));
+</script>

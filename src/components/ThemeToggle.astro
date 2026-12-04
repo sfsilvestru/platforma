@@ -65,6 +65,7 @@
 
   function render() {
     const isDark = root.dataset.theme !== 'light';
+    document.querySelector('meta[data-theme-color]')?.setAttribute('content', isDark ? '#140e0b' : '#f7f1e1');
     for (const button of document.querySelectorAll<HTMLButtonElement>('[data-theme-toggle]')) {
       const text = isDark ? 'Tema deschisă' : 'Tema închisă';
       button.setAttribute('aria-label', `Comută la ${text.toLowerCase()}`);

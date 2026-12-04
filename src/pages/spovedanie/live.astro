@@ -2,6 +2,8 @@
 import BaseLayout from '../../layouts/BaseLayout.astro';
 import { Activity, Bell } from '@lucide/astro';
 import { revealRows } from '../../lib/personal-data/cipher';
+import { renderBook } from '../../lib/ui/book-markdown';
+import '../../styles/book.css';
 
 interface PriestOption {
   priest_key: string;
@@ -197,24 +199,46 @@ const NOTICES: Record<string, { text: string; error?: boolean }> = {
   eroare: { text: 'Operația nu a putut fi efectuată. Încercați din nou.', error: true },
 };
 const notice = NOTICES[Astro.url.searchParams.get('stare') ?? ''];
+
+// Actualizarea live cere doar programul; paginile de rugăciuni se încarcă o singură dată.
+const PRAYERS = [
+  { key: 'rugaciuni.inainte_spovedanie', anchor: 'rugaciuni-inainte', short: 'Înainte', title: 'Rugăciuni înainte de Sfânta Spovedanie' },
+  { key: 'rugaciuni.dupa_spovedanie', anchor: 'rugaciuni-dupa', short: 'După', title: 'Rugăciuni după Sfânta Spovedanie' },
+] as const;
+const prayersResult = selected && !manager && !Astro.url.searchParams.has('actualizare')
+  ? await supabase.rpc('app_content_get', { p_keys: PRAYERS.map((prayer) => prayer.key) })
+  : { data: [], error: null };
+if (prayersResult.error) console.error('Rugăciunile nu au putut fi încărcate', { code: prayersResult.error.code });
+const prayerBodies = new Map(((prayersResult.data ?? []) as { key: string; body: string }[]).map((row) => [row.key, row.body]));
+const prayerSections = PRAYERS
+  .map((prayer) => ({ ...prayer, pages: renderBook(prayerBodies.get(prayer.key) ?? '') }))
+  .filter((section) => section.pages.length > 0);
 ---
 
 <BaseLayout title="Spovedanie Live">
   <header class="live-header">
     <h1>
-      <span class="live-pulse" aria-hidden="true" data-live-pulse><Activity size={22} stroke-width={2.2} /></span>
-      Spovedanie Live
+      <span class="live-pulse" aria-hidden="true" data-live-pulse><Activity size={16} stroke-width={2.4} /></span>
+      <span class="live-title">Spovedanie Live</span>
     </h1>
-    <a class="btn" href={exitHref}>Ieșire</a>
+    {prayerSections.length > 0 && (
+      <nav class="live-tabs" aria-label="Pagini">
+        <a href="#continut" data-pager-tab="live" aria-current="page">Live</a>
+        {prayerSections.map((section) => <a href={`#${section.anchor}`} data-pager-tab={section.anchor}>{section.short}</a>)}
+      </nav>
+    )}
+    <a class="btn live-exit" href={exitHref}>Ieșire</a>
   </header>
 
+  <div class:list={['live-pager', { paged: prayerSections.length > 0 }]} data-live-pager>
+  <div class="live-page" data-pager-page="live">
   <main
     id="continut"
     class:list={['live-main', { split: !manager && Boolean(myCard) }]}
     data-live-session
     data-mode={manager ? 'preot' : 'enorias'}
     data-has-booking={myCard ? 'true' : 'false'}
-    data-refresh-url={selected ? `/spovedanie/live?preot=${selected.priest_key}` : ''}
+    data-refresh-url={selected ? `/spovedanie/live?preot=${selected.priest_key}&actualizare=1` : ''}
   >
     <div class="live-top">
     {selected && <p class="live-meta">{selected.display_name} · {dayName(today)} <span class="live-state" data-live-state></span></p>}
@@ -241,18 +265,26 @@ const notice = NOTICES[Astro.url.searchParams.get('stare') ?? ''];
             )}
           </div>
         )}
-        <h2 id="my-card-title">Programarea dumneavoastră · {myCard.interval}</h2>
+        <div class="my-head">
+          <h2 id="my-card-title">Programarea dumneavoastră</h2>
+          <span class="my-interval">{myCard.interval}</span>
+        </div>
         {myCard.replaced ? (
           <p class="my-progress">Locul dumneavoastră a fost preluat de altă persoană.</p>
         ) : myCard.status ? (
           <p class="my-progress">{myCard.status === 'prezent' ? 'Ați fost bifat prezent.' : 'Ați fost consemnat absent.'}</p>
         ) : (
-          <p class="my-progress">
-            {myCard.pending === 0
-              ? (myCard.started ? 'Urmează rândul dumneavoastră.' : 'Sunteți primul la rând în această sesiune.')
-              : `Înaintea dumneavoastră: ${myCard.pending} ${myCard.pending === 1 ? 'persoană' : 'persoane'}.`}
-            <span class="my-estimate">Estimare: ≈ {myCard.estimate}</span>
-          </p>
+          <div class="my-stats">
+            <p class="my-stat">
+              <span>{myCard.pending === 0 ? 'Rândul' : 'Înaintea dumneavoastră'}</span>
+              <strong>
+                {myCard.pending === 0
+                  ? (myCard.started ? 'Urmează rândul dumneavoastră' : 'Sunteți primul la rând')
+                  : `${myCard.pending} ${myCard.pending === 1 ? 'persoană' : 'persoane'}`}
+              </strong>
+            </p>
+            <p class="my-stat"><span>Estimare</span><strong>≈ {myCard.estimate}</strong></p>
+          </div>
         )}
         {myCard.notice && <p class="my-notice">Ați anunțat: {myCard.notice}</p>}
         {myCard.canNotify && (
@@ -293,23 +325,10 @@ const notice = NOTICES[Astro.url.searchParams.get('stare') ?? ''];
     </div>
 
     {publicSessions.length > 0 && (
-      <section class="live-schedule" aria-labelledby="live-schedule-title">
-        <header class="live-schedule-head">
-          <h2 id="live-schedule-title">Programul zilei</h2>
-          <div class="live-jumps">
-            {myCard && <button class="jump jump-mine" type="button" data-jump="mine">Programarea mea</button>}
-            <button class="jump jump-current" type="button" data-jump="current">În curs</button>
-          </div>
-        </header>
+      <section class="live-schedule" aria-label="Programul zilei">
         <div class="live-schedule-scroll" data-schedule-scroll>
           {publicSessions.map((session) => (
             <section class="live-session" aria-label={`Sesiunea ${time(session.starts_at)}–${time(session.ends_at)}`}>
-              <h3>
-                <span>Sesiunea {time(session.starts_at)}–{time(session.ends_at)}</span>
-                <small id={`progres-${session.id}`} data-live-patch data-fp={fingerprint(session.seats.map((seat) => [seat.occupied, seat.done]))}>
-                  {session.seats.filter((seat) => seat.done).length}/{session.seats.filter((seat) => seat.occupied).length} bifate
-                </small>
-              </h3>
               <ol class="seat-list">
                 {session.seats.map((seat) => (
                   <li
@@ -452,27 +471,43 @@ const notice = NOTICES[Astro.url.searchParams.get('stare') ?? ''];
       </datalist>
     )}
   </main>
+  </div>
+  {prayerSections.flatMap((section) => section.pages.map((page, index) => (
+    <article
+      class="book-page"
+      id={index === 0 ? section.anchor : undefined}
+      data-pager-page={section.anchor}
+      aria-label={`${section.title}, pagina ${index + 1} din ${section.pages.length}`}
+    >
+      <div class="book-sheet">
+        <header class="book-running">{section.title}</header>
+        <div class="book-text" set:html={page} />
+        <footer class="book-folio">{index + 1} / {section.pages.length}</footer>
+      </div>
+    </article>
+  )))}
+  </div>
 </BaseLayout>
 
 <style>
-  .live-header { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.6rem max(1rem, env(safe-area-inset-left)); border-bottom: 1px solid var(--border); background: var(--surface); }
-  .live-header h1 { margin: 0; display: flex; align-items: center; gap: 0.55rem; font-size: 1.3rem; }
-  .live-pulse { position: relative; display: inline-grid; place-items: center; width: 2.1rem; height: 2.1rem; border-radius: 50%; background: color-mix(in srgb, var(--success) 18%, var(--surface)); color: var(--success); }
+  .live-header { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 0.5rem; padding: max(0.3rem, env(safe-area-inset-top)) max(0.75rem, env(safe-area-inset-right)) 0.3rem max(0.75rem, env(safe-area-inset-left)); border-bottom: 1px solid var(--border); background: var(--surface); }
+  .live-header h1 { margin: 0; display: flex; align-items: center; gap: 0.4rem; font-size: 1rem; white-space: nowrap; }
+  .live-pulse { position: relative; flex: none; display: inline-grid; place-items: center; width: 1.6rem; height: 1.6rem; border-radius: 50%; background: color-mix(in srgb, var(--success) 18%, var(--surface)); color: var(--success); }
   .live-pulse::after { content: ''; position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--success); animation: live-pulse 1.8s ease-out infinite; }
   .live-pulse.offline { background: var(--surface-2); color: var(--text-muted); }
   .live-pulse.offline::after { display: none; }
   @keyframes live-pulse { from { transform: scale(0.9); opacity: 0.9; } to { transform: scale(1.6); opacity: 0; } }
   @media (prefers-reduced-motion: reduce) { .live-pulse::after { animation: none; opacity: 0.5; } }
+  .live-tabs { display: flex; gap: 0.15rem; margin-inline: auto; padding: 0.15rem; border-radius: 999px; background: var(--surface-2); }
+  .live-tabs a { min-height: 2rem; padding: 0.2rem 0.65rem; display: inline-flex; align-items: center; border-radius: 999px; color: var(--text-muted); font-size: 0.82rem; font-weight: 650; text-decoration: none; touch-action: manipulation; }
+  .live-tabs a[aria-current='page'] { background: var(--accent); color: var(--accent-contrast); }
+  .live-exit { flex: none; margin-left: auto; min-height: 2.2rem; padding: 0.2rem 0.75rem; font-size: 0.88rem; }
+  .live-tabs + .live-exit { margin-left: 0; }
+  .live-pager, .live-page { display: contents; }
   .live-main { width: min(100% - 1.5rem, 46rem); margin: 0 auto; padding: 0.75rem 0 40vh; display: grid; gap: 1rem; }
   .live-top { display: grid; gap: 1rem; }
   .live-schedule { display: grid; gap: 0.5rem; }
-  .live-schedule-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; }
-  .live-schedule-head h2 { margin: 0; font-size: 1.1rem; }
-  .live-jumps { display: flex; gap: 0.35rem; }
-  .jump { min-height: 2.5rem; padding: 0.3rem 0.8rem; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-2); color: var(--text); font: inherit; font-size: 0.85rem; font-weight: 650; cursor: pointer; touch-action: manipulation; }
-  .jump-mine { border-color: var(--accent); color: var(--accent-strong); }
-  .jump-current { border-color: var(--success); color: var(--success); }
-  .live-schedule-scroll { display: grid; gap: 1rem; }
+  .live-schedule-scroll { display: grid; gap: 0.6rem; }
   .live-meta { margin: 0; color: var(--text-muted); font-size: 0.95rem; }
   .live-state { font-size: 0.8rem; }
   .live-empty { padding: 2rem 0; color: var(--text-muted); font-size: 1.1rem; text-align: center; }
@@ -525,53 +560,75 @@ const notice = NOTICES[Astro.url.searchParams.get('stare') ?? ''];
   .notice-sosire .notice-dot { background: var(--success); box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 25%, transparent); }
   .live-error { flex-basis: 100%; margin: 0; color: var(--danger); font-size: 0.85rem; }
   .my-card { display: grid; gap: 0.6rem; padding: 1rem; border: 2px solid var(--accent); border-radius: 0.7rem; background: var(--surface); scroll-margin-top: 5rem; }
-  .my-card h2 { margin: 0; font-size: 1.15rem; }
-  .my-progress { margin: 0; display: grid; gap: 0.15rem; font-size: 1.1rem; font-weight: 650; }
-  .my-estimate { color: var(--text-muted); font-size: 0.95rem; font-weight: 500; }
-  .my-notice, .my-hint { margin: 0; color: var(--text-muted); font-size: 0.88rem; }
-  .my-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
-  .my-actions form { margin: 0; }
-  .delay-form { display: flex; gap: 0.35rem; }
-  .delay-form .input { width: auto; }
-  .my-hint { flex-basis: 100%; }
+  .my-head { display: flex; align-items: baseline; justify-content: space-between; gap: 0.25rem 0.75rem; flex-wrap: wrap; }
+  .my-card h2 { margin: 0; color: var(--text-muted); font-family: system-ui, sans-serif; font-size: 0.8rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
+  .my-interval { font-size: 1.35rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .my-progress { margin: 0; font-size: 1.05rem; font-weight: 650; }
+  .my-stats { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 0.4rem; }
+  .my-stat { margin: 0; min-width: 0; display: grid; gap: 0.05rem; padding: 0.4rem 0.6rem; border-radius: 0.5rem; background: var(--surface-2); }
+  .my-stat span { color: var(--text-muted); font-size: 0.75rem; }
+  .my-stat strong { font-size: 1.05rem; line-height: 1.2; font-variant-numeric: tabular-nums; }
+  .my-notice, .my-hint { margin: 0; color: var(--text-muted); font-size: 0.85rem; }
+  .my-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.4rem; }
+  .my-actions form { margin: 0; min-width: 0; }
+  .my-actions .btn { width: 100%; min-height: 2.6rem; padding-inline: 0.5rem; }
+  .delay-form { order: 2; grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0.4rem; }
+  .delay-form .input { width: 100%; min-height: 2.6rem; }
+  .my-hint { order: 3; grid-column: 1 / -1; }
   .call-banner { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 0.5rem 0.75rem; padding: 0.8rem; border-radius: 0.55rem; background: var(--accent); color: var(--accent-contrast); }
   .call-banner p { margin: 0; font-size: 1.05rem; }
   .call-banner form { grid-column: 1 / -1; margin: 0; }
   .call-banner .btn { width: 100%; background: var(--accent-contrast); border-color: var(--accent-contrast); color: var(--accent); }
-  /* Enoriașul cu programare: jumătatea de sus (antet inclus) pentru programarea proprie, jumătatea de jos pentru program. */
-  @media (min-height: 540px) {
-    :global(body:has(.live-main.split)) { height: 100vh; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
-    :global(body:has(.live-main.split) .site-footer) { display: none; }
-    :global(body:has(.live-main.split) .live-header) { flex: none; }
-    .live-main.split {
-      flex: 1 1 auto;
-      min-height: 0;
-      width: min(100% - 1rem, 46rem);
-      padding: 0.5rem 0 max(0.5rem, env(safe-area-inset-bottom));
-      grid-template-rows: minmax(0, 1fr) calc(50vh - 0.5rem - env(safe-area-inset-bottom, 0px));
-      grid-template-rows: minmax(0, 1fr) calc(50dvh - 0.5rem - env(safe-area-inset-bottom, 0px));
-      gap: 0.5rem;
-      overflow: hidden;
-    }
-    .split .live-top { min-height: 0; display: flex; flex-direction: column; gap: 0.45rem; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
-    .split .live-top > * { flex: none; }
-    .split .live-top .my-card { flex: 1 0 auto; }
-    .split .live-meta { font-size: 0.85rem; }
-    .split .my-card { gap: 0.45rem; padding: 0.75rem; }
-    .split .my-card h2 { font-size: 1.05rem; }
-    .split .live-schedule { min-height: 0; grid-template-rows: auto minmax(0, 1fr); gap: 0; border: 2px solid var(--border); border-radius: 0.7rem; background: var(--surface); overflow: hidden; }
-    .split .live-schedule-head { padding: 0.45rem 0.6rem; border-bottom: 1px solid var(--border); background: var(--surface-2); }
-    .split .live-schedule-head h2 { font-size: 1rem; }
-    .split .live-schedule-scroll { min-height: 0; align-content: start; gap: 0.6rem; padding: 0 0.6rem 0.6rem; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; scroll-padding-block: 2.5rem 0.6rem; }
-    .split .live-session { gap: 0.4rem; }
-    .split .live-session h3 { position: sticky; top: 0; z-index: 1; margin: 0; padding: 0.45rem 0 0.3rem; background: var(--surface); font-size: 0.95rem; }
-    .split .seat-list { gap: 0.4rem; }
-    .split .public-seat { padding: 0.5rem 0.7rem; }
-    .split .seat-time { font-size: 1.05rem; }
+  /* Ecran fix (fără derularea paginii): pager orizontal Live → rugăciuni și/sau jumătățile programare/program. */
+  :global(body:has(.live-main.split)), :global(body:has(.live-pager.paged)) { height: 100vh; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
+  :global(body:has(.live-main.split) .site-footer), :global(body:has(.live-pager.paged) .site-footer) { display: none; }
+  :global(body:has(.live-main.split) .live-header), :global(body:has(.live-pager.paged) .live-header) { flex: none; }
+  .live-pager.paged { position: relative; flex: 1 1 auto; min-height: 0; display: flex; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  .live-pager.paged::-webkit-scrollbar { display: none; }
+  .paged > .live-page { display: block; flex: 0 0 100%; min-width: 0; height: 100%; overflow-y: auto; overscroll-behavior-y: contain; scroll-snap-align: start; scroll-snap-stop: always; }
+  .live-main.split {
+    flex: 1 1 auto;
+    min-height: 0;
+    width: min(100% - 1rem, 46rem);
+    padding: 0.5rem 0 max(0.5rem, env(safe-area-inset-bottom));
+    grid-template-rows: minmax(0, 1fr) calc(50vh - 0.5rem - env(safe-area-inset-bottom, 0px));
+    grid-template-rows: minmax(0, 1fr) calc(50dvh - 0.5rem - env(safe-area-inset-bottom, 0px));
+    gap: 0.5rem;
+    overflow: hidden;
+  }
+  .paged .live-main.split { height: 100%; }
+  .split .live-top { container: live-top / size; min-height: 0; display: flex; flex-direction: column; gap: 0.4rem; overflow-y: auto; overscroll-behavior: contain; }
+  .split .live-top > * { flex: none; }
+  .split .live-top .my-card { flex: 1 0 auto; align-content: start; gap: 0.5rem; padding: 0.7rem; }
+  .split .live-meta { overflow: hidden; font-size: 0.8rem; text-overflow: ellipsis; white-space: nowrap; }
+  .split .live-schedule { min-height: 0; display: block; border: 2px solid var(--border); border-radius: 0.7rem; background: var(--surface); overflow: hidden; }
+  .split .live-schedule-scroll { container: live-schedule / inline-size; height: 100%; align-content: start; gap: 0.3rem; padding: 0.4rem; overflow-y: auto; overscroll-behavior: contain; }
+  .split .live-session { gap: 0.3rem; }
+  .split .live-session + .live-session { padding-top: 0.3rem; border-top: 1px dashed var(--border); }
+  .split .seat-list { gap: 0.3rem; }
+  .split .public-seat { gap: 0.4rem; padding: 0.35rem 0.6rem; border-width: 1px; border-left-width: 0.35rem; border-radius: 0.45rem; scroll-margin: 0.4rem; }
+  .split .public-seat .seat-time { font-size: 1rem; }
+  .split .public-seat .seat-state { font-size: 0.85rem; }
+  /* Cu puțină înălțime, cardul se compactează în loc să fie tăiat. */
+  @container live-top (max-height: 300px) {
+    .live-meta { display: none; }
+    .my-card { gap: 0.35rem; padding: 0.5rem 0.6rem; }
+    .my-interval { font-size: 1.15rem; }
+    .my-stat { padding: 0.25rem 0.5rem; }
+    .my-stat strong { font-size: 0.95rem; }
+    .my-actions .btn, .delay-form .input { min-height: 2.3rem; font-size: 0.88rem; }
+    .my-hint { display: none; }
+  }
+  @container live-schedule (min-width: 34rem) {
+    .seat-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  /* Telefon în landscape sau ecran scund: chenarele stau unul lângă altul. */
+  @media (orientation: landscape) and (max-height: 600px) {
+    .live-main.split { width: min(100% - 1rem, 70rem); grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
   }
   @media (max-width: 480px) {
     .public-seat .seat-state { font-size: 0.85rem; }
-    .split .my-actions .btn { min-height: 2.75rem; }
+    .live-header:has(.live-tabs) .live-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   }
   @media (min-width: 720px) {
     .live-header { padding-inline: max(1.5rem, calc((100% - 46rem) / 2)); }
@@ -658,17 +715,46 @@ const notice = NOTICES[Astro.url.searchParams.get('stare') ?? ''];
     }));
   }
 
-  main?.addEventListener('click', (event) => {
-    const jump = event.target instanceof Element ? event.target.closest<HTMLButtonElement>('[data-jump]') : null;
-    if (!jump) return;
-    centerSeat(jump.dataset.jump === 'mine' ? mySeat() : highlightCurrent(), true);
-  });
+  const pager = document.querySelector<HTMLElement>('.live-pager.paged');
+  const pagerTabs = [...document.querySelectorAll<HTMLAnchorElement>('[data-pager-tab]')];
+  const smoothScroll = (): ScrollBehavior => (window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
+
+  function showPage(name: string, behavior: ScrollBehavior = smoothScroll()) {
+    const page = pager?.querySelector<HTMLElement>(`[data-pager-page="${name}"]`);
+    if (pager && page) pager.scrollTo({ left: page.offsetLeft, behavior });
+  }
+
+  function syncPagerTabs() {
+    if (!pager) return;
+    const index = Math.round(pager.scrollLeft / Math.max(1, pager.clientWidth));
+    const current = (pager.children[index] as HTMLElement | undefined)?.dataset.pagerPage ?? 'live';
+    for (const tab of pagerTabs) {
+      if (tab.dataset.pagerTab === current) tab.setAttribute('aria-current', 'page');
+      else tab.removeAttribute('aria-current');
+    }
+  }
+
+  for (const tab of pagerTabs) {
+    tab.addEventListener('click', (event) => {
+      event.preventDefault();
+      showPage(tab.dataset.pagerTab ?? 'live');
+    });
+  }
+  let pagerFrame = 0;
+  pager?.addEventListener('scroll', () => {
+    if (pagerFrame) return;
+    pagerFrame = requestAnimationFrame(() => {
+      pagerFrame = 0;
+      syncPagerTabs();
+    });
+  }, { passive: true });
 
   function announceCall() {
     const callAt = main?.querySelector<HTMLElement>('#programarea-mea')?.dataset.callAt ?? '';
     if (callAt && callAt !== knownCall) {
       navigator.vibrate?.([300, 150, 300, 150, 300]);
       document.title = `🔔 ${baseTitle}`;
+      showPage('live', 'auto');
       main?.querySelector('#programarea-mea')?.scrollIntoView({ block: 'start' });
     }
     if (!callAt) document.title = baseTitle;
@@ -676,9 +762,7 @@ const notice = NOTICES[Astro.url.searchParams.get('stare') ?? ''];
   }
 
   function isBusy(element: Element): boolean {
-    const focused = document.activeElement;
-    const editing = Boolean(focused && element.contains(focused) && !focused.matches('[data-jump]'));
-    return editing || Boolean(element.querySelector('details[open]'));
+    return element.contains(document.activeElement) || Boolean(element.querySelector('details[open]'));
   }
 
   function setOnline(online: boolean) {

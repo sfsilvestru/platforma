@@ -1,4 +1,5 @@
 import { renderEmail } from '../email/templates';
+import { deliverPushQuietly } from '../push/service';
 
 export type ConfessionNotificationKind = 'modificare' | 'locuri_noi';
 
@@ -60,9 +61,10 @@ export type NotificationBatchResult =
   | { error: { code?: string } }
   | { sent: number; failed: number; skipped: number; remaining: number };
 
-/** Trimite un lot din coada notificărilor preotului (sesiunea gestionarului); restul rămâne în coadă. */
+/** Trimite un lot din coada notificărilor preotului (sesiunea gestionarului): e-mail și push; restul rămâne în coadă. */
 export async function sendConfessionNotifications(locals: App.Locals, origin: string, priest: string): Promise<NotificationBatchResult> {
-  if (!locals.personalData || !(await locals.email.isConfigured())) return 'neconfigurat';
+  const emailReady = locals.personalData !== null && (await locals.email.isConfigured());
+  if (!emailReady && !locals.push) return 'neconfigurat';
   const { data, error } = await locals.supabase.rpc('claim_confession_notifications', {
     p_priest_key: priest,
     p_limit: NOTIFICATION_BATCH,
@@ -73,7 +75,7 @@ export async function sendConfessionNotifications(locals: App.Locals, origin: st
   let failed = 0;
   let skipped = 0;
   for (const row of (data ?? []) as ClaimedNotification[]) {
-    if (!row.recipient_email) {
+    if (!row.recipient_email || !emailReady || !locals.personalData) {
       skipped += 1;
       continue;
     }
@@ -94,6 +96,7 @@ export async function sendConfessionNotifications(locals: App.Locals, origin: st
       console.error('Notificarea programării nu a putut fi trimisă', { message: sendError instanceof Error ? sendError.message : 'necunoscut' });
     }
   }
+  await deliverPushQuietly(locals);
   const state = await locals.supabase.rpc('confession_edit_state', { p_priest_key: priest });
   const remaining = Number((state.data as { queued_notifications: number }[] | null)?.[0]?.queued_notifications ?? 0);
   return { sent, failed, skipped, remaining };
