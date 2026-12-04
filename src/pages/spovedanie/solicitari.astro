@@ -1,0 +1,138 @@
+---
+import AppLayout from '../../layouts/AppLayout.astro';
+import SectionHeading from '../../components/SectionHeading.astro';
+import { revealRows } from '../../lib/personal-data/cipher';
+
+interface PriestOption {
+  priest_key: string;
+  display_name: string;
+  can_manage: boolean;
+}
+
+interface RequestRow {
+  id: string;
+  profile_id: string;
+  display_name: string | null;
+  last_name: string | null;
+  first_name: string | null;
+  account_id: number;
+  message: string | null;
+  created_at: string;
+  seen_at: string | null;
+  resolved_at: string | null;
+}
+
+const { supabase, personalData, readOnly } = Astro.locals;
+const optionsResult = await supabase.rpc('confession_priest_options');
+const priests = ((optionsResult.data ?? []) as PriestOption[]).filter((priest) => priest.can_manage);
+const selected = priests.find((priest) => priest.priest_key === Astro.url.searchParams.get('preot')) ?? priests[0];
+if (!selected) return Astro.redirect('/spovedanie', 303);
+
+const requestsResult = await supabase.rpc('confession_requests_for', { p_priest_key: selected.priest_key });
+// Deschiderea paginii marchează solicitările ca văzute (după citirea stării, ca să se vadă care erau noi).
+if (!readOnly && !requestsResult.error) await supabase.rpc('mark_confession_requests_seen', { p_priest_key: selected.priest_key });
+
+let rows = (requestsResult.data ?? []) as RequestRow[];
+rows = await revealRows(personalData, rows, 'display_name', 'display_name');
+rows = await revealRows(personalData, rows, 'last_name', 'last_name');
+rows = await revealRows(personalData, rows, 'first_name', 'first_name');
+rows = await revealRows(personalData, rows, 'message', 'confession_request');
+const requests = rows.map((row) => {
+  const fullName = [row.last_name, row.first_name].filter(Boolean).join(' ');
+  const visible = row.display_name ?? `ID ${row.account_id}`;
+  return { ...row, label: fullName && fullName !== visible ? `${visible} (${fullName})` : visible };
+});
+const open = requests.filter((request) => !request.resolved_at);
+const resolved = requests.filter((request) => request.resolved_at);
+const when = new Intl.DateTimeFormat('ro-RO', { timeZone: 'Europe/Bucharest', weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+const catalogHref = (accountId: number) => `/spovedanie/catalog?preot=${selected.priest_key}&ordine=putine#enorias-${accountId}`;
+---
+
+<AppLayout title={`Solicitări enoriași · ${selected.display_name}`}>
+  <section class="requests-page" aria-labelledby="requests-title">
+    <header class="requests-heading">
+      <p class="eyebrow">Solicitări enoriași</p>
+      <SectionHeading id="requests-title" title={selected.display_name} icon="mail" />
+      <div class="requests-links">
+        <a class="btn" href={`/spovedanie?preot=${selected.priest_key}`}>Înapoi la programator</a>
+        <a class="btn" href={`/spovedanie/catalog?preot=${selected.priest_key}&ordine=putine`}>Catalog spovedanii</a>
+      </div>
+    </header>
+
+    {requestsResult.error && <p class="alert alert-error" role="alert">Solicitările nu au putut fi încărcate.</p>}
+    {!requestsResult.error && requests.length === 0 && <p class="empty">Nu există solicitări.</p>}
+
+    {[{ title: 'De rezolvat', items: open }, { title: 'Rezolvate (ultimele 60 de zile)', items: resolved }].map((group) => group.items.length > 0 && (
+      <section class="request-group" aria-label={group.title}>
+        <h2>{group.title} <small>({group.items.length})</small></h2>
+        <ul>
+          {group.items.map((request) => (
+            <li class:list={['request card', { unseen: !request.seen_at, resolved: Boolean(request.resolved_at) }]}>
+              <div class="request-head">
+                <a class="request-person" href={catalogHref(request.account_id)}>{request.label}</a>
+                <span class="request-meta">ID {request.account_id} · {when.format(new Date(request.created_at))}{!request.seen_at && <strong class="new"> · nouă</strong>}</span>
+              </div>
+              <p class="request-message">{request.message}</p>
+              <div class="request-actions">
+                <a class="btn" href={catalogHref(request.account_id)}>Vezi în catalog</a>
+                {!readOnly && (
+                  <button class="btn" type="button" data-resolve={request.id} data-resolved={String(!request.resolved_at)}>
+                    {request.resolved_at ? 'Redeschide' : 'Marchează rezolvată'}
+                  </button>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
+      </section>
+    ))}
+    <p class="alert alert-error" role="alert" data-requests-error hidden></p>
+  </section>
+</AppLayout>
+
+<style>
+  .requests-page { display: grid; gap: 1.25rem; }
+  .requests-heading { display: grid; justify-items: center; gap: 0.5rem; text-align: center; }
+  .requests-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.5rem; }
+  .eyebrow { margin: 0; color: var(--liturgic); font-size: 0.75rem; font-weight: 700; text-transform: uppercase; }
+  .empty { margin: 0; color: var(--text-muted); text-align: center; }
+  .request-group { display: grid; gap: 0.6rem; }
+  .request-group h2 { margin: 0; font-size: 1.1rem; }
+  .request-group h2 small { color: var(--text-muted); font-weight: 500; }
+  .request-group ul { margin: 0; padding: 0; display: grid; gap: 0.6rem; list-style: none; }
+  .request { display: grid; gap: 0.5rem; padding: 0.85rem 1rem; border-left: 4px solid var(--accent); }
+  .request.unseen { border-left-color: var(--danger); }
+  .request.resolved { border-left-color: var(--success); opacity: 0.8; }
+  .request-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.25rem 1rem; }
+  .request-person { font-weight: 700; }
+  .request-meta { color: var(--text-muted); font-size: 0.82rem; }
+  .new { color: var(--danger); }
+  .request-message { margin: 0; overflow-wrap: anywhere; white-space: pre-line; }
+  .request-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+  [data-requests-error][hidden] { display: none; }
+</style>
+
+<script>
+  import { postJson } from '../../lib/client/post-json';
+
+  const error = document.querySelector<HTMLElement>('[data-requests-error]');
+  for (const button of document.querySelectorAll<HTMLButtonElement>('[data-resolve]')) {
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      const result = await postJson('/api/spovedanie/solicitare', {
+        actiune: 'rezolva',
+        cerere: button.dataset.resolve,
+        rezolvat: button.dataset.resolved === 'true',
+      });
+      if (result.ok) {
+        location.reload();
+        return;
+      }
+      button.disabled = false;
+      if (error) {
+        error.textContent = result.error;
+        error.hidden = false;
+      }
+    });
+  }
+</script>

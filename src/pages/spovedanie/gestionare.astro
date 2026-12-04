@@ -22,6 +22,7 @@ import {
   validDate,
   weekdayStart,
   type CalendarRow,
+  withoutEndedSessions,
 } from '../../lib/confession/calendar';
 
 interface PriestOption {
@@ -78,7 +79,9 @@ const [calendarResult, inactiveResult, stateResult, daysResult] = await Promise.
   }),
 ]);
 
-const calendarRows = await revealRows(Astro.locals.personalData, (calendarResult.data ?? []) as CalendarRow[], 'booked_by', 'display_name');
+const calendarRows = withoutEndedSessions(
+  await revealRows(Astro.locals.personalData, (calendarResult.data ?? []) as CalendarRow[], 'booked_by', 'display_name'),
+);
 const inactiveBookings = await revealRows(
   Astro.locals.personalData,
   (inactiveResult.data ?? []) as { booking_id: string; starts_at: string; ends_at: string; booked_by: string | null }[],

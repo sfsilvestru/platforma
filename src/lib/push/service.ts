@@ -2,7 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { PersonalDataCipher } from '../personal-data/cipher';
 import { sendWebPush, type PushOptions, type PushSubscriptionData, type VapidKeys } from './webpush';
 
-export type PushTopic = 'chemare' | 'spovedanie';
+export type PushTopic = 'chemare' | 'spovedanie' | 'solicitare';
 
 /** Textul de pe ecranul blocat este mereu neutru; detaliile se văd doar în platformă. */
 export const NEUTRAL_NOTIFICATION = { title: 'Sf. Silvestru', body: 'Aveți o notificare nouă.' } as const;
@@ -10,6 +10,7 @@ export const NEUTRAL_NOTIFICATION = { title: 'Sf. Silvestru', body: 'Aveți o no
 const TOPICS: Record<PushTopic, PushOptions & { url: string }> = {
   chemare: { url: '/spovedanie/live', ttlSeconds: 600, urgency: 'high', topic: 'chemare' },
   spovedanie: { url: '/spovedanie', ttlSeconds: 2 * 86400, urgency: 'normal', topic: 'spovedanie' },
+  solicitare: { url: '/spovedanie/solicitari', ttlSeconds: 2 * 86400, urgency: 'normal', topic: 'solicitare' },
 };
 
 export function pushPayload(topic: PushTopic): string {

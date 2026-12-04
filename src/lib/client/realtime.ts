@@ -5,6 +5,8 @@ import { postJson } from './post-json';
 export interface LiveUpdatesOptions {
   onChange(): void;
   onStatus?(connected: boolean): void;
+  /** Cât rămâne deschisă conexiunea cu pagina în fundal (implicit un minut; preoții o țin mai mult). */
+  backgroundMs?: number;
 }
 
 const REFRESH_MARGIN_MS = 2 * 60_000;
@@ -42,7 +44,7 @@ export function connectConfessionLive(options: LiveUpdatesOptions): boolean {
   }
 
   async function start() {
-    if (channel || document.hidden) return;
+    if (channel) return;
     if (!(await accessToken()) || !token) {
       options.onStatus?.(false);
       return;
@@ -65,12 +67,12 @@ export function connectConfessionLive(options: LiveUpdatesOptions): boolean {
     options.onStatus?.(false);
   }
 
-  // După un minut în fundal conexiunea se închide (limita de conexiuni simultane a proiectului).
+  // După un timp în fundal conexiunea se închide (limita de conexiuni simultane a proiectului).
   let backgroundTimer: number | undefined;
   document.addEventListener('visibilitychange', () => {
     if (backgroundTimer !== undefined) window.clearTimeout(backgroundTimer);
     backgroundTimer = undefined;
-    if (document.hidden) backgroundTimer = window.setTimeout(stop, BACKGROUND_DISCONNECT_MS);
+    if (document.hidden) backgroundTimer = window.setTimeout(stop, options.backgroundMs ?? BACKGROUND_DISCONNECT_MS);
     else void start();
   });
   window.addEventListener('pagehide', stop);

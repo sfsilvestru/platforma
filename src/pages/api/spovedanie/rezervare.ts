@@ -91,6 +91,27 @@ export const POST: APIRoute = async ({ request, url, locals }) => {
         ? 'Enoriașii afectați au fost notificați.'
         : 'Enoriașii vor fi notificați la confirmarea editării în curs.'}`;
     }
+  } else if (action === 'dezvoltator-programeaza') {
+    // Corecturi directe ale developerului (verificat în DB), inclusiv pe locuri trecute; fără notificări.
+    const account = parseAccountChoice(value(form, 'enorias'));
+    if (!validSeat || account === null) return jsonResponse({ error: 'Alegeți enoriașul din listă sau introduceți ID-ul contului.' }, 400);
+    result = await locals.supabase.rpc('developer_set_confession_booking', { p_slot: slot, p_seat: seat, p_account: account });
+    message = 'Programarea a fost corectată.';
+    conflicts['23514'] = 'Enoriașul are ales alt duhovnic.';
+    conflicts['23505'] = 'Enoriașul are deja un loc în această sesiune.';
+    conflicts['22023'] = 'Enoriașul nu a fost găsit.';
+  } else if (action === 'dezvoltator-sterge') {
+    if (!isUuid(booking)) return invalid();
+    result = await locals.supabase.rpc('developer_delete_confession_booking', { p_booking: booking });
+    message = 'Programarea a fost ștearsă.';
+  } else if (action === 'dezvoltator-prezenta') {
+    const status = value(form, 'stare');
+    if (!validSeat || !['prezent', 'absent', 'neconsemnat'].includes(status)) return invalid();
+    if (!locals.profile?.is_developer) return jsonResponse({ error: 'Nu aveți permisiunea pentru această acțiune.' }, 403);
+    result = await locals.supabase.rpc('mark_confession_attendance', {
+      p_slot: slot, p_seat: seat, p_status: status === 'neconsemnat' ? null : status,
+    });
+    message = 'Prezența a fost corectată.';
   } else {
     return jsonResponse({ error: 'Acțiune invalidă.' }, 400);
   }

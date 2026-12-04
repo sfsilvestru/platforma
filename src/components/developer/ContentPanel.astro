@@ -96,7 +96,7 @@ const updatedFormat = new Intl.DateTimeFormat('ro-RO', { timeZone: 'Europe/Bucha
         const page = document.createElement('article');
         page.className = 'book-page';
         // HTML-ul vine din `renderBook`, care escapează tot textul.
-        page.innerHTML = `<div class="book-sheet"><header class="book-running"></header><div class="book-text">${html}</div><footer class="book-folio">${index + 1} / ${pages.length}</footer></div>`;
+        page.innerHTML = `<div class="book-sheet"><header class="book-running"></header><div class="book-text">${html}</div><footer class="book-folio">Pagina ${index + 1} / ${pages.length}</footer></div>`;
         const running = page.querySelector('.book-running');
         if (running) running.textContent = title;
         return page;

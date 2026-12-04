@@ -18,6 +18,8 @@ interface CalendarRow {
   booking_id: string | null;
   booked_by: string | null;
   holder_profile_id: string | null;
+  past?: boolean | null;
+  attendance?: string | null;
 }
 
 function validDate(value: string | null): value is string {
@@ -61,6 +63,8 @@ export const GET: APIRoute = async ({ url, locals }) => {
     myBookingId: string | null;
     holder?: string | null;
     bookedBy?: string | null;
+    past?: boolean;
+    attendance?: string | null;
   }[] = [];
   const blocks: { id: string; startsAt: string; endsAt: string; label: string | null }[] = [];
   // Baza de date dă programarea și numele doar titularului, reprezentantului lui sau gestionarului.
@@ -86,6 +90,8 @@ export const GET: APIRoute = async ({ url, locals }) => {
       ...(row.booking_id
         ? { holder: row.holder_profile_id === me ? 'personal' : row.holder_profile_id, bookedBy: row.booked_by }
         : {}),
+      ...(row.past ? { past: true } : {}),
+      ...(row.attendance ? { attendance: row.attendance } : {}),
     });
   }
 

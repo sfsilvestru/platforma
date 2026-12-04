@@ -6,12 +6,15 @@ export interface CandidateRow {
   last_name: string | null;
   first_name: string | null;
   account_id: number;
+  /** Enoriaș cu duhovnicul ales la preotul curent (pus primul în listă). */
+  assigned?: boolean;
 }
 
 export interface CandidateOption {
   accountId: number;
   /** „Nume vizual (Nume Prenume)”; doar pentru afișare. */
   label: string;
+  assigned?: boolean;
 }
 
 /** Opțiunile listei de enoriași a gestionarului, decriptate doar pentru afișare și sortate după etichetă. */
@@ -24,7 +27,11 @@ export async function candidateOptions(cipher: PersonalDataCipher | null, rows: 
     ]);
     const fullName = [lastName, firstName].filter(Boolean).join(' ');
     const visible = displayName ?? `ID ${row.account_id}`;
-    return { accountId: row.account_id, label: fullName && fullName !== visible ? `${visible} (${fullName})` : visible };
+    return {
+      accountId: row.account_id,
+      label: fullName && fullName !== visible ? `${visible} (${fullName})` : visible,
+      ...(row.assigned === undefined ? {} : { assigned: row.assigned }),
+    };
   }));
   return options.sort((a, b) => a.label.localeCompare(b.label, 'ro-RO'));
 }

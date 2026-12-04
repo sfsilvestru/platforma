@@ -93,6 +93,17 @@ export function localDate(now = new Date()): string {
   return `${values.year}-${values.month}-${values.day}`;
 }
 
+/** Sesiunile încheiate (istoricul) nu se mai editează; programatorul le arată separat, estompate. */
+export function withoutEndedSessions<T extends Pick<CalendarRow, 'item_type' | 'ends_at'>>(rows: readonly T[], now = new Date()): T[] {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Europe/Bucharest', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+  }).formatToParts(now);
+  const v = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  const stamp = `${v.year}-${v.month}-${v.day} ${v.hour}:${v.minute}:${v.second}`;
+  return rows.filter((row) => row.item_type !== 'slot' || row.ends_at.slice(0, 19).replace('T', ' ') > stamp);
+}
+
 export function dayName(value: string): string {
   const date = new Date(`${value.slice(0, 10)}T12:00:00Z`);
   const formatted = new Intl.DateTimeFormat('ro-RO', {

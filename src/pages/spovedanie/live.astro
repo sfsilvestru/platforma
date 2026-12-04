@@ -5,6 +5,7 @@ import RealtimeConfig from '../../components/RealtimeConfig.astro';
 import { realtimeConnectSrc } from '../../lib/realtime/token';
 import { Activity, Bell } from '@lucide/astro';
 import { revealRows } from '../../lib/personal-data/cipher';
+import { candidateOptions, type CandidateRow } from '../../lib/confession/candidates';
 import { renderBook } from '../../lib/ui/book-markdown';
 import '../../styles/book.css';
 
@@ -51,13 +52,6 @@ interface PublicSeat extends SessionBase {
   notice_kind: NoticeKind | null;
   notice_delay: number | null;
   notice_at: string | null;
-}
-
-interface Candidate {
-  profile_id: string;
-  display_name: string;
-  account_id: number;
-  assigned: boolean;
 }
 
 interface Session<T> {
@@ -162,8 +156,9 @@ const priestSessions = manager
       'display_name',
     ))
   : [];
-const candidates = (await revealRows(personalData, (candidatesResult.data ?? []) as Candidate[], 'display_name', 'display_name', { sort: true }))
-  .sort((left, right) => Number(right.assigned) - Number(left.assigned));
+const candidates = candidatesResult.error
+  ? []
+  : await candidateOptions(personalData, (candidatesResult.data ?? []) as CandidateRow[]);
 const publicSessions = manager ? [] : groupSessions((seatsResult.data ?? []) as PublicSeat[]);
 const sessionCount = manager ? priestSessions.length : publicSessions.length;
 
@@ -177,13 +172,16 @@ const myCard = myPlace && (() => {
   const arrivalFrom = addMinutes(seat.seat_starts_at, -60);
   return {
     bookingId: seat.my_booking_id ?? '',
+    slotId: seat.slot_id,
+    seatNumber: seat.seat_number,
     interval: `${time(seat.seat_starts_at)}–${time(seat.seat_ends_at)}`,
     status: seat.my_status,
     replaced: seat.my_replaced,
     pending,
     estimate: time(addMinutes(base, pending * seat.minutes_per_seat)),
     started: now.stamp >= stamp(session.starts_at),
-    canNotify: !readOnly && !ended && !settled,
+    // Înlocuitorul (fără programare proprie) nu are anunțurile legate de programarea titularului.
+    canNotify: !readOnly && !ended && !settled && Boolean(seat.my_booking_id),
     canArrive: now.stamp >= arrivalFrom,
     arrivalFrom: time(arrivalFrom),
     callAt: seat.call_at ? clock(seat.call_at) : null,
@@ -237,6 +235,10 @@ const prayerSections = PRAYERS
 
   {!manager && <div class="live-push"><PushNotifications variant="browser" /></div>}
   <RealtimeConfig priest={selected?.priest_key} />
+  {manager && <div hidden data-combo-options={JSON.stringify(candidates)}></div>}
+  <div class="live-idle" role="status" aria-live="polite" data-live-idle hidden>
+    <p>Actualizarea live este în pauză din cauza inactivității.<br />Atingeți ecranul pentru a relua.</p>
+  </div>
 
   <div class:list={['live-pager', { paged: prayerSections.length > 0 }]} data-live-pager>
   <div class="live-page" data-pager-page="live">
@@ -265,9 +267,19 @@ const prayerSections = PRAYERS
             <p><strong>Preotul vă cheamă</strong> ({myCard.callAt}): urmează rândul dumneavoastră.</p>
             {!readOnly && (
               <form method="post" action="/api/spovedanie/sesiune" data-live-form>
-                <input type="hidden" name="actiune" value="vazut" />
                 <input type="hidden" name="preot" value={selected.priest_key} />
-                <input type="hidden" name="programare" value={myCard.bookingId} />
+                {myCard.bookingId ? (
+                  <>
+                    <input type="hidden" name="actiune" value="vazut" />
+                    <input type="hidden" name="programare" value={myCard.bookingId} />
+                  </>
+                ) : (
+                  <>
+                    <input type="hidden" name="actiune" value="vazut-chemare" />
+                    <input type="hidden" name="interval" value={myCard.slotId} />
+                    <input type="hidden" name="loc" value={myCard.seatNumber} />
+                  </>
+                )}
                 <button class="btn btn-primary" type="submit">Am înțeles</button>
               </form>
             )}
@@ -423,7 +435,7 @@ const prayerSections = PRAYERS
                           <button class="mark mark-absent" type="submit" name="actiune" value={seat.status === 'absent' ? 'neconsemnat' : 'absent'} aria-pressed={seat.status === 'absent'}>Absent</button>
                         </form>
                       )}
-                      {seat.booking_id && !replaced && (
+                      {((seat.booking_id && !replaced) || (replaced && !seat.attendee_external)) && (
                         <form class="attendance-form" method="post" action="/api/spovedanie/sesiune" data-live-form>
                           <input type="hidden" name="actiune" value="cheama" />
                           <input type="hidden" name="preot" value={selected.priest_key} />
@@ -446,10 +458,31 @@ const prayerSections = PRAYERS
                           <input type="hidden" name="preot" value={selected.priest_key} />
                           <input type="hidden" name="interval" value={seat.slot_id} />
                           <input type="hidden" name="loc" value={seat.seat_number} />
-                          <label class="field">
-                            <span>Enoriaș din listă sau nume extern</span>
-                            <input class="input" type="text" name="inlocuitor" list="enoriasi" required minlength="2" maxlength="120" autocomplete="off" />
-                          </label>
+                          <div class="combo" data-combo>
+                            <label for={`inlocuitor-${seat.slot_id}-${seat.seat_number}`}>Enoriaș sau persoană fără cont</label>
+                            <div class="combo-field">
+                            <input
+                              id={`inlocuitor-${seat.slot_id}-${seat.seat_number}`}
+                              class="input combo-input"
+                              type="text"
+                              name="inlocuitor"
+                              required
+                              minlength="2"
+                              maxlength="120"
+                              autocomplete="off"
+                              autocapitalize="words"
+                              spellcheck="false"
+                              role="combobox"
+                              aria-autocomplete="list"
+                              aria-expanded="false"
+                              aria-controls={`sugestii-${seat.slot_id}-${seat.seat_number}`}
+                              placeholder="Scrieți numele, prenumele sau ID-ul…"
+                              data-combo-input
+                            />
+                            <ul class="combo-list" id={`sugestii-${seat.slot_id}-${seat.seat_number}`} role="listbox" hidden data-combo-list></ul>
+                            </div>
+                            <p class="combo-hint">Alegeți din sugestii; un nume care nu apare în listă se salvează ca persoană fără cont.</p>
+                          </div>
                           <button class="btn btn-primary" type="submit">Confirmă</button>
                         </form>
                         {replaced && (
@@ -473,11 +506,6 @@ const prayerSections = PRAYERS
       );
     })}
 
-    {manager && (
-      <datalist id="enoriasi">
-        {candidates.map((candidate) => <option value={`${candidate.display_name} · ID ${candidate.account_id}`}></option>)}
-      </datalist>
-    )}
   </main>
   </div>
   {prayerSections.flatMap((section) => section.pages.map((page, index) => (
@@ -485,12 +513,13 @@ const prayerSections = PRAYERS
       class="book-page"
       id={index === 0 ? section.anchor : undefined}
       data-pager-page={section.anchor}
+      data-book-index={index}
       aria-label={`${section.title}, pagina ${index + 1} din ${section.pages.length}`}
     >
       <div class="book-sheet">
         <header class="book-running">{section.title}</header>
         <div class="book-text" set:html={page} />
-        <footer class="book-folio">{index + 1} / {section.pages.length}</footer>
+        <footer class="book-folio" aria-hidden="true">Pagina {index + 1} / {section.pages.length}</footer>
       </div>
     </article>
   )))}
@@ -562,6 +591,22 @@ const prayerSections = PRAYERS
   .replace[open] > summary { justify-self: start; border-color: var(--accent); }
   .replace > form { display: grid; gap: 0.5rem; margin: 0; }
   .replace > form .btn { width: 100%; }
+  .combo { position: relative; display: grid; gap: 0.35rem; }
+  .combo label { font-weight: 650; }
+  .combo-input { width: 100%; }
+  .combo-hint { margin: 0; color: var(--text-muted); font-size: 0.8rem; }
+  .combo-field { position: relative; }
+  .combo-list { position: absolute; top: calc(100% + 0.25rem); left: 0; right: 0; z-index: 30; max-height: min(16rem, 45vh); margin: 0; padding: 0.3rem; overflow-y: auto; list-style: none; border: 1px solid var(--accent); border-radius: 0.6rem; background: var(--surface); box-shadow: var(--shadow), 0 0.75rem 1.5rem rgb(0 0 0 / 0.25); }
+  .combo-list[hidden] { display: none; }
+  .combo-option { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0.1rem 0.6rem; padding: 0.55rem 0.65rem; border-radius: 0.45rem; cursor: pointer; }
+  .combo-option[aria-selected='true'], .combo-option:hover { background: var(--surface-2); box-shadow: inset 3px 0 0 var(--accent); }
+  .combo-name { min-width: 0; overflow-wrap: anywhere; font-weight: 650; }
+  .combo-meta { color: var(--text-muted); font-size: 0.8rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .combo-tag { grid-column: 1 / -1; justify-self: start; padding: 0 0.45rem; border-radius: 999px; background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--accent-strong); font-size: 0.7rem; font-weight: 700; }
+  .combo-option.external .combo-name { font-style: italic; font-weight: 500; }
+  .live-idle { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 1.5rem; background: color-mix(in srgb, var(--bg) 70%, transparent); backdrop-filter: grayscale(1); -webkit-backdrop-filter: grayscale(1); }
+  .live-idle[hidden] { display: none; }
+  .live-idle p { max-width: 22rem; margin: 0; padding: 1rem 1.25rem; border: 1px solid var(--border); border-radius: 0.75rem; background: var(--surface); box-shadow: var(--shadow); font-weight: 650; text-align: center; }
   .notice-form { margin: 0; }
   .notice-badge { position: relative; min-height: 2.25rem; padding: 0.3rem 0.75rem; display: inline-flex; align-items: center; gap: 0.45rem; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-2); color: var(--text); font: inherit; font-size: 0.9rem; font-weight: 650; cursor: pointer; }
   .notice-badge:disabled { cursor: default; color: var(--text-muted); }
@@ -596,6 +641,9 @@ const prayerSections = PRAYERS
   :global(body:has(.live-main.split) .live-header), :global(body:has(.live-pager.paged) .live-header) { flex: none; }
   .live-pager.paged { position: relative; flex: 1 1 auto; min-height: 0; display: flex; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
   .live-pager.paged::-webkit-scrollbar { display: none; }
+  /* Glisarea între pagini o tratează scriptul (oriunde pe ecran); derularea verticală rămâne nativă. */
+  .live-pager.paged.swipe-js { overflow-x: hidden; }
+  .swipe-js > .live-page, .swipe-js > .book-page { touch-action: pan-y; }
   .paged > .live-page { display: block; flex: 0 0 100%; min-width: 0; height: 100%; overflow-y: auto; overscroll-behavior-y: contain; scroll-snap-align: start; scroll-snap-stop: always; }
   .live-main.split {
     flex: 1 1 auto;
@@ -630,6 +678,23 @@ const prayerSections = PRAYERS
     .my-actions .btn, .delay-form .input { min-height: 2.3rem; font-size: 0.88rem; }
     .my-hint { display: none; }
   }
+  /* Pe lățime, acțiunile stau pe un singur rând; pe înălțime mică totul se compactează ca să nu fie nevoie de derulare. */
+  @container live-top (min-width: 30rem) {
+    .my-actions { grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1fr); }
+    .delay-form { order: 0; grid-column: auto; }
+  }
+  @container live-top (max-height: 240px) {
+    .my-head h2, .my-notice { display: none; }
+    .my-card { gap: 0.25rem; padding: 0.4rem 0.5rem; }
+    .my-stats { gap: 0.25rem; }
+    .my-stat span { font-size: 0.68rem; }
+    .my-progress { font-size: 0.92rem; }
+    .my-actions { gap: 0.25rem; }
+    .my-actions .btn, .delay-form .input { min-height: 2rem; padding: 0.2rem 0.4rem; font-size: 0.8rem; }
+    .call-banner { gap: 0.25rem 0.5rem; padding: 0.45rem 0.6rem; }
+    .call-banner p { font-size: 0.88rem; }
+    .call-banner .btn { min-height: 2rem; }
+  }
   @container live-schedule (min-width: 34rem) {
     .seat-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
@@ -656,9 +721,16 @@ const prayerSections = PRAYERS
   const pulse = document.querySelector<HTMLElement>('[data-live-pulse]');
   const refreshUrl = main?.dataset.refreshUrl ?? '';
   const baseTitle = document.title;
-  const POLL_MS = 10_000;
+  const isPriest = main?.dataset.mode === 'preot';
+  // Fără conexiune live (Supabase indisponibil sau limita de conexiuni atinsă), pagina se recitește la 2 s din Worker.
+  const POLL_MS = 2_000;
   // Cu conexiunea live activă, citirea periodică rămâne doar ca plasă de siguranță.
   const REALTIME_POLL_MS = 120_000;
+  // În modul de rezervă, inactivitatea oprește citirea (protecția Workerului); preoții au un răgaz mai lung.
+  const IDLE_MS = isPriest ? 30 * 60_000 : 60_000;
+  const idleNotice = document.querySelector<HTMLElement>('[data-live-idle]');
+  let lastActivity = Date.now();
+  let idlePaused = false;
   let realtimeConnected = false;
   let pollTimer: number | undefined;
   let refreshing = false;
@@ -734,16 +806,52 @@ const prayerSections = PRAYERS
   const pager = document.querySelector<HTMLElement>('.live-pager.paged');
   const pagerTabs = [...document.querySelectorAll<HTMLAnchorElement>('[data-pager-tab]')];
   const smoothScroll = (): ScrollBehavior => (window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
+  const POSITION_KEY = 'rugaciuni-pozitie:';
+
+  const pagerPages = (): HTMLElement[] => [...(pager?.children ?? [])] as HTMLElement[];
+  const pageIndex = () => (pager ? Math.round(pager.scrollLeft / Math.max(1, pager.clientWidth)) : 0);
+
+  function goTo(page: HTMLElement | undefined, behavior: ScrollBehavior = smoothScroll()) {
+    if (pager && page) pager.scrollTo({ left: page.offsetLeft, behavior });
+  }
+
+  function savedPosition(anchor: string): { page: number; scroll: number } | null {
+    try {
+      const value = JSON.parse(localStorage.getItem(`${POSITION_KEY}${anchor}`) ?? 'null') as { page?: unknown; scroll?: unknown } | null;
+      return value && Number.isInteger(value.page) && Number.isFinite(value.scroll) ? { page: Number(value.page), scroll: Number(value.scroll) } : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Rugăciunile țin minte pagina și locul din pagină unde s-a rămas (pe dispozitiv). */
+  function rememberPosition(page: HTMLElement | undefined) {
+    const anchor = page?.dataset.pagerPage;
+    if (!page || !anchor || page.dataset.bookIndex === undefined) return;
+    const scroll = Math.round(page.querySelector<HTMLElement>('.book-text')?.scrollTop ?? 0);
+    try {
+      localStorage.setItem(`${POSITION_KEY}${anchor}`, JSON.stringify({ page: Number(page.dataset.bookIndex), scroll }));
+    } catch {}
+  }
 
   function showPage(name: string, behavior: ScrollBehavior = smoothScroll()) {
-    const page = pager?.querySelector<HTMLElement>(`[data-pager-page="${name}"]`);
-    if (pager && page) pager.scrollTo({ left: page.offsetLeft, behavior });
+    const section = pagerPages().filter((page) => page.dataset.pagerPage === name);
+    const saved = name === 'live' ? null : savedPosition(name);
+    const target = section.find((page) => Number(page.dataset.bookIndex) === saved?.page) ?? section[0];
+    goTo(target, behavior);
+    const text = target?.querySelector<HTMLElement>('.book-text');
+    if (text && saved && Number(target?.dataset.bookIndex) === saved.page) text.scrollTop = saved.scroll;
+  }
+
+  function step(delta: number) {
+    const pages = pagerPages();
+    goTo(pages[Math.min(pages.length - 1, Math.max(0, pageIndex() + delta))]);
   }
 
   function syncPagerTabs() {
     if (!pager) return;
-    const index = Math.round(pager.scrollLeft / Math.max(1, pager.clientWidth));
-    const current = (pager.children[index] as HTMLElement | undefined)?.dataset.pagerPage ?? 'live';
+    const page = pagerPages()[pageIndex()];
+    const current = page?.dataset.pagerPage ?? 'live';
     for (const tab of pagerTabs) {
       if (tab.dataset.pagerTab === current) tab.setAttribute('aria-current', 'page');
       else tab.removeAttribute('aria-current');
@@ -757,13 +865,68 @@ const prayerSections = PRAYERS
     });
   }
   let pagerFrame = 0;
+  let settleTimer: number | undefined;
   pager?.addEventListener('scroll', () => {
+    // Pagina în care s-a oprit derularea (nu cele trecute în drum) se reține.
+    if (settleTimer !== undefined) window.clearTimeout(settleTimer);
+    settleTimer = window.setTimeout(() => rememberPosition(pagerPages()[pageIndex()]), 200);
     if (pagerFrame) return;
     pagerFrame = requestAnimationFrame(() => {
       pagerFrame = 0;
       syncPagerTabs();
     });
   }, { passive: true });
+  for (const text of document.querySelectorAll<HTMLElement>('.book-page .book-text')) {
+    let frame = 0;
+    text.addEventListener('scroll', () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        rememberPosition(text.closest<HTMLElement>('.book-page') ?? undefined);
+      });
+    }, { passive: true });
+  }
+
+  // Glisarea orizontală oriunde pe ecran schimbă pagina; derularea verticală rămâne a conținutului.
+  if (pager) {
+    pager.classList.add('swipe-js');
+    let startX = 0;
+    let startY = 0;
+    let axis: 'x' | 'y' | null = null;
+    let tracking = false;
+    pager.addEventListener('touchstart', (event) => {
+      const target = event.target as Element | null;
+      tracking = event.touches.length === 1 && !target?.closest('input, select, textarea, .combo-list');
+      if (!tracking) return;
+      startX = event.touches[0].clientX;
+      startY = event.touches[0].clientY;
+      axis = null;
+    }, { passive: true });
+    pager.addEventListener('touchmove', (event) => {
+      if (!tracking || axis) return;
+      const dx = event.touches[0].clientX - startX;
+      const dy = event.touches[0].clientY - startY;
+      if (Math.abs(dx) > 10 || Math.abs(dy) > 10) axis = Math.abs(dx) > Math.abs(dy) * 1.2 ? 'x' : 'y';
+    }, { passive: true });
+    pager.addEventListener('touchend', (event) => {
+      if (!tracking) return;
+      tracking = false;
+      const dx = event.changedTouches[0].clientX - startX;
+      if (axis === 'x' && Math.abs(dx) >= 40) step(dx < 0 ? 1 : -1);
+    }, { passive: true });
+    let wheelLock = 0;
+    pager.addEventListener('wheel', (event) => {
+      if (Math.abs(event.deltaX) <= Math.abs(event.deltaY) || Math.abs(event.deltaX) < 25 || Date.now() < wheelLock) return;
+      wheelLock = Date.now() + 600;
+      step(event.deltaX > 0 ? 1 : -1);
+    }, { passive: true });
+    document.addEventListener('keydown', (event) => {
+      if (event.defaultPrevented || (event.target as Element | null)?.closest('input, select, textarea, [contenteditable]')) return;
+      if (event.key === 'ArrowRight') step(1);
+      else if (event.key === 'ArrowLeft') step(-1);
+    });
+    window.addEventListener('resize', () => goTo(pagerPages()[pageIndex()], 'auto'));
+  }
 
   function announceCall() {
     const callAt = main?.querySelector<HTMLElement>('#programarea-mea')?.dataset.callAt ?? '';
@@ -826,11 +989,31 @@ const prayerSections = PRAYERS
 
   function schedulePoll() {
     if (pollTimer !== undefined) window.clearTimeout(pollTimer);
-    if (document.hidden) return;
+    pollTimer = undefined;
+    if (document.hidden || idlePaused) return;
     pollTimer = window.setTimeout(async () => {
+      if (!realtimeConnected && Date.now() - lastActivity >= IDLE_MS) {
+        idlePaused = true;
+        if (idleNotice) idleNotice.hidden = false;
+        return;
+      }
       await refresh();
       schedulePoll();
     }, realtimeConnected ? REALTIME_POLL_MS : POLL_MS);
+  }
+
+  function resumeFromIdle() {
+    if (!idlePaused) return;
+    idlePaused = false;
+    if (idleNotice) idleNotice.hidden = true;
+    void refresh().then(schedulePoll);
+  }
+
+  for (const eventName of ['pointerdown', 'keydown', 'touchstart', 'wheel']) {
+    document.addEventListener(eventName, () => {
+      lastActivity = Date.now();
+      resumeFromIdle();
+    }, { passive: true });
   }
 
   main?.addEventListener('submit', (event) => {
@@ -864,7 +1047,9 @@ const prayerSections = PRAYERS
   window.setInterval(highlightCurrent, 30_000);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) return;
-    void refresh().then(schedulePoll);
+    lastActivity = Date.now();
+    if (idlePaused) resumeFromIdle();
+    else void refresh().then(schedulePoll);
   });
   schedulePoll();
   connectConfessionLive({
@@ -872,7 +1057,155 @@ const prayerSections = PRAYERS
     onStatus: (connected) => {
       if (connected === realtimeConnected) return;
       realtimeConnected = connected;
+      if (connected) resumeFromIdle();
       schedulePoll();
     },
+    backgroundMs: isPriest ? 30 * 60_000 : 60_000,
   });
+
+  // Alegerea enoriașului (preot): sugestii în timp ce se tastează; formularele se reîmprospătează, deci evenimentele sunt delegate.
+  interface ComboOption { id: number; label: string; assigned: boolean; key: string }
+  const searchKey = (value: string) => value.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().trim();
+  const comboOptions: ComboOption[] = (() => {
+    try {
+      const raw = JSON.parse(document.querySelector<HTMLElement>('[data-combo-options]')?.dataset.comboOptions ?? '[]') as
+        { accountId: number; label: string; assigned?: boolean }[];
+      return raw.map((option) => ({
+        id: option.accountId,
+        label: option.label,
+        assigned: Boolean(option.assigned),
+        key: searchKey(`${option.label} ${option.accountId}`),
+      }));
+    } catch {
+      return [];
+    }
+  })();
+  const optionValue = (option: ComboOption) => `${option.label} · ID ${option.id}`;
+  let comboIndex = -1;
+
+  function comboParts(input: HTMLInputElement) {
+    const list = input.closest('[data-combo]')?.querySelector<HTMLUListElement>('[data-combo-list]') ?? null;
+    return { list, items: list ? [...list.querySelectorAll<HTMLLIElement>('[role="option"]')] : [] };
+  }
+
+  function closeCombo(input: HTMLInputElement) {
+    const { list } = comboParts(input);
+    if (list) list.hidden = true;
+    input.setAttribute('aria-expanded', 'false');
+    input.removeAttribute('aria-activedescendant');
+    comboIndex = -1;
+  }
+
+  function renderCombo(input: HTMLInputElement) {
+    const { list } = comboParts(input);
+    if (!list) return;
+    const text = input.value.trim();
+    const terms = searchKey(text).split(/\s+/).filter(Boolean);
+    const matches = comboOptions
+      .filter((option) => terms.every((term) => option.key.includes(term)))
+      .sort((left, right) => Number(right.assigned) - Number(left.assigned))
+      .slice(0, 8);
+    const items = matches.map((option, index) => {
+      const item = document.createElement('li');
+      item.className = 'combo-option';
+      item.id = `${list.id}-${index}`;
+      item.setAttribute('role', 'option');
+      item.setAttribute('aria-selected', 'false');
+      item.dataset.value = optionValue(option);
+      const name = document.createElement('span');
+      name.className = 'combo-name';
+      name.textContent = option.label;
+      const meta = document.createElement('span');
+      meta.className = 'combo-meta';
+      meta.textContent = `ID ${option.id}`;
+      item.append(name, meta);
+      if (option.assigned) {
+        const tag = document.createElement('span');
+        tag.className = 'combo-tag';
+        tag.textContent = 'duhovnic: acest preot';
+        item.append(tag);
+      }
+      return item;
+    });
+    if (text.length >= 2 && !matches.some((option) => optionValue(option) === text)) {
+      const item = document.createElement('li');
+      item.className = 'combo-option external';
+      item.id = `${list.id}-extern`;
+      item.setAttribute('role', 'option');
+      item.setAttribute('aria-selected', 'false');
+      item.dataset.value = text;
+      const name = document.createElement('span');
+      name.className = 'combo-name';
+      name.textContent = `Persoană fără cont: „${text}”`;
+      item.append(name);
+      items.push(item);
+    }
+    list.replaceChildren(...items);
+    list.hidden = items.length === 0;
+    input.setAttribute('aria-expanded', String(items.length > 0));
+    comboIndex = -1;
+  }
+
+  function highlight(input: HTMLInputElement, index: number) {
+    const { items } = comboParts(input);
+    if (items.length === 0) return;
+    comboIndex = (index + items.length) % items.length;
+    items.forEach((item, position) => item.setAttribute('aria-selected', String(position === comboIndex)));
+    input.setAttribute('aria-activedescendant', items[comboIndex].id);
+    items[comboIndex].scrollIntoView({ block: 'nearest' });
+  }
+
+  function choose(input: HTMLInputElement, item: HTMLLIElement | undefined) {
+    if (!item) return;
+    input.value = item.dataset.value ?? input.value;
+    closeCombo(input);
+  }
+
+  const comboInput = (target: EventTarget | null) =>
+    target instanceof HTMLInputElement && target.matches('[data-combo-input]') ? target : null;
+
+  document.addEventListener('focusin', (event) => {
+    const input = comboInput(event.target);
+    if (input) renderCombo(input);
+  });
+  document.addEventListener('input', (event) => {
+    const input = comboInput(event.target);
+    if (input) renderCombo(input);
+  });
+  document.addEventListener('focusout', (event) => {
+    const input = comboInput(event.target);
+    if (input) window.setTimeout(() => closeCombo(input), 150);
+  });
+  document.addEventListener('keydown', (event) => {
+    const input = comboInput(event.target);
+    if (!input) return;
+    const { list, items } = comboParts(input);
+    const open = Boolean(list && !list.hidden);
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      if (!open) renderCombo(input);
+      highlight(input, comboIndex + 1);
+    } else if (event.key === 'ArrowUp' && open) {
+      event.preventDefault();
+      highlight(input, comboIndex - 1);
+    } else if (event.key === 'Enter' && open && comboIndex >= 0) {
+      event.preventDefault();
+      choose(input, items[comboIndex]);
+    } else if (event.key === 'Escape' && open) {
+      closeCombo(input);
+    }
+  });
+  document.addEventListener('pointerdown', (event) => {
+    const item = (event.target as Element | null)?.closest<HTMLLIElement>('.combo-option');
+    const input = item?.closest('[data-combo]')?.querySelector<HTMLInputElement>('[data-combo-input]');
+    if (!item || !input) return;
+    event.preventDefault();
+    choose(input, item);
+  });
+  document.addEventListener('toggle', (event) => {
+    const details = event.target;
+    if (details instanceof HTMLDetailsElement && details.open) {
+      details.querySelector<HTMLInputElement>('[data-combo-input]')?.focus();
+    }
+  }, true);
 </script>

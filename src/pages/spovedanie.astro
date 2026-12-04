@@ -30,6 +30,8 @@ interface CalendarItem {
   booked_by: string | null;
   published?: boolean | null;
   holder_profile_id?: string | null;
+  past?: boolean | null;
+  attendance?: 'prezent' | 'absent' | null;
 }
 
 type PublicEvent =
@@ -49,6 +51,8 @@ type PublicEvent =
       /** `personal` pentru programarea proprie, altfel profilul titularului (doar pentru programările gestionabile). */
       holder: string | null;
       published: boolean;
+      past: boolean;
+      attendance: 'prezent' | 'absent' | null;
     };
 
 type SessionGroup = {
@@ -116,9 +120,16 @@ const assignment = ((assignmentResult.data ?? []) as {
 if (Astro.locals.profile?.role === 'enorias' && !assignmentResult.error && !assignment?.assigned_priest_key) {
   return Astro.redirect('/profil?stare=duhovnic-neales');
 }
+const requestedPriest = Astro.url.searchParams.get('preot');
+// Enoriașii văd programul duhovnicului ales; preoții și gestionarii pot alege (prin `preot`) un program pe care îl gestionează.
 const selected = assignmentResult.error && Astro.locals.profile?.role === 'enorias'
   ? undefined
-  : priests.find((priest) => priest.priest_key === (assignment?.assigned_priest_key ?? 'cristian_galeriu'));
+  : Astro.locals.profile?.role === 'enorias'
+    ? priests.find((priest) => priest.priest_key === assignment?.assigned_priest_key)
+    : priests.find((priest) => priest.priest_key === requestedPriest && priest.can_manage)
+      ?? priests.find((priest) => priest.can_manage)
+      ?? priests.find((priest) => priest.priest_key === 'cristian_galeriu');
+const isDeveloper = Boolean(Astro.locals.profile?.is_developer) && !Astro.locals.readOnly;
 const connectSrc = selected ? realtimeConnectSrc(Astro.locals) : null;
 if (connectSrc) Astro.csp?.insertDirective(connectSrc);
 const requestedDate = Astro.url.searchParams.get('de_la');
@@ -197,6 +208,8 @@ const events: PublicEvent[] = calendar.flatMap((item): PublicEvent[] => {
     booked_by: item.booking_id ? item.booked_by : null,
     holder: item.booking_id ? (item.holder_profile_id === me ? 'personal' : item.holder_profile_id ?? null) : null,
     published: item.published !== false,
+    past: Boolean(item.past),
+    attendance: item.attendance ?? null,
   }];
 }).sort((a, b) => a.starts_at.localeCompare(b.starts_at));
 const eventsByDay = new Map<string, typeof events>();
@@ -248,6 +261,23 @@ const weekDays = Array.from({ length: 7 }, (_, index) => {
   };
 });
 const visibleWeekDays = weekDays.filter((day) => day.slots.length > 0);
+
+const requestCountsResult = selected?.can_manage && !Astro.locals.readOnly
+  ? await Astro.locals.supabase.rpc('confession_request_counts', { p_priest_key: selected.priest_key })
+  : { data: [], error: null };
+const requestCounts = ((requestCountsResult.data ?? []) as { unseen_count: number; open_count: number }[])[0]
+  ?? { unseen_count: 0, open_count: 0 };
+const myRequestsResult = selected && !selected.can_manage && !Astro.locals.readOnly
+  ? await Astro.locals.supabase.rpc('my_confession_requests', { p_priest_key: selected.priest_key })
+  : { data: [], error: null };
+const myRequests = await revealRows(
+  Astro.locals.personalData,
+  (myRequestsResult.data ?? []) as { id: string; message: string; created_at: string; seen: boolean; resolved: boolean }[],
+  'message',
+  'confession_request',
+);
+const requestDate = new Intl.DateTimeFormat('ro-RO', { timeZone: 'Europe/Bucharest', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+const ATTENDANCE_LABELS = { prezent: 'prezent', absent: 'absent' } as const;
 
 const notices: Record<string, string> = {
   rezervare: 'Locul a fost rezervat.',
@@ -321,6 +351,7 @@ const notices: Record<string, string> = {
         data-live-until={endDate}
         data-can-manage={String(selected.can_manage)}
         data-idle-dimming={String(idleDimming)}
+        data-developer={String(isDeveloper)}
         data-has-members={String(members.length > 0)}
       >
         <div class="live-status" role="status" aria-live="polite">
@@ -380,9 +411,11 @@ const notices: Record<string, string> = {
                               mine: slot.holder === 'personal',
                               managed: Boolean(slot.my_booking_id) && slot.holder !== 'personal',
                               restricted: day.restricted,
+                              past: slot.past,
                             },
                           ]}
                           data-live-slot={slot.id}
+                          data-past={String(slot.past)}
                           data-session-id={slot.session_id}
                           data-seat-number={slot.seat_number}
                           data-occupied={slot.occupied}
@@ -398,10 +431,11 @@ const notices: Record<string, string> = {
                             type="button"
                             data-open-reservation={slot.id}
                             aria-haspopup="dialog"
-                            aria-label={`${day.label}, ${slot.starts_at.slice(11, 16)}–${slot.ends_at.slice(11, 16)}, ${slot.booked_by ? `programat: ${slot.booked_by}` : slot.occupied ? 'ocupat' : day.restricted ? 'indisponibil pentru dumneavoastră: interval minim între programări' : 'disponibil'}`}
+                            aria-label={`${day.label}, ${slot.starts_at.slice(11, 16)}–${slot.ends_at.slice(11, 16)}${slot.past ? ', trecut' : ''}, ${slot.booked_by ? `programat: ${slot.booked_by}${slot.attendance ? `, ${ATTENDANCE_LABELS[slot.attendance]}` : ''}` : slot.occupied ? 'ocupat' : slot.past ? 'liber' : day.restricted ? 'indisponibil pentru dumneavoastră: interval minim între programări' : 'disponibil'}`}
                           >
                             <span class="slot-clock"><time>{slot.starts_at.slice(11, 16)}</time><span>–</span><time>{slot.ends_at.slice(11, 16)}</time></span>
                             <span class="slot-person" data-slot-person>{slot.booked_by ?? ''}</span>
+                            <span class:list={['slot-attendance', slot.attendance]} data-slot-attendance aria-hidden="true">{slot.attendance === 'prezent' ? '✓' : slot.attendance === 'absent' ? '✗' : ''}</span>
                           </button>
                         </article>
                       ))}
@@ -412,6 +446,55 @@ const notices: Record<string, string> = {
             ))}
           </div>
         </div>
+
+        <div class="schedule-tools">
+          {selected.can_manage && !Astro.locals.readOnly && (
+            <>
+              <a class="btn" href={`/spovedanie/catalog?preot=${selected.priest_key}`}>Catalog spovedanii</a>
+              <a class="btn" href={`/spovedanie/solicitari?preot=${selected.priest_key}`}>
+                Solicitări enoriași
+                {requestCounts.open_count > 0 && <span class:list={['count-badge', { unseen: requestCounts.unseen_count > 0 }]}>{requestCounts.open_count}</span>}
+              </a>
+            </>
+          )}
+          {!selected.can_manage && !Astro.locals.readOnly && (
+            <button class="btn" type="button" data-open-request>Nu găsiți un loc potrivit? Scrieți preotului</button>
+          )}
+        </div>
+
+        {myRequests.length > 0 && (
+          <section class="my-requests" aria-labelledby="my-requests-title">
+            <h2 id="my-requests-title">Solicitările mele</h2>
+            <ul>
+              {myRequests.map((request) => (
+                <li>
+                  <span class="request-when">{requestDate.format(new Date(request.created_at))}</span>
+                  <span class="request-text">{request.message}</span>
+                  <span class:list={['request-state', { resolved: request.resolved }]}>
+                    {request.resolved ? 'Rezolvată' : request.seen ? 'Văzută de preot' : 'Trimisă'}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {!selected.can_manage && !Astro.locals.readOnly && (
+          <dialog class="slot-dialog" data-request-dialog aria-labelledby="request-dialog-title">
+            <form class="slot-dialog-content" data-request-form>
+              <p class="popover-eyebrow">Solicitare</p>
+              <h2 id="request-dialog-title">Mesaj către {selected.display_name}</h2>
+              <label class="field">
+                <span>Spuneți pe scurt când ați putea veni</span>
+                <textarea class="input" name="mesaj" rows="4" minlength="5" maxlength="300" required data-request-text></textarea>
+                <small class="hint" data-request-counter>0 / 300</small>
+              </label>
+              <button class="btn btn-primary" type="submit">Trimite</button>
+              <p class="booking-feedback" role="alert" data-request-feedback hidden></p>
+              <button class="popover-cancel" type="button" data-close-request>Renunță</button>
+            </form>
+          </dialog>
+        )}
 
         <dialog class="slot-dialog" data-slot-dialog aria-labelledby="slot-dialog-title">
           <div class="slot-dialog-content">
@@ -439,6 +522,16 @@ const notices: Record<string, string> = {
               <button class="btn btn-primary" type="submit" data-dialog-submit>Confirmă rezervarea</button>
             </form>
             <button class="btn btn-danger" type="button" data-dialog-cancel-booking hidden>Anulează programarea</button>
+            {isDeveloper && (
+              <div class="dev-attendance" data-dev-attendance hidden>
+                <p>Corectură (developer): prezența consemnată</p>
+                <div>
+                  <button class="btn" type="button" data-dev-status="prezent">Prezent</button>
+                  <button class="btn" type="button" data-dev-status="absent">Absent</button>
+                  <button class="btn" type="button" data-dev-status="neconsemnat">Nemarcat</button>
+                </div>
+              </div>
+            )}
             <p class="booking-feedback" role="alert" data-booking-feedback hidden></p>
             <button class="popover-cancel" type="button" data-close-reservation>Renunță</button>
           </div>
@@ -625,6 +718,32 @@ const notices: Record<string, string> = {
   .slot-event.full .slot-availability, .slot-event.mine .slot-availability { color: #ffaaa0; }
   .block-event { min-width: 0; display: grid; justify-items: start; gap: 0.2rem; padding: 0.55rem; border: 1px dashed var(--border); border-radius: 0.35rem; background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--text-muted) 13%, var(--surface)), color-mix(in srgb, var(--text-muted) 13%, var(--surface)) 5px, color-mix(in srgb, var(--text-muted) 20%, var(--surface)) 5px, color-mix(in srgb, var(--text-muted) 20%, var(--surface)) 10px); color: var(--text-muted); font-size: 0.75rem; }
   .block-event time { font-variant-numeric: tabular-nums; font-weight: 700; }
+  /* Istoric: locurile trecute rămân vizibile, estompate și fără acțiuni (developerul le poate corecta). */
+  .slot-event.past .slot-action { border-style: dashed; border-color: var(--border); background: color-mix(in srgb, var(--text-muted) 12%, var(--surface)); box-shadow: none; color: var(--text-muted); filter: grayscale(0.85); transform: none; cursor: default; }
+  .schedule[data-developer='true'] .slot-event.past .slot-action { cursor: pointer; }
+  .slot-attendance { position: absolute; top: 0.3rem; right: 0.4rem; font-size: 0.85rem; font-weight: 800; }
+  .slot-attendance:empty { display: none; }
+  .slot-attendance.prezent { color: var(--success); }
+  .slot-attendance.absent { color: var(--danger); }
+  .schedule-tools { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.6rem; }
+  .count-badge { min-width: 1.5rem; padding: 0 0.4rem; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); font-size: 0.8rem; text-align: center; }
+  .count-badge.unseen { border-color: var(--danger); background: var(--danger); color: var(--surface); }
+  .my-requests { display: grid; gap: 0.5rem; padding: 0.75rem 0.9rem; border: 1px solid var(--border); border-radius: 0.45rem; background: var(--surface); }
+  .my-requests h2 { margin: 0; font-size: 1.05rem; }
+  .my-requests ul { margin: 0; padding: 0; display: grid; gap: 0.4rem; list-style: none; }
+  .my-requests li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: baseline; gap: 0.25rem 0.75rem; font-size: 0.88rem; }
+  .request-when { color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .request-text { min-width: 0; overflow-wrap: anywhere; white-space: pre-line; }
+  .request-state { color: var(--text-muted); font-size: 0.78rem; font-weight: 700; }
+  .request-state.resolved { color: var(--success); }
+  .dev-attendance { display: grid; gap: 0.4rem; padding-top: 0.6rem; border-top: 1px dashed var(--border); }
+  .dev-attendance[hidden] { display: none; }
+  .dev-attendance p { margin: 0; color: var(--text-muted); font-size: 0.8rem; }
+  .dev-attendance div { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.35rem; }
+  @media (max-width: 600px) {
+    .my-requests li { grid-template-columns: 1fr auto; }
+    .request-text { grid-column: 1 / -1; }
+  }
   @media (max-width: 900px) {
     .week-day-heading { align-items: flex-start; flex-direction: column; justify-content: center; }
     .week-day-heading strong { max-width: 100%; }
@@ -668,10 +787,13 @@ const notices: Record<string, string> = {
     myBookingId: string | null;
     holder?: string | null;
     bookedBy?: string | null;
+    past?: boolean;
+    attendance?: 'prezent' | 'absent' | null;
   }
 
   const schedule = document.querySelector<HTMLElement>('[data-selected-priest]');
   const canManage = schedule?.dataset.canManage === 'true';
+  const isDeveloper = schedule?.dataset.developer === 'true';
   const hasMembers = schedule?.dataset.hasMembers === 'true';
   const slotDialog = document.querySelector<HTMLDialogElement>('[data-slot-dialog]');
   let openSlot: { article: HTMLElement; signature: string } | null = null;
@@ -701,8 +823,9 @@ const notices: Record<string, string> = {
   let lastPointerY = window.innerHeight / 2;
   let lastPointerActivity = 0;
   let scrollRefreshTimer: number | undefined;
-  // Inactivitatea (fără interacțiune sau cu fereastra în fundal) se ia în seamă după un minut.
-  const IDLE_MS = 60_000;
+  // Inactivitatea (fără interacțiune sau cu fereastra în fundal) se ia în seamă după un minut; preoții au 30 de minute.
+  const IDLE_MS = canManage ? 30 * 60_000 : 60_000;
+  // Estomparea cu pauză: la cererea developerului sau automat cât lipsește conexiunea live (citirea la 2 s din Worker).
   const dimOnIdle = schedule?.dataset.idleDimming === 'true';
   let userIdle = false;
   let backgroundTimer: number | undefined;
@@ -732,6 +855,7 @@ const notices: Record<string, string> = {
 
   /** Locul se poate deschide dacă e liber (și rezervabil pentru cineva) sau dacă programarea e gestionabilă. */
   function slotOpenable(article: HTMLElement) {
+    if (article.dataset.past === 'true') return isDeveloper;
     if (canManage || article.dataset.myBooking) return true;
     if (article.dataset.occupied === 'true') return false;
     return article.dataset.restricted !== 'true' || hasMembers;
@@ -794,7 +918,7 @@ const notices: Record<string, string> = {
         armIdleTimer();
         return;
       }
-      if (!dimOnIdle) {
+      if (!dimOnIdle && realtimeConnected) {
         // Fără estompare programul rămâne live; doar prezența („Enoriași activi”) nu se mai raportează.
         userIdle = true;
         if (heartbeatTimer !== undefined) window.clearTimeout(heartbeatTimer);
@@ -802,13 +926,17 @@ const notices: Record<string, string> = {
         scheduleAvailabilityPoll();
         return;
       }
-      liveActive = false;
-      if (pollTimer !== undefined) window.clearTimeout(pollTimer);
-      if (heartbeatTimer !== undefined) window.clearTimeout(heartbeatTimer);
-      pollTimer = heartbeatTimer = undefined;
-      renderLiveState();
-      showInactiveNotice();
+      pauseLive();
     }, IDLE_MS);
+  }
+
+  function pauseLive() {
+    liveActive = false;
+    if (pollTimer !== undefined) window.clearTimeout(pollTimer);
+    if (heartbeatTimer !== undefined) window.clearTimeout(heartbeatTimer);
+    pollTimer = heartbeatTimer = undefined;
+    renderLiveState();
+    showInactiveNotice();
   }
 
   function allVisibleSlotsOccupied() {
@@ -930,6 +1058,14 @@ const notices: Record<string, string> = {
     article.classList.toggle('available', !slot.occupied);
     article.classList.toggle('mine', slot.holder === 'personal');
     article.classList.toggle('managed', Boolean(slot.myBookingId) && slot.holder !== 'personal');
+    article.classList.toggle('past', Boolean(slot.past));
+    article.dataset.past = String(Boolean(slot.past));
+    article.dataset.attendance = slot.attendance ?? '';
+    const attendance = article.querySelector<HTMLElement>('[data-slot-attendance]');
+    if (attendance) {
+      attendance.className = `slot-attendance ${slot.attendance ?? ''}`;
+      attendance.textContent = slot.attendance === 'prezent' ? '✓' : slot.attendance === 'absent' ? '✗' : '';
+    }
     if (openSlot?.article === article && openSlot.signature !== slotSignature(article)) {
       closeDialog();
       if (liveState) liveState.textContent = 'Locul s-a modificat între timp; programul a fost actualizat.';
@@ -1047,6 +1183,8 @@ const notices: Record<string, string> = {
   const holderRadios = [...(slotDialog?.querySelectorAll<HTMLInputElement>('input[type="radio"][name="pentru"]') ?? [])];
   const pickerFilter = slotDialog?.querySelector<HTMLInputElement>('[data-picker-filter]');
   const pickerSelect = slotDialog?.querySelector<HTMLSelectElement>('[data-picker-select]');
+  const devAttendance = slotDialog?.querySelector<HTMLElement>('[data-dev-attendance]');
+  const isPastSlot = (article: HTMLElement | undefined) => article?.dataset.past === 'true';
 
   function selectedHolder(): string {
     if (holderRadios.length === 0) return 'personal';
@@ -1078,8 +1216,12 @@ const notices: Record<string, string> = {
     }
     if (dialogFeedback) dialogFeedback.hidden = true;
     if (dialogCancel) dialogCancel.hidden = !booked;
+    const correcting = isDeveloper && isPastSlot(article);
+    if (devAttendance) devAttendance.hidden = !(correcting && booked);
+    if (dialogCancel) dialogCancel.textContent = correcting ? 'Șterge programarea' : 'Anulează programarea';
+    if (correcting && dialogEyebrow) dialogEyebrow.textContent = 'Corectură în istoric (developer)';
     if (canManage) {
-      if (dialogSubmit) dialogSubmit.textContent = booked ? 'Schimbă titularul' : 'Programează';
+      if (dialogSubmit) dialogSubmit.textContent = correcting ? 'Salvează corectura' : booked ? 'Schimbă titularul' : 'Programează';
       if (pickerFilter) {
         pickerFilter.value = '';
         pickerFilter.dispatchEvent(new Event('input'));
@@ -1144,7 +1286,8 @@ const notices: Record<string, string> = {
     const booking = article.dataset.myBooking ?? '';
     const seat = { interval: article.dataset.sessionId ?? '', loc: article.dataset.seatNumber ?? '' };
     if (canManage) {
-      void submitAction({ actiune: 'preot-programeaza', ...seat, enorias: pickerSelect?.value ?? String(new FormData(dialogForm).get('enorias') ?? '') });
+      const account = pickerSelect?.value ?? String(new FormData(dialogForm).get('enorias') ?? '');
+      void submitAction({ actiune: isDeveloper && isPastSlot(article) ? 'dezvoltator-programeaza' : 'preot-programeaza', ...seat, enorias: account });
     } else if (booking) {
       void submitAction({ actiune: 'schimba-titular', programare: booking, titular: selectedHolder() });
     } else {
@@ -1155,8 +1298,65 @@ const notices: Record<string, string> = {
 
   dialogCancel?.addEventListener('click', () => {
     const booking = openSlot?.article.dataset.myBooking;
-    if (!booking || !window.confirm('Anulați această programare?')) return;
+    if (!booking) return;
+    if (isDeveloper && isPastSlot(openSlot?.article)) {
+      if (window.confirm('Ștergeți definitiv această programare din istoric?')) void submitAction({ actiune: 'dezvoltator-sterge', programare: booking });
+      return;
+    }
+    if (!window.confirm('Anulați această programare?')) return;
     void submitAction({ actiune: canManage ? 'preot-anuleaza' : 'anulare', programare: booking });
+  });
+
+  for (const button of devAttendance?.querySelectorAll<HTMLButtonElement>('[data-dev-status]') ?? []) {
+    button.addEventListener('click', () => {
+      const article = openSlot?.article;
+      if (!article) return;
+      void submitAction({
+        actiune: 'dezvoltator-prezenta',
+        interval: article.dataset.sessionId ?? '',
+        loc: article.dataset.seatNumber ?? '',
+        stare: button.dataset.devStatus ?? '',
+      });
+    });
+  }
+
+  // Solicitare către preot (enoriaș): textul se criptează pe server.
+  const requestDialog = document.querySelector<HTMLDialogElement>('[data-request-dialog]');
+  const requestForm = requestDialog?.querySelector<HTMLFormElement>('[data-request-form]');
+  const requestText = requestDialog?.querySelector<HTMLTextAreaElement>('[data-request-text]');
+  const requestCounter = requestDialog?.querySelector<HTMLElement>('[data-request-counter]');
+  const requestFeedback = requestDialog?.querySelector<HTMLElement>('[data-request-feedback]');
+  document.querySelector('[data-open-request]')?.addEventListener('click', () => {
+    if (requestFeedback) requestFeedback.hidden = true;
+    requestDialog?.showModal();
+    requestText?.focus();
+  });
+  requestDialog?.querySelector('[data-close-request]')?.addEventListener('click', () => requestDialog.close());
+  requestText?.addEventListener('input', () => {
+    if (requestCounter) requestCounter.textContent = `${requestText.value.length} / 300`;
+  });
+  requestForm?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (!priest || !requestText) return;
+    const submit = requestForm.querySelector<HTMLButtonElement>('button[type="submit"]');
+    if (submit) submit.disabled = true;
+    try {
+      const response = await fetch('/api/spovedanie/solicitare', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ actiune: 'trimite', preot: priest, mesaj: requestText.value }),
+      });
+      const result = await response.json().catch(() => ({})) as { error?: string };
+      if (!response.ok) throw new Error(result.error ?? 'Solicitarea nu a putut fi trimisă.');
+      location.reload();
+    } catch (error) {
+      if (requestFeedback) {
+        requestFeedback.textContent = error instanceof Error ? error.message : 'Solicitarea nu a putut fi trimisă.';
+        requestFeedback.hidden = false;
+      }
+    } finally {
+      if (submit) submit.disabled = false;
+    }
   });
 
   if (schedule && priest) {
@@ -1168,8 +1368,11 @@ const notices: Record<string, string> = {
       onStatus: (connected) => {
         if (connected === realtimeConnected) return;
         realtimeConnected = connected;
-        scheduleAvailabilityPoll();
+        // Fără conexiune live, un utilizator deja inactiv nu mai ține citirea la 2 s.
+        if (!connected && userIdle && liveActive && !document.hidden) pauseLive();
+        else scheduleAvailabilityPoll();
       },
+      backgroundMs: canManage ? 30 * 60_000 : 60_000,
     });
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) {
