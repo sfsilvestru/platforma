@@ -101,17 +101,17 @@ self.addEventListener('push', (event) => {
   );
 });
 
-// Fereastra aplicației instalate răspunde că rulează „standalone”; tab-urile browserului nu sunt alese.
-function isAppWindow(client) {
+// Întreabă o fereastră și așteaptă confirmarea; fără răspuns în timp util se consideră refuz.
+function ask(client, message, timeoutMs) {
   return new Promise((resolve) => {
     const channel = new MessageChannel();
-    const timer = setTimeout(() => resolve(false), 300);
+    const timer = setTimeout(() => resolve(false), timeoutMs);
     channel.port1.onmessage = (event) => {
       clearTimeout(timer);
       resolve(event.data === true);
     };
     try {
-      client.postMessage({ type: 'mod-afisare' }, [channel.port2]);
+      client.postMessage(message, [channel.port2]);
     } catch {
       clearTimeout(timer);
       resolve(false);
@@ -119,25 +119,42 @@ function isAppWindow(client) {
   });
 }
 
+// Pagina deschide singură adresa, ca să țină cont de blocarea aplicației (altfel deblocarea ar întoarce la pagina veche).
+async function openIn(client, url) {
+  let focused = client;
+  try {
+    focused = (await client.focus()) || client;
+  } catch {
+    // Unele browsere refuză aducerea în față; se încearcă totuși navigarea.
+  }
+  if (await ask(focused, { type: 'deschide', url }, 1000)) return true;
+  try {
+    await focused.navigate(url);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const target = new URL(localPath(event.notification.data && event.notification.data.url), self.location.origin);
+  // Firefox nu are aplicații instalate separate: se folosește tab-ul existent al platformei.
+  const firefox = /Firefox\//.test(self.navigator.userAgent);
   event.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async (windows) => {
-      const sameOrigin = windows.filter((client) => new URL(client.url).origin === target.origin);
-      const flags = await Promise.all(sameOrigin.map(isAppWindow));
-      const app = sameOrigin.find((_, index) => flags[index]);
-      if (app) {
-        const focused = await app.focus();
-        try {
-          await (focused || app).navigate(target.href);
-        } catch {
-          // Fereastra este deja adusă în față; navigarea poate fi refuzată pentru pagini necontrolate.
-        }
-        return undefined;
-      }
-      // Pe Android, o adresă din aplicația instalată se deschide în aplicație, nu în browser.
-      return self.clients.openWindow(target.href);
-    }),
+    caches
+      .open('notificari')
+      .then((cache) => cache.put('/__tinta-notificare', new Response(JSON.stringify({ url: target.pathname + target.search, at: Date.now() }))))
+      .catch(() => undefined)
+      .then(() => self.clients.matchAll({ type: 'window', includeUncontrolled: true }))
+      .then(async (windows) => {
+        const sameOrigin = windows.filter((client) => new URL(client.url).origin === target.origin);
+        const flags = await Promise.all(sameOrigin.map((client) => ask(client, { type: 'mod-afisare' }, 300)));
+        const app = sameOrigin.find((_, index) => flags[index]);
+        if (app && (await openIn(app, target.href))) return undefined;
+        if (firefox && sameOrigin.length > 0 && (await openIn(sameOrigin[0], target.href))) return undefined;
+        // Pe Android, cu Chrome, o adresă din aplicația instalată se deschide în aplicație, nu în browser.
+        return self.clients.openWindow(target.href);
+      }),
   );
 });

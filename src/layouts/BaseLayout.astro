@@ -104,16 +104,20 @@ const pushKey = profile ? push?.publicKey : undefined;
       </p>
     </footer>
     <script>
-      import { watchAppLock } from '../lib/client/app-lock';
+      import { openFromNotification, watchAppLock } from '../lib/client/app-lock';
       import { isStandalone, syncPush } from '../lib/client/push';
 
       if ('serviceWorker' in navigator) {
         window.addEventListener('load', () => {
           navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
         });
-        // La atingerea unei notificări, service workerul alege fereastra aplicației instalate.
+        // La atingerea unei notificări, service workerul alege fereastra aplicației și îi cere să deschidă pagina.
         navigator.serviceWorker.addEventListener('message', (event) => {
           if (event.data?.type === 'mod-afisare') event.ports[0]?.postMessage(isStandalone());
+          if (event.data?.type === 'deschide' && typeof event.data.url === 'string') {
+            event.ports[0]?.postMessage(true);
+            openFromNotification(event.data.url);
+          }
         });
         navigator.serviceWorker.startMessages();
       }
