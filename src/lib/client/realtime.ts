@@ -10,6 +10,7 @@ export interface LiveUpdatesOptions {
 const REFRESH_MARGIN_MS = 2 * 60_000;
 // Mai multe modificări apropiate (de ex. o salvare în lot) produc o singură reîncărcare.
 const CHANGE_DEBOUNCE_MS = 300;
+const BACKGROUND_DISCONNECT_MS = 60_000;
 
 export function connectConfessionLive(options: LiveUpdatesOptions): boolean {
   const config = document.querySelector<HTMLElement>('[data-realtime]');
@@ -64,9 +65,12 @@ export function connectConfessionLive(options: LiveUpdatesOptions): boolean {
     options.onStatus?.(false);
   }
 
-  // În fundal conexiunea se închide (limita de conexiuni simultane a proiectului).
+  // După un minut în fundal conexiunea se închide (limita de conexiuni simultane a proiectului).
+  let backgroundTimer: number | undefined;
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) stop();
+    if (backgroundTimer !== undefined) window.clearTimeout(backgroundTimer);
+    backgroundTimer = undefined;
+    if (document.hidden) backgroundTimer = window.setTimeout(stop, BACKGROUND_DISCONNECT_MS);
     else void start();
   });
   window.addEventListener('pagehide', stop);

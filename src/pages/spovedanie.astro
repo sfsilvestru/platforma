@@ -5,6 +5,7 @@ import ParishionerPicker from '../components/confession/ParishionerPicker.astro'
 import PushNotifications from '../components/PushNotifications.astro';
 import RealtimeConfig from '../components/RealtimeConfig.astro';
 import { realtimeConnectSrc } from '../lib/realtime/token';
+import { IDLE_DIMMING_COMPONENT } from '../lib/ui/components';
 import { revealRows } from '../lib/personal-data/cipher';
 import { candidateOptions, type CandidateRow } from '../lib/confession/candidates';
 
@@ -124,6 +125,9 @@ const requestedDate = Astro.url.searchParams.get('de_la');
 const startDate = weekdayStart(validDate(requestedDate) ? requestedDate : localDate());
 const endDate = plusDays(startDate, 6);
 const feedback = Astro.url.searchParams.get('stare');
+const idleDimmingResult = await Astro.locals.supabase
+  .from('ui_components').select('visible').eq('key', IDLE_DIMMING_COMPONENT).maybeSingle();
+const idleDimming = (idleDimmingResult.data as { visible: boolean } | null)?.visible === true;
 
 const calendarResult = selected
   ? await Astro.locals.supabase.rpc('confession_calendar', {
@@ -316,6 +320,7 @@ const notices: Record<string, string> = {
         data-live-from={startDate}
         data-live-until={endDate}
         data-can-manage={String(selected.can_manage)}
+        data-idle-dimming={String(idleDimming)}
         data-has-members={String(members.length > 0)}
       >
         <div class="live-status" role="status" aria-live="polite">
@@ -696,6 +701,11 @@ const notices: Record<string, string> = {
   let lastPointerY = window.innerHeight / 2;
   let lastPointerActivity = 0;
   let scrollRefreshTimer: number | undefined;
+  // Inactivitatea (fără interacțiune sau cu fereastra în fundal) se ia în seamă după un minut.
+  const IDLE_MS = 60_000;
+  const dimOnIdle = schedule?.dataset.idleDimming === 'true';
+  let userIdle = false;
+  let backgroundTimer: number | undefined;
   // Cu conexiunea live activă, programul se recitește la fiecare modificare anunțată, nu la câteva secunde.
   let realtimeConnected = false;
 
@@ -779,10 +789,17 @@ const notices: Record<string, string> = {
   function armIdleTimer() {
     if (idleTimer !== undefined) window.clearTimeout(idleTimer);
     if (!liveActive) return;
-    const idleDelay = window.matchMedia('(pointer: coarse)').matches ? 20_000 : 15_000;
     idleTimer = window.setTimeout(() => {
       if (reservationPending) {
         armIdleTimer();
+        return;
+      }
+      if (!dimOnIdle) {
+        // Fără estompare programul rămâne live; doar prezența („Enoriași activi”) nu se mai raportează.
+        userIdle = true;
+        if (heartbeatTimer !== undefined) window.clearTimeout(heartbeatTimer);
+        heartbeatTimer = undefined;
+        scheduleAvailabilityPoll();
         return;
       }
       liveActive = false;
@@ -791,7 +808,7 @@ const notices: Record<string, string> = {
       pollTimer = heartbeatTimer = undefined;
       renderLiveState();
       showInactiveNotice();
-    }, idleDelay);
+    }, IDLE_MS);
   }
 
   function allVisibleSlotsOccupied() {
@@ -824,12 +841,12 @@ const notices: Record<string, string> = {
     pollTimer = window.setTimeout(async () => {
       await refreshAvailability();
       scheduleAvailabilityPoll();
-    }, realtimeConnected || allVisibleSlotsOccupied() ? 60_000 : hasOwnBooking() ? 5_000 : 2_000);
+    }, realtimeConnected || userIdle || allVisibleSlotsOccupied() ? 60_000 : hasOwnBooking() ? 5_000 : 2_000);
   }
 
   function scheduleHeartbeat() {
     if (heartbeatTimer !== undefined) window.clearTimeout(heartbeatTimer);
-    if (!liveActive || document.hidden) return;
+    if (!liveActive || userIdle || document.hidden) return;
     heartbeatTimer = window.setTimeout(async () => {
       await heartbeat();
       scheduleHeartbeat();
@@ -840,6 +857,7 @@ const notices: Record<string, string> = {
     if (document.hidden) return;
     const wasPaused = !liveActive;
     liveActive = true;
+    userIdle = false;
     if (wasPaused) availabilityConnected = false;
     if (inactiveNotice) inactiveNotice.hidden = true;
     renderLiveState();
@@ -865,7 +883,15 @@ const notices: Record<string, string> = {
       }
     }
     if (!liveActive) resumeLive();
-    else armIdleTimer();
+    else {
+      if (userIdle) {
+        userIdle = false;
+        void heartbeat();
+        scheduleHeartbeat();
+        scheduleAvailabilityPoll();
+      }
+      armIdleTimer();
+    }
   }
 
   document.addEventListener('pointermove', (event) => {
@@ -1147,10 +1173,24 @@ const notices: Record<string, string> = {
     });
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) {
-        liveActive = false;
-        clearLiveTimers();
-      } else {
+        if (backgroundTimer !== undefined) window.clearTimeout(backgroundTimer);
+        backgroundTimer = window.setTimeout(() => {
+          liveActive = false;
+          clearLiveTimers();
+          renderLiveState();
+        }, IDLE_MS);
+        return;
+      }
+      if (backgroundTimer !== undefined) window.clearTimeout(backgroundTimer);
+      backgroundTimer = undefined;
+      if (!liveActive) {
         resumeLive();
+      } else {
+        void refreshAvailability();
+        void heartbeat();
+        scheduleAvailabilityPoll();
+        scheduleHeartbeat();
+        armIdleTimer();
       }
       renderLiveState();
     });

@@ -88,7 +88,26 @@ function realtimeConfig(): Promise<RealtimeConfig | null> {
   return cachedRealtime.config;
 }
 
+let cachedVapid: { key: string; vapid: ReturnType<typeof vapidFromEnv> } | undefined;
+
+function vapidKeys() {
+  const key = `${VAPID_PUBLIC_KEY}|${VAPID_PRIVATE_KEY}|${VAPID_SUBJECT}`;
+  if (cachedVapid?.key !== key) cachedVapid = { key, vapid: vapidFromEnv(VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT) };
+  return cachedVapid.vapid;
+}
+
+// Fișierele existente le servește Cloudflare înaintea Workerului; o cale cu extensie ajunsă aici nu există (de obicei scanere).
+const FILE_LIKE_PATH = /\.[A-Za-z0-9]{1,8}$/;
+// Cookie-urile sesiunii Supabase (`sb-<proiect>-auth-token`, eventual împărțite în bucăți).
+const SESSION_COOKIE_RE = /(?:^|;\s*)sb-[^=]*-auth-token/;
+
 export const onRequest = defineMiddleware(async (context, next) => {
+  if (FILE_LIKE_PATH.test(context.url.pathname)) {
+    return new Response('Pagina nu există.', {
+      status: 404,
+      headers: { ...SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'public, max-age=300' },
+    });
+  }
   const pendingHeaders = new Headers();
   const supabase = createSupabaseServerClient(context, pendingHeaders);
   const auth = createSupabaseAuthProvider(supabase, createSupabaseAdminClient);
@@ -101,14 +120,15 @@ export const onRequest = defineMiddleware(async (context, next) => {
   context.locals.readOnly = false;
   context.locals.appLock = appLock();
   context.locals.appLockMode = null;
-  const vapid = vapidFromEnv(VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT);
+  const vapid = vapidKeys();
   context.locals.push = vapid && context.locals.personalData
     ? createPushService(supabase, context.locals.personalData, vapid)
     : null;
   context.locals.realtime = await realtimeConfig();
+  const hasSessionCookie = SESSION_COOKIE_RE.test(context.request.headers.get('Cookie') ?? '');
 
   try {
-    if (await auth.getSessionAuthUserId()) {
+    if (hasSessionCookie && (await auth.getSessionAuthUserId())) {
       const [{ data: profiles }, { data: functions }] = await Promise.all([
         supabase.rpc('my_profile'),
         supabase.rpc('my_functions'),
