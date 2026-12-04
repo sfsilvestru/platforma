@@ -100,12 +100,17 @@ const pushKey = profile ? push?.publicKey : undefined;
     </footer>
     <script>
       import { watchAppLock } from '../lib/client/app-lock';
-      import { syncPush } from '../lib/client/push';
+      import { isStandalone, syncPush } from '../lib/client/push';
 
       if ('serviceWorker' in navigator) {
         window.addEventListener('load', () => {
           navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
         });
+        // La atingerea unei notificări, service workerul alege fereastra aplicației instalate.
+        navigator.serviceWorker.addEventListener('message', (event) => {
+          if (event.data?.type === 'mod-afisare') event.ports[0]?.postMessage(isStandalone());
+        });
+        navigator.serviceWorker.startMessages();
       }
       const root = document.documentElement;
       watchAppLock(root.dataset.appLock);

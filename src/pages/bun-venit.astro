@@ -69,6 +69,11 @@ const pushKey = Astro.locals.readOnly ? undefined : Astro.locals.push?.publicKey
           Primiți o notificare când sunteți chemat(ă) la spovedanie, când se publică locuri noi sau când o programare a
           dumneavoastră se modifică. Pe ecranul blocat apare doar „Aveți o notificare nouă.”, fără detalii.
         </p>
+        <p class="app-hint" data-push-app-hint hidden>
+          Dacă ați instalat aplicația, activați notificările din aplicație (deschideți „Sf. Silvestru” de pe ecranul
+          principal și apăsați pe logo), nu din browser. Altfel notificările apar ca notificări ale browserului și
+          deschid browserul.
+        </p>
         <button type="button" class="btn" data-push-toggle disabled>
           <Bell size={18} aria-hidden="true" />
           <span data-push-label>Activează notificările</span>
@@ -150,6 +155,13 @@ const pushKey = Astro.locals.readOnly ? undefined : Astro.locals.push?.publicKey
     margin: 0;
     font-size: 1.15rem;
   }
+
+  .app-hint {
+    padding: 0.75rem 1rem;
+    border: 1px solid var(--accent);
+    border-radius: 0.6rem;
+    background: var(--surface-2);
+  }
 </style>
 
 <script>
@@ -224,6 +236,8 @@ const pushKey = Astro.locals.readOnly ? undefined : Astro.locals.push?.publicKey
 
   async function initPush() {
     if (!pushToggle || !pushKey) return;
+    const hint = document.querySelector<HTMLElement>('[data-push-app-hint]');
+    if (hint) hint.hidden = !isAndroid || isStandalone();
     if (isIos() && !isStandalone()) {
       renderPush('Pe iPhone și iPad, notificările funcționează doar în aplicația instalată (iOS 16.4 sau mai nou).');
       return;

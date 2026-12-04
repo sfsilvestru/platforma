@@ -89,26 +89,54 @@ self.addEventListener('push', (event) => {
       body: typeof data.body === 'string' ? data.body : 'Aveți o notificare nouă.',
       icon: '/icons/icon-192.png',
       badge: '/icons/badge-96.png',
+      lang: 'ro',
       tag,
-      renotify: tag === 'chemare',
+      timestamp: Date.now(),
+      silent: false,
+      vibrate: tag === 'chemare' ? [300, 120, 300, 120, 300] : [200, 100, 200],
+      renotify: true,
       requireInteraction: tag === 'chemare',
       data: { url: localPath(data.url) },
     }),
   );
 });
 
+// Fereastra aplicației instalate răspunde că rulează „standalone”; tab-urile browserului nu sunt alese.
+function isAppWindow(client) {
+  return new Promise((resolve) => {
+    const channel = new MessageChannel();
+    const timer = setTimeout(() => resolve(false), 300);
+    channel.port1.onmessage = (event) => {
+      clearTimeout(timer);
+      resolve(event.data === true);
+    };
+    try {
+      client.postMessage({ type: 'mod-afisare' }, [channel.port2]);
+    } catch {
+      clearTimeout(timer);
+      resolve(false);
+    }
+  });
+}
+
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const target = new URL(localPath(event.notification.data && event.notification.data.url), self.location.origin);
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async (windows) => {
-      for (const client of windows) {
-        if (new URL(client.url).origin === target.origin && 'focus' in client) {
-          await client.focus();
-          if ('navigate' in client) return client.navigate(target.href);
-          return undefined;
+      const sameOrigin = windows.filter((client) => new URL(client.url).origin === target.origin);
+      const flags = await Promise.all(sameOrigin.map(isAppWindow));
+      const app = sameOrigin.find((_, index) => flags[index]);
+      if (app) {
+        const focused = await app.focus();
+        try {
+          await (focused || app).navigate(target.href);
+        } catch {
+          // Fereastra este deja adusă în față; navigarea poate fi refuzată pentru pagini necontrolate.
         }
+        return undefined;
       }
+      // Pe Android, o adresă din aplicația instalată se deschide în aplicație, nu în browser.
       return self.clients.openWindow(target.href);
     }),
   );
