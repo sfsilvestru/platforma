@@ -14,6 +14,7 @@ interface SettingsRow {
   inbound_enabled: boolean;
   forward_mode: 'platforma' | 'direct';
   storage_primary: string | null;
+  relay_receive: boolean;
 }
 interface MailboxRow {
   mailbox_id: string;
@@ -23,6 +24,7 @@ interface MailboxRow {
   owner_account_id: number | null;
   owner_name: string | null;
   is_active: boolean;
+  receive_external: boolean;
   members: { account_id: number; display_name: string }[];
 }
 interface TemplateRow { id: string; name: string; subject: string; body: string }
@@ -52,7 +54,7 @@ const [settingsResult, mailboxesResult, templatesResult, registryResult, integra
 const loadError = settingsResult?.error || mailboxesResult?.error || templatesResult?.error || registryResult?.error;
 if (loadError) console.error('Panou developer: corespondența nu a putut fi încărcată', { code: loadError.code });
 const settings = ((settingsResult?.data ?? []) as SettingsRow[])[0]
-  ?? { domain: null, relay_local: 'platforma', inbound_enabled: false, forward_mode: 'platforma', storage_primary: null };
+  ?? { domain: null, relay_local: 'platforma', inbound_enabled: false, forward_mode: 'platforma', storage_primary: null, relay_receive: true };
 const mailboxes = await Promise.all(
   ((mailboxesResult?.data ?? []) as MailboxRow[]).map(async (row) => ({
     ...row,
@@ -70,6 +72,17 @@ const parishBox = parishBoxes[0] ?? null;
 const parishAddress = parishBox?.local && settings.domain ? `${parishBox.local}@${settings.domain}` : null;
 const parishLabel = parishAddress ?? `contact${domainSuffix}`;
 const relayAddress = `${settings.relay_local}${domainSuffix}`;
+// Adresele domeniului, cu primirea din exterior (comutator) și regula Cloudflare (citită după afișare).
+const domainRows = settings.domain ? [
+  ...mailboxes.map((box) => ({
+    mailbox: box.mailbox_id as string | null,
+    address: `${box.local}@${settings.domain}`,
+    target: box.kind === 'parohie' ? `Căsuța parohiei: ${box.name}` : `Preot: ${box.owner ?? `ID ${box.owner_account_id}`}`,
+    receive: box.receive_external,
+    inactive: !box.is_active,
+  })),
+  { mailbox: null, address: `${settings.relay_local}@${settings.domain}`, target: 'Adresa platformei (răspunsuri din adresele înregistrate)', receive: settings.relay_receive, inactive: false },
+] : [];
 
 const registry = await Promise.all(((registryResult?.data ?? []) as RegistryRow[]).map(async (row) => {
   const name = (await reveal(cipher, 'display_name', row.owner_name)) ?? '';
@@ -311,9 +324,54 @@ const providerText = activeProvider
   <IntegrationGroup
     id="coresp-dns"
     title="DNS, recepție și redirecționare"
-    intro="Adaptorul Cloudflare este opțional: verifică Email Routing, trimite toate adresele domeniului către Worker (catch-all) și înregistrează adresele din registru ca destinații, necesare doar redirecționării directe."
+    intro="Adaptorul Cloudflare (opțional, dar recomandat) creează și șterge regulile Email Routing „adresă → Worker” din lista de mai jos, gestionează regula catch-all și înregistrează adresele din registru ca destinații (necesare doar redirecționării directe). Configurați-l, bifați „Activată” și apăsați „Testează”."
     keys={keysWith('mail_dns.')}
   >
+    <div class="domain-addresses" data-domain-addresses>
+      <h3>Adrese pe domeniu</h3>
+      <p class="muted intro">
+        Adresele noi primesc implicit din exterior. „Dezactivează” oprește primirea în platformă și șterge regula Cloudflare a
+        adresei; „Activează” o pornește și creează regula către Worker. Primirea are nevoie și de bifa „Primește e-mailuri externe”
+        (sus{settings.inbound_enabled ? ', activă' : ', acum oprită'}).
+        {!routingEnabled && ' Fără adaptorul Cloudflare activ, regulile „Send to a Worker” se creează manual în Email Routing.'}
+      </p>
+      {domainRows.length === 0 ? <p class="muted">Salvați mai întâi domeniul și adresa parohiei (sus).</p> : (
+        <div class="dev-table-wrap">
+          <table class="dev-table registry">
+            <thead><tr><th>Adresă</th><th>Destinație</th><th>Primire din exterior</th><th>Regula Cloudflare</th><th class="right">Acțiune</th></tr></thead>
+            <tbody>
+              {domainRows.map((row) => (
+                <tr>
+                  <td class="wrap"><code>{row.address}</code></td>
+                  <td>{row.target}</td>
+                  <td>
+                    <span class="state" data-ok={String(row.receive && !row.inactive && settings.inbound_enabled)}>
+                      {row.inactive ? 'Căsuță inactivă' : !row.receive ? 'Oprită' : settings.inbound_enabled ? 'Activă' : 'Activă (recepția generală e oprită)'}
+                    </span>
+                  </td>
+                  <td><span class="state" data-ok="neutral" data-rule={row.address}>{routingEnabled ? '…' : '—'}</span></td>
+                  <td class="right">
+                    {row.receive ? (
+                      <button type="button" class="btn small-btn danger-btn" data-receive="false" data-mailbox={row.mailbox ?? ''} data-address={row.address} disabled={disabled}>Dezactivează</button>
+                    ) : (
+                      <button type="button" class="btn small-btn" data-receive="true" data-mailbox={row.mailbox ?? ''} data-address={row.address} disabled={disabled}>Activează</button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {routingEnabled && <p class="muted note" data-catchall>Regula catch-all: se verifică…</p>}
+      <div class="dns-actions">
+        <button type="button" class="btn" data-dns="dns_rules_sync" disabled={disabled || !routingEnabled}>Sincronizează regulile cu Cloudflare</button>
+        <button type="button" class="btn" data-dns="dns_route" disabled={disabled || !routingEnabled}>Catch-all către Worker</button>
+        <button type="button" class="btn" data-dns="dns_catchall_off" disabled={disabled || !routingEnabled}>Oprește catch-all</button>
+        <p class="muted note" role="status" aria-live="polite" data-dns-status></p>
+      </div>
+    </div>
+
     <form class="grid-form mode-form" data-forward-mode>
       <fieldset disabled={disabled}>
         <legend>Redirecționarea mesajelor primite</legend>
@@ -328,10 +386,6 @@ const providerText = activeProvider
         <div class="actions"><button class="btn btn-primary" type="submit">Salvează modul</button></div>
       </fieldset>
     </form>
-    <div class="dns-actions">
-      <button type="button" class="btn" data-dns="dns_route" disabled={disabled}>Catch-all către Worker</button>
-      <p class="muted note" role="status" aria-live="polite" data-dns-status></p>
-    </div>
   </IntegrationGroup>
 
   <IntegrationGroup
@@ -417,6 +471,9 @@ const providerText = activeProvider
   .member-form { display: flex; gap: 0.35rem; }
   .member-form .input { min-height: 2.25rem; max-width: 8rem; padding: 0.3rem 0.5rem; }
   .mode-form { margin-top: 1rem; padding-top: 0.9rem; border-top: 1px solid var(--border); }
+  .domain-addresses { margin-top: 1rem; padding-top: 0.9rem; border-top: 1px solid var(--border); }
+  .domain-addresses h3 { margin-top: 0; }
+  .domain-addresses .note { margin: 0.7rem 0 0; font-size: 0.85rem; }
   .mode-form legend { margin-bottom: 0.5rem; font-weight: 700; }
   .mode-form .check { align-items: flex-start; }
   .mode-form .check input { margin-top: 0.25rem; }
@@ -435,17 +492,26 @@ const providerText = activeProvider
 
   const panel = document.querySelector<HTMLElement>('[data-mail-admin]');
   const feedback = panel?.querySelector<HTMLElement>('[data-feedback]');
+  const NOTICE_KEY = 'corespondenta-avertisment';
+  const showFeedback = (message: string) => {
+    if (!feedback) return;
+    feedback.textContent = message;
+    feedback.hidden = false;
+    feedback.scrollIntoView({ block: 'nearest' });
+  };
+  const pending = sessionStorage.getItem(NOTICE_KEY);
+  if (pending) {
+    sessionStorage.removeItem(NOTICE_KEY);
+    showFeedback(pending);
+  }
   const send = async (body: Record<string, unknown>) => {
     const result = await postJson('/api/developer/corespondenta', body);
     if (result.ok) {
+      if (typeof result.data.warning === 'string') sessionStorage.setItem(NOTICE_KEY, result.data.warning);
       window.location.reload();
       return;
     }
-    if (feedback) {
-      feedback.textContent = result.error;
-      feedback.hidden = false;
-      feedback.scrollIntoView({ block: 'nearest' });
-    }
+    showFeedback(result.error);
   };
   const values = (form: HTMLFormElement) => Object.fromEntries([...new FormData(form).entries()].map(([key, value]) => [key, String(value)]));
 
@@ -499,6 +565,14 @@ const providerText = activeProvider
       void send({ action: 'forward_state', mailbox: button.dataset.mailbox || null, forward: button.dataset.forward || null, active });
     });
   }
+  for (const button of panel?.querySelectorAll<HTMLButtonElement>('[data-receive]') ?? []) {
+    button.addEventListener('click', () => {
+      const enabled = button.dataset.receive === 'true';
+      if (!enabled && !window.confirm(`Opriți primirea din exterior pentru ${button.dataset.address}? Mesajele vor fi respinse.`)) return;
+      button.disabled = true;
+      void send({ action: 'receive', mailbox: button.dataset.mailbox || null, enabled });
+    });
+  }
   for (const button of panel?.querySelectorAll<HTMLButtonElement>('[data-forward-remove]') ?? []) {
     button.addEventListener('click', () => {
       if (window.confirm(`Eliminați ${button.dataset.address ?? 'adresa'} din registru?`)) void send({ action: 'forward_remove', forward: button.dataset.forwardRemove });
@@ -512,7 +586,8 @@ const providerText = activeProvider
   for (const button of panel?.querySelectorAll<HTMLButtonElement>('[data-dns]') ?? []) {
     const dnsStatus = button.closest('.dns-actions')?.querySelector<HTMLElement>('[data-dns-status]');
     button.addEventListener('click', async () => {
-      if (button.dataset.dns === 'dns_route' && !window.confirm('Regula catch-all va trimite toate adresele domeniului către Worker (adresele necunoscute sunt respinse de platformă). Continuați?')) return;
+      if (button.dataset.dns === 'dns_route' && !window.confirm('Regula catch-all va trimite toate adresele domeniului către Worker (adresele necunoscute sau oprite sunt respinse de platformă). Continuați?')) return;
+      if (button.dataset.dns === 'dns_catchall_off' && !window.confirm('Opriți regula catch-all? Vor primi doar adresele cu regulă proprie către Worker.')) return;
       button.disabled = true;
       if (dnsStatus) dnsStatus.textContent = 'Se lucrează…';
       const result = await postJson('/api/developer/corespondenta', { action: button.dataset.dns });
@@ -521,21 +596,48 @@ const providerText = activeProvider
     });
   }
 
-  // Starea destinațiilor în Cloudflare se citește după afișare, ca pagina să nu aștepte API-ul extern.
+  // Starea din Cloudflare se citește după afișare, ca pagina să nu aștepte API-ul extern.
   const registry = panel?.querySelector<HTMLElement>('[data-registry]');
   const cloudflareCells = [...(registry?.querySelectorAll<HTMLElement>('[data-cloudflare]') ?? [])];
-  if (registry?.dataset.routing === 'true' && cloudflareCells.length) {
+  const ruleCells = [...(panel?.querySelectorAll<HTMLElement>('[data-rule]') ?? [])];
+  const catchAllNote = panel?.querySelector<HTMLElement>('[data-catchall]');
+  const paint = (cell: HTMLElement, [label, ok]: [string, string]) => {
+    cell.textContent = label;
+    cell.dataset.ok = ok;
+  };
+  if (registry?.dataset.routing === 'true') {
     void postJson('/api/developer/corespondenta', { action: 'dns_status' }).then((result) => {
-      const labels: Record<string, [string, string]> = {
+      const unavailable: [string, string] = ['Indisponibil', 'false'];
+      const data = result.ok ? result.data as {
+        statuses: { email: string; state: string }[];
+        addresses: { address: string; state: string }[];
+        catchAll: string;
+      } : null;
+      const destinationLabels: Record<string, [string, string]> = {
         confirmata: ['Confirmată', 'true'],
         in_asteptare: ['În așteptare', 'false'],
         neinregistrata: ['Neînregistrată', 'neutral'],
+        eroare: unavailable,
       };
-      const states = new Map(result.ok ? (result.data.statuses as { email: string; state: string }[]).map((item) => [item.email, item.state]) : []);
+      const destinations = new Map((data?.statuses ?? []).map((item) => [item.email, item.state]));
       for (const cell of cloudflareCells) {
-        const [label, ok] = result.ok ? labels[states.get(cell.dataset.cloudflare ?? '') ?? 'neinregistrata'] : ['Indisponibil', 'false'];
-        cell.textContent = label;
-        cell.dataset.ok = ok;
+        paint(cell, data ? destinationLabels[destinations.get(cell.dataset.cloudflare ?? '') ?? 'neinregistrata'] : unavailable);
+      }
+      const viaCatchAll = data?.catchAll === 'worker';
+      const ruleLabels: Record<string, [string, string]> = {
+        worker: ['Regulă → Worker', 'true'],
+        lipsa: viaCatchAll ? ['Prin catch-all', 'true'] : ['Fără regulă', 'false'],
+        oprita: viaCatchAll ? ['Regulă oprită (catch-all)', 'neutral'] : ['Regulă oprită', 'false'],
+        alta: ['Altă acțiune', 'false'],
+        eroare: unavailable,
+      };
+      const rules = new Map((data?.addresses ?? []).map((item) => [item.address, item.state]));
+      for (const cell of ruleCells) paint(cell, data ? ruleLabels[rules.get(cell.dataset.rule ?? '') ?? 'lipsa'] : unavailable);
+      if (catchAllNote) {
+        catchAllNote.textContent = !data ? (result.ok ? '' : `Cloudflare: ${result.error}`)
+          : data.catchAll === 'worker' ? 'Regula catch-all: trimite toate adresele domeniului către Worker (adresele oprite sunt respinse de platformă).'
+            : data.catchAll === 'alta' ? 'Regula catch-all: activă, dar nu către acest Worker.'
+              : data.catchAll === 'oprita' ? 'Regula catch-all: oprită (primesc doar adresele cu regulă proprie).' : 'Regula catch-all: indisponibilă.';
       }
     });
   }

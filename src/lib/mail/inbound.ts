@@ -45,6 +45,7 @@ interface InboundSettings {
   relay_local: string;
   inbound_enabled: boolean;
   forward_mode: 'platforma' | 'direct';
+  relay_receive?: boolean;
 }
 
 interface InboundRoute {
@@ -73,7 +74,9 @@ export async function processInbound(deps: InboundDeps, envelope: InboundEnvelop
   if (!to) return reject('Destinatar invalid.');
   const { local, domain } = splitAddress(to);
   if (domain !== settings.domain) return reject('Domeniu necunoscut.');
-  if (local === settings.relay_local) return relay(deps, cipher, settings.domain, envelope, from);
+  if (local === settings.relay_local) {
+    return settings.relay_receive === false ? reject('Adresă inexistentă.') : relay(deps, cipher, settings.domain, envelope, from);
+  }
   if (!from) return reject('Expeditor invalid.');
 
   const [localLookup, senderLookup] = await Promise.all([cipher.lookup('email', local), cipher.lookup('email', from)]);

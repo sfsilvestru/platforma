@@ -332,6 +332,26 @@ describe('recepție, redirecționare și anunțuri', () => {
     expect((await registry()).find((row) => row.source === 'parohie')).toMatchObject({ verified: false, blocked: false });
   });
 
+  it('primirea din exterior se oprește pe adresă; adresele noi primesc implicit', async () => {
+    const personal = await createMailbox(developer, 'preot', 'pr.test', priest);
+    const routed = async () => (await server('select mailbox_id from public.mail_inbound_route($1, null)', [lookup('pr.test')])).length;
+    const relay = async () => (await server<{ relay_receive: boolean }>('select relay_receive from public.mail_inbound_settings()'))[0].relay_receive;
+    expect(await routed()).toBe(1);
+    expect(await relay()).toBe(true);
+    await expect(as(priest, 'select public.mail_admin_set_receive($1, false)', [personal])).rejects.toThrow(/Neautorizat/);
+
+    await as(developer, 'select public.mail_admin_set_receive($1, false)', [personal]);
+    await as(developer, 'select public.mail_admin_set_receive(null, false)');
+    expect(await routed()).toBe(0);
+    expect(await relay()).toBe(false);
+    const [box] = await as<{ receive_external: boolean }>(developer, 'select receive_external from public.mail_admin_mailboxes() where mailbox_id = $1', [personal]);
+    expect(box.receive_external).toBe(false);
+
+    await as(developer, 'select public.mail_admin_set_receive($1, true)', [personal]);
+    expect(await routed()).toBe(1);
+    await expect(as(priest, 'select public.mail_routing_integration()')).rejects.toThrow(/permission denied/);
+  });
+
   it('preotul își alege o singură dată adresa personală; developerul o poate modifica', async () => {
     const info = (actor: string) => as<{ can_claim: boolean; domain: string; relay_local: string }>(actor, 'select * from public.mail_address_claim_info()');
     const claim = (actor: string, local: string) => as<{ id: string }>(actor, 'select public.mail_claim_address($1, $2) as id', [seal(local), lookup(local)]);
