@@ -9,7 +9,7 @@ const ACCOUNT_SUFFIX_RE = /·\s*ID\s+(\d{1,12})$/;
 const ATTENDANCE: Record<string, 'prezent' | 'absent' | null> = { prezent: 'prezent', absent: 'absent', neconsemnat: null };
 const NOTICE_KINDS = new Set(['intarziere', 'absenta', 'sosire']);
 const DELAYS = new Set([5, 10, 15, 30]);
-const SEAT_ACTIONS = new Set([...Object.keys(ATTENDANCE), 'inlocuire', 'revenire', 'cheama', 'vazut-chemare']);
+const SEAT_ACTIONS = new Set([...Object.keys(ATTENDANCE), 'inlocuire', 'revenire', 'cheama', 'vazut-chemare', 'vazut-membru', 'ascunde-chemare']);
 
 function value(form: FormData, key: string): string {
   const field = form.get(key);
@@ -67,6 +67,10 @@ export const POST: APIRoute = async ({ request, url, locals }) => {
     result = await locals.supabase.rpc('call_confession_attendee', { p_slot: slot, p_seat: seat });
   } else if (action === 'vazut-chemare') {
     result = await locals.supabase.rpc('mark_confession_call_seen', { p_slot: slot, p_seat: seat });
+  } else if (action === 'vazut-membru') {
+    result = await locals.supabase.rpc('mark_represented_call_seen', { p_slot: slot, p_seat: seat });
+  } else if (action === 'ascunde-chemare') {
+    result = await locals.supabase.rpc('hide_confession_call', { p_slot: slot, p_seat: seat });
   } else if (action === 'anunta') {
     const kind = value(form, 'tip');
     const delay = kind === 'intarziere' ? Number(value(form, 'minute')) : null;

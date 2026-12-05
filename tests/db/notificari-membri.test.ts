@@ -70,6 +70,27 @@ describe('notificările membrilor pentru administratorul grupului', () => {
     const own = await as<{ mine: boolean; represented: boolean; represented_name: string | null }>(member,
       `select mine, represented, represented_name from public.confession_live_seats('alexandru_gherasim', ${day}) where seat_number = 1`);
     expect(own).toEqual([{ mine: true, represented: false, represented_name: null }]);
+
+    await expect(as(priest, 'select public.mark_represented_call_seen($1, 1)', [slot])).rejects.toThrow(/Neautorizat/);
+    await as(owner, 'select public.mark_represented_call_seen($1, 1)', [slot]);
+    const after = await as<{ represented_call_at: string | null }>(owner,
+      `select represented_call_at from public.confession_live_seats('alexandru_gherasim', ${day}) where seat_number = 1`);
+    expect(after).toEqual([{ represented_call_at: null }]);
+
+    // Confirmarea părintelui rămâne vizibilă (ca văzută) pentru membru, până o ascunde și el.
+    const ownCall = `select call_at, call_seen from public.confession_live_seats('alexandru_gherasim', ${day}) where seat_number = 1`;
+    expect(await as(member, ownCall)).toEqual([{ call_at: expect.anything(), call_seen: true }]);
+    await expect(as(priest, 'select public.hide_confession_call($1, 1)', [slot])).rejects.toThrow(/Neautorizat/);
+    await as(member, 'select public.hide_confession_call($1, 1)', [slot]);
+    expect(await as(member, ownCall)).toEqual([{ call_at: null, call_seen: false }]);
+
+    // O chemare nouă reapare pentru toți.
+    await db.query("update public.confession_notices set created_at = now() - interval '2 minutes'");
+    await as(priest, 'select public.call_confession_attendee($1, 1)', [slot]);
+    expect(await as(member, ownCall)).toEqual([{ call_at: expect.anything(), call_seen: false }]);
+    expect(await as(owner,
+      `select represented_call_seen from public.confession_live_seats('alexandru_gherasim', ${day}) where seat_number = 1 and represented_call_at is not null`))
+      .toEqual([{ represented_call_seen: false }]);
   });
 });
 

@@ -120,6 +120,13 @@ const effectivePrimary = enabledStorage.some((integration) => integration.key ==
             <p class="muted note">Token API cu permisiunile Zone → Email Routing Rules: Edit și Account → Email Routing Addresses: Edit. Numele Workerului: <code>platforma-staging</code> / <code>platforma-production</code>.</p>
           )}
           {isEmail && (
+            <p class="muted note">
+              Adresa expeditor implicită trimite invitațiile și notificările platformei: folosiți adresa căsuței parohiei (ex.
+              <code>contact@…</code>). Mesajele căsuțelor pleacă de la adresele lor, iar copiile redirecționate de la adresa
+              platformei; toate trebuie să fie pe domeniul autentificat la furnizor.
+            </p>
+          )}
+          {isEmail && (
             <form class="email-test" data-email-test>
               <label class="field">
                 <span>Trimite un e-mail de test către</span>
@@ -192,9 +199,11 @@ const effectivePrimary = enabledStorage.some((integration) => integration.key ==
         const toggle = panel.querySelector<HTMLInputElement>(`[data-integration-toggle="${key}"]`);
         const fieldset = form.querySelector('fieldset');
         if (!key || !fieldset) return;
+        // Valorile se citesc înainte de dezactivare: FormData ignoră câmpurile dintr-un fieldset dezactivat.
+        const config = formValues(form);
         fieldset.disabled = true;
         const result = await postJson('/api/developer/integrari', {
-          action: 'save', key, enabled: toggle?.checked ?? false, config: formValues(form),
+          action: 'save', key, enabled: toggle?.checked ?? false, config,
         });
         if (result.ok) {
           window.location.reload();

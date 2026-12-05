@@ -19,6 +19,10 @@ if (!readOnly) {
 const requested = Astro.url.searchParams.get('casuta');
 const initial = mailboxes.find((box) => box.id === requested)?.id ?? mailboxes[0]?.id ?? '';
 const hasExternal = mailboxes.some((box) => box.kind !== 'intern');
+// Preotul fără căsuță personală își poate alege adresa (o singură dată).
+const claimResult = readOnly || loadError ? null : await supabase.rpc('mail_address_claim_info');
+const claim = ((claimResult?.data ?? []) as { can_claim: boolean; domain: string | null }[])[0];
+const claimDomain = claim?.can_claim ? claim.domain : null;
 ---
 
 <AppLayout title="Corespondență">
@@ -33,6 +37,27 @@ const hasExternal = mailboxes.some((box) => box.kind !== 'intern');
     </header>
     {readOnly && <p class="muted">Indisponibil în modul doar citire.</p>}
     {loadError && <p class="alert alert-error" role="alert">Corespondența nu a putut fi încărcată. Reîncărcați pagina.</p>}
+    {claimDomain && (
+      <section class="card claim" aria-labelledby="titlu-adresa-personala">
+        <h2 id="titlu-adresa-personala">Adresa dumneavoastră de e-mail</h2>
+        <p class="muted">
+          Alegeți adresa personală a căsuței de preot. Mesajele trimise la ea ajung în căsuța din platformă (și, opțional,
+          în adresa privată aleasă în setările căsuței), iar mesajele către enoriași pleacă de la ea. Până atunci scrieți din
+          căsuța parohiei. Adresa se alege o singură dată; ulterior o poate modifica doar developerul.
+        </p>
+        <form class="claim-form" data-claim-form>
+          <label class="field">
+            <span>Adresa</span>
+            <span class="claim-address">
+              <input class="input" name="local_part" required maxlength="64" autocomplete="off" placeholder="ioan.popescu" pattern="[a-z0-9]([a-z0-9._\-]*[a-z0-9])?" />
+              <span>@{claimDomain}</span>
+            </span>
+          </label>
+          <button type="submit" class="btn btn-primary">Creează adresa</button>
+          <p class="muted claim-status" role="status" aria-live="polite" data-claim-status></p>
+        </form>
+      </section>
+    )}
     {!readOnly && !loadError && mailboxes.length > 0 && <Mailbox mailboxes={mailboxes} initial={initial} />}
   </div>
 </AppLayout>
@@ -40,4 +65,33 @@ const hasExternal = mailboxes.some((box) => box.kind !== 'intern');
 <style>
   .mail-page { display: grid; gap: 1.25rem; }
   header p { max-width: 48rem; margin: 0.6rem auto 0; text-align: center; }
+  .claim h2 { margin-top: 0; font-size: 1.1rem; }
+  .claim-form { display: flex; flex-wrap: wrap; align-items: end; gap: 0.75rem; }
+  .claim-form .field { flex: 1 1 18rem; display: grid; gap: 0.3rem; }
+  .claim-address { display: flex; align-items: center; gap: 0.4rem; overflow-wrap: anywhere; }
+  .claim-status { flex-basis: 100%; margin: 0; }
+  .claim-status:empty { display: none; }
 </style>
+
+<script>
+  import { postJson } from '../lib/client/post-json';
+
+  const form = document.querySelector<HTMLFormElement>('[data-claim-form]');
+  form?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const status = form.querySelector<HTMLElement>('[data-claim-status]');
+    const input = form.querySelector<HTMLInputElement>('input[name="local_part"]');
+    const local = input?.value.trim().toLowerCase() ?? '';
+    const domain = form.querySelector('.claim-address span')?.textContent ?? '';
+    if (!local || !window.confirm(`Creați adresa ${local}${domain}? Ulterior o poate modifica doar developerul.`)) return;
+    const button = form.querySelector<HTMLButtonElement>('button[type="submit"]');
+    if (button) button.disabled = true;
+    const result = await postJson('/api/corespondenta/setari', { action: 'claim_address', local_part: local });
+    if (result.ok) {
+      window.location.reload();
+      return;
+    }
+    if (button) button.disabled = false;
+    if (status) status.textContent = result.error;
+  });
+</script>
