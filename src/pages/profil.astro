@@ -15,7 +15,7 @@ const [optionsResult, assignmentResult, personalInfoResult, groupsResult, deleti
   profile
     ? Astro.locals.supabase
       .from('profiles')
-      .select('display_name, email, phone, account_id')
+      .select('display_name, last_name, first_name, email, phone, account_id, is_env_developer')
       .eq('id', profile.id)
       .maybeSingle()
     : Promise.resolve({ data: null, error: null }),
@@ -27,16 +27,22 @@ const [optionsResult, assignmentResult, personalInfoResult, groupsResult, deleti
 ]);
 const storedInfo = personalInfoResult.data as {
   display_name: string;
+  last_name: string | null;
+  first_name: string | null;
   email: string | null;
   phone: string | null;
   account_id: number;
+  is_env_developer: boolean;
 } | null;
 const personalInfo = storedInfo && {
   ...storedInfo,
   display_name: await reveal(personalData, 'display_name', storedInfo.display_name),
+  last_name: await reveal(personalData, 'last_name', storedInfo.last_name),
+  first_name: await reveal(personalData, 'first_name', storedInfo.first_name),
   email: await reveal(personalData, 'email', storedInfo.email),
   phone: await reveal(personalData, 'phone', storedInfo.phone),
 };
+const canEditPersonalData = Boolean(hasDatabaseProfile && personalInfo && personalData);
 
 interface MyGroup {
   group_id: string;
@@ -65,7 +71,7 @@ const priests = (optionsResult.data ?? []) as { priest_key: string; display_name
 const assignment = ((assignmentResult.data ?? []) as {
   assigned_priest_key: string | null;
   assigned_priest_name: string | null;
-  minimum_booking_interval_days: number;
+  minimum_booking_interval_days: number | null;
   upcoming_other_bookings: number;
 }[])[0];
 const feedback = Astro.url.searchParams.get('stare');
@@ -78,6 +84,17 @@ const NOTICES: Record<string, { text: string; error?: boolean }> = {
   'stergere-cerere': { text: 'Cererea de ștergere a contului a fost înregistrată. Parohia o va procesa și vă va contacta dacă este nevoie.' },
   'stergere-anulare': { text: 'Cererea de ștergere a fost anulată.' },
   'eroare-cont': { text: 'Operația nu a putut fi efectuată. Încercați din nou.', error: true },
+  'date-salvate': { text: 'Datele personale au fost actualizate.' },
+  'date-nume': { text: 'Numele vizual trebuie să aibă 2–80 de caractere, să conțină litere și să nu fie un e-mail.', error: true },
+  'date-nume-familie': { text: 'Numele de familie este obligatoriu (cel mult 80 de caractere, cu litere).', error: true },
+  'date-prenume': { text: 'Prenumele este obligatoriu (cel mult 80 de caractere, cu litere).', error: true },
+  'date-email': { text: 'Adresa de e-mail nu este validă.', error: true },
+  'date-telefon': { text: 'Numărul de telefon nu este valid.', error: true },
+  'date-parola': { text: 'Pentru schimbarea numelui vizual, a e-mailului sau a telefonului introduceți parola curentă corectă.', error: true },
+  'date-duplicat': { text: 'Numele vizual, e-mailul sau telefonul este deja folosit de alt cont.', error: true },
+  'date-developer': { text: 'Numele vizual al developerului principal se schimbă doar din variabilele Workerului.', error: true },
+  'date-indisponibile': { text: 'Criptarea datelor personale nu este configurată. Contactați developerul.', error: true },
+  'date-eroare': { text: 'Datele personale nu au putut fi salvate. Încercați din nou.', error: true },
 };
 const notice = feedback ? NOTICES[feedback] : undefined;
 ---
@@ -102,14 +119,75 @@ const notice = feedback ? NOTICES[feedback] : undefined;
     {assignmentResult.error && <p class="alert alert-error" role="alert">Duhovnicul asignat nu a putut fi încărcat.</p>}
     {personalInfoResult.error && <p class="alert alert-error" role="alert">Datele personale nu au putut fi încărcate.</p>}
 
-    <section class="personal-info" aria-labelledby="personal-info-title">
+    <section class="personal-info" id="date-personale" aria-labelledby="personal-info-title">
       <SectionHeading id="personal-info-title" level="h2" title="Date personale" icon="user" />
       <dl class="personal-info-grid">
-        <div><dt>Nume și prenume</dt><dd>{personalInfo?.display_name ?? profile?.display_name ?? 'Necompletat'}</dd></div>
+        <div><dt>Nume vizual</dt><dd>{personalInfo?.display_name ?? profile?.display_name ?? 'Necompletat'}</dd></div>
+        <div><dt>ID cont</dt><dd>{personalInfo?.account_id ?? profile?.account_id ?? 'Necompletat'}</dd></div>
+        <div><dt>Nume de familie</dt><dd>{personalInfo?.last_name ?? 'Necompletat'}</dd></div>
+        <div><dt>Prenume</dt><dd>{personalInfo?.first_name ?? 'Necompletat'}</dd></div>
         <div><dt>Telefon</dt><dd>{personalInfo?.phone ?? 'Necompletat'}</dd></div>
         <div><dt>E-mail</dt><dd>{personalInfo?.email ?? 'Necompletat'}</dd></div>
-        <div><dt>ID cont</dt><dd>{personalInfo?.account_id ?? profile?.account_id ?? 'Necompletat'}</dd></div>
       </dl>
+      {canEditPersonalData && personalInfo && (
+        <details class="edit-personal" open={Boolean(feedback?.startsWith('date-') && feedback !== 'date-salvate')}>
+          <summary>Modifică datele personale</summary>
+          <form class="personal-form" method="post" action="/api/profil/date" data-personal-form>
+            <div class="field">
+              <label for="profil-nume">Nume vizual</label>
+              <input
+                class="input"
+                id="profil-nume"
+                name="nume"
+                required
+                minlength="2"
+                maxlength="80"
+                autocomplete="nickname"
+                value={personalInfo.display_name ?? undefined}
+                readonly={personalInfo.is_env_developer}
+                data-identifier={personalInfo.display_name ?? ''}
+                aria-describedby={personalInfo.is_env_developer ? 'profil-nume-hint' : undefined}
+              />
+              {personalInfo.is_env_developer && (
+                <span class="hint" id="profil-nume-hint">Se schimbă doar din variabilele Workerului.</span>
+              )}
+            </div>
+            <div class="field">
+              <label for="profil-nume-familie">Nume de familie</label>
+              <input class="input" id="profil-nume-familie" name="nume_familie" required maxlength="80" autocomplete="family-name" value={personalInfo.last_name ?? undefined} />
+            </div>
+            <div class="field">
+              <label for="profil-prenume">Prenume</label>
+              <input class="input" id="profil-prenume" name="prenume" required maxlength="80" autocomplete="given-name" value={personalInfo.first_name ?? undefined} />
+            </div>
+            <div class="field">
+              <label for="profil-telefon">Telefon (opțional)</label>
+              <input class="input" id="profil-telefon" name="telefon" type="tel" maxlength="20" autocomplete="tel" value={personalInfo.phone ?? undefined} data-identifier={personalInfo.phone ?? ''} />
+            </div>
+            <div class="field">
+              <label for="profil-email">E-mail (opțional)</label>
+              <input class="input" id="profil-email" name="email" type="email" maxlength="254" autocomplete="email" value={personalInfo.email ?? undefined} data-identifier={personalInfo.email ?? ''} />
+            </div>
+            <div class="field">
+              <label for="profil-parola">Parola curentă</label>
+              <input
+                class="input"
+                id="profil-parola"
+                name="parola_curenta"
+                type="password"
+                maxlength="256"
+                autocomplete="current-password"
+                aria-describedby="profil-parola-hint"
+                data-current-password
+              />
+              <span class="hint" id="profil-parola-hint">
+                Necesară doar pentru schimbarea numelui vizual, a e-mailului sau a telefonului (le puteți folosi la autentificare).
+              </span>
+            </div>
+            <button class="btn btn-primary" type="submit">Salvează datele</button>
+          </form>
+        </details>
+      )}
     </section>
 
     {isParishioner ? (
@@ -292,6 +370,18 @@ const notice = feedback ? NOTICES[feedback] : undefined;
       if (!window.confirm(confirmForm.dataset.confirm ?? 'Continuați?')) event.preventDefault();
     });
   }
+
+  // Parola curentă devine obligatorie doar când se schimbă un identificator de autentificare (verificat și pe server).
+  const personalForm = document.querySelector<HTMLFormElement>('[data-personal-form]');
+  const currentPassword = personalForm?.querySelector<HTMLInputElement>('[data-current-password]');
+  if (personalForm && currentPassword) {
+    const identifiers = [...personalForm.querySelectorAll<HTMLInputElement>('[data-identifier]')];
+    const update = () => {
+      currentPassword.required = identifiers.some((field) => field.value.trim() !== (field.dataset.identifier ?? ''));
+    };
+    for (const field of identifiers) field.addEventListener('input', update);
+    update();
+  }
 </script>
 
 <style>
@@ -304,6 +394,11 @@ const notice = feedback ? NOTICES[feedback] : undefined;
   .personal-info-grid > div { min-width: 0; }
   .personal-info-grid dt { color: var(--text-muted); font-size: 0.78rem; }
   .personal-info-grid dd { margin: 0.15rem 0 0; overflow-wrap: anywhere; color: var(--text); font-weight: 600; }
+  .edit-personal { margin-top: 1rem; }
+  .edit-personal summary { cursor: pointer; color: var(--accent-strong); font-weight: 600; }
+  .personal-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.85rem 1.5rem; margin-top: 1rem; align-items: start; }
+  .personal-form .field { display: grid; gap: 0.35rem; min-width: 0; }
+  .personal-form button { grid-column: 1 / -1; justify-self: start; }
   .profile-section { display: grid; gap: 1rem; max-width: 38rem; padding-block: 1.25rem; border-top: 1px solid var(--border); }
   .profile-section h2 { margin: 0; font-size: 1.2rem; }
   .profile-section p { margin-block: 0.4rem 0; }
@@ -321,5 +416,6 @@ const notice = feedback ? NOTICES[feedback] : undefined;
   @media (max-width: 540px) {
     .priest-form { grid-template-columns: 1fr; }
     .personal-info-grid { grid-template-columns: 1fr; gap: 0.65rem; }
+    .personal-form { grid-template-columns: 1fr; }
   }
 </style>

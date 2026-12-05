@@ -25,6 +25,14 @@ const ownedSocial = owned.filter((group) => group.kind === 'social');
 const belongsToFamily = groups.some((group) => group.kind === 'familie');
 
 const membersByGroup = new Map<string, GroupMember[]>();
+const forwardingResult = owned.length > 0
+  ? await supabase.rpc('group_notification_settings')
+  : { data: [], error: null };
+const forwarding = new Set(
+  ((forwardingResult.data ?? []) as { group_id: string; forward_notifications: boolean }[])
+    .filter((row) => row.forward_notifications)
+    .map((row) => row.group_id),
+);
 await Promise.all(owned.map(async (group) => {
   const { data, error } = await supabase.rpc('group_members_list', { p_group: group.group_id });
   if (error) console.error('Membrii grupului nu au putut fi încărcați', { code: error.code });
@@ -70,7 +78,7 @@ const represented = await revealRows(
 
     {canFamily && (
       ownedFamily ? (
-        <GroupPanel group={ownedFamily} members={membersByGroup.get(ownedFamily.group_id) ?? []} readOnly={readOnly} />
+        <GroupPanel group={ownedFamily} members={membersByGroup.get(ownedFamily.group_id) ?? []} readOnly={readOnly} forwardNotifications={forwarding.has(ownedFamily.group_id)} />
       ) : (
         <section class="card dev-block" aria-labelledby="titlu-familie-noua">
           <h2 id="titlu-familie-noua">Familia mea</h2>
@@ -98,7 +106,7 @@ const represented = await revealRows(
     {canSocial && (
       <>
         {ownedSocial.map((group) => (
-          <GroupPanel group={group} members={membersByGroup.get(group.group_id) ?? []} readOnly={readOnly} />
+          <GroupPanel group={group} members={membersByGroup.get(group.group_id) ?? []} readOnly={readOnly} forwardNotifications={forwarding.has(group.group_id)} />
         ))}
         <section class="card dev-block" aria-labelledby="titlu-social-nou">
           <h2 id="titlu-social-nou">Solicită un grup social</h2>

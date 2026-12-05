@@ -1,0 +1,98 @@
+/* Pagini de carte bisericească (Spovedanie Live și previzualizarea din consola developer). */
+.book-page {
+  flex: 0 0 100%;
+  min-width: 0;
+  height: 100%;
+  padding: 0.5rem max(0.5rem, env(safe-area-inset-right)) max(0.5rem, env(safe-area-inset-bottom)) max(0.5rem, env(safe-area-inset-left));
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+}
+
+.book-sheet {
+  height: 100%;
+  max-width: 40rem;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid color-mix(in srgb, var(--liturgic) 45%, var(--border));
+  border-radius: 0.35rem;
+  outline: 3px double color-mix(in srgb, var(--liturgic) 40%, transparent);
+  outline-offset: -0.55rem;
+  background: color-mix(in srgb, var(--liturgic) 5%, var(--surface));
+  box-shadow: inset 0 0 2.5rem color-mix(in srgb, var(--liturgic) 10%, transparent), var(--shadow);
+}
+
+.book-running {
+  padding: 0.85rem 1.25rem 0.15rem;
+  color: var(--liturgic);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-align: center;
+  text-transform: uppercase;
+}
+
+.book-text {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0.4rem 1.4rem 0.75rem;
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 1.08rem;
+  line-height: 1.6;
+  text-align: justify;
+  hyphens: auto;
+}
+
+.book-text h2,
+.book-text h3,
+.book-text h4 {
+  margin: 0.4rem 0 0.75rem;
+  color: var(--liturgic);
+  font-family: inherit;
+  line-height: 1.25;
+  text-align: center;
+}
+
+.book-text h2 { font-size: 1.3rem; }
+.book-text h3 { font-size: 1.12rem; }
+.book-text h4 { font-size: 1rem; font-style: italic; }
+.book-text p { margin: 0 0 0.75rem; }
+.book-text ul { margin: 0 0 0.75rem; padding-left: 1.25rem; text-align: left; }
+
+.book-text h2 + p::first-letter,
+.book-text h3 + p::first-letter {
+  float: left;
+  margin: 0.06em 0.12em 0 0;
+  color: var(--liturgic);
+  font-size: 3.1em;
+  font-weight: 700;
+  line-height: 0.82;
+}
+
+.book-text .rubric {
+  color: var(--liturgic);
+  font-size: 0.88em;
+  font-style: italic;
+  text-align: center;
+}
+
+.book-folio {
+  flex: none;
+  align-self: center;
+  margin: 0.25rem 0 0.7rem;
+  padding: 0.15rem 0.7rem;
+  border: 1px solid color-mix(in srgb, var(--liturgic) 40%, var(--border));
+  border-radius: 999px;
+  color: var(--liturgic);
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 0.85rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+@media (max-width: 480px) {
+  .book-text { padding-inline: 1.1rem; font-size: 1.02rem; }
+}

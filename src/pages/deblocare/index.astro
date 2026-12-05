@@ -1,0 +1,107 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import ChurchLogo from '../../components/ChurchLogo.astro';
+import { safeReturnPath, UNLOCK_COOKIE } from '../../lib/auth/app-lock';
+
+const back = safeReturnPath(Astro.url.searchParams.get('inapoi'));
+if (!Astro.locals.appLock || Astro.locals.appLockMode !== 'cheie') return Astro.redirect(back, 303);
+// Deschiderea paginii blochează imediat dispozitivul.
+Astro.cookies.delete(UNLOCK_COOKIE, { path: '/' });
+---
+
+<BaseLayout title="Aplicație blocată">
+  <main id="continut" class="lock-page">
+    <article class="card lock-card" data-unlock data-back={back}>
+      <ChurchLogo size="md" />
+      <h1 class="serif">Aplicația este blocată</h1>
+      <p>Folosiți amprenta, fața sau codul telefonului pentru a continua.</p>
+      <button type="button" class="btn btn-primary" data-unlock-button>Deblochează</button>
+      <p class="status" role="status" data-unlock-status></p>
+      <form method="post" action="/api/auth/logout">
+        <button type="submit" class="btn">Ieșire din cont</button>
+      </form>
+    </article>
+  </main>
+</BaseLayout>
+
+<style>
+  .lock-page {
+    min-height: 80vh;
+    display: grid;
+    place-items: center;
+    padding: 1.5rem;
+  }
+
+  .lock-card {
+    width: min(100%, 26rem);
+    padding: 2rem 1.5rem;
+    display: grid;
+    justify-items: center;
+    gap: 1rem;
+    text-align: center;
+    border-top: 3px solid var(--liturgic);
+  }
+
+  h1 {
+    margin: 0;
+    font-size: 1.5rem;
+  }
+
+  p {
+    margin: 0;
+  }
+
+  .status {
+    color: var(--danger);
+  }
+
+  .status:empty {
+    display: none;
+  }
+</style>
+
+<script>
+  import { startAuthentication } from '@simplewebauthn/browser';
+  import { postJson } from '../../lib/client/post-json';
+  import { reportWebauthnError, webauthnErrorMessage } from '../../lib/client/webauthn-errors';
+
+  const card = document.querySelector<HTMLElement>('[data-unlock]');
+  const button = document.querySelector<HTMLButtonElement>('[data-unlock-button]');
+  const status = document.querySelector<HTMLElement>('[data-unlock-status]');
+  const back = card?.dataset.back ?? '/bun-venit';
+  let busy = false;
+
+  async function unlock(automatic: boolean) {
+    if (busy || !button || !status) return;
+    busy = true;
+    button.disabled = true;
+    status.textContent = '';
+    try {
+      const options = await postJson('/api/deblocare/optiuni', { scop: 'deblocare' });
+      if (!options.ok) {
+        status.textContent = options.error;
+        return;
+      }
+      const raspuns = await startAuthentication({ optionsJSON: options.data as never });
+      const result = await postJson('/api/deblocare/verificare', { raspuns });
+      if (result.ok) {
+        location.replace(back);
+        return;
+      }
+      status.textContent = result.error;
+    } catch (error) {
+      // Prima încercare (fără apăsare) poate fi refuzată de browser; butonul rămâne disponibil.
+      if (!automatic) {
+        const { code, message } = webauthnErrorMessage(error);
+        reportWebauthnError('deblocare', code, error);
+        status.textContent = `${message} (cod: ${code})`;
+      }
+    } finally {
+      busy = false;
+      button.disabled = false;
+    }
+  }
+
+  button?.addEventListener('click', () => void unlock(false));
+  void unlock(true);
+</script>

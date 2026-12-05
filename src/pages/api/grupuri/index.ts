@@ -55,6 +55,11 @@ export const POST: APIRoute = async ({ request, url, locals }) => {
       result = await locals.supabase.rpc('remove_group_member', { p_group: body.groupId, p_profile: body.profileId });
       break;
     }
+    case 'notificari': {
+      if (!isUuid(body.groupId) || typeof body.enabled !== 'boolean') return jsonResponse({ error: 'Cerere invalidă.' }, 400);
+      result = await locals.supabase.rpc('set_group_forward_notifications', { p_group: body.groupId, p_enabled: body.enabled });
+      break;
+    }
     default:
       return jsonResponse({ error: 'Acțiune invalidă.' }, 400);
   }

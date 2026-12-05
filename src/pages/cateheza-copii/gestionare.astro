@@ -1,0 +1,483 @@
+---
+import AppLayout from '../../layouts/AppLayout.astro';
+import SectionHeading from '../../components/SectionHeading.astro';
+import { ArrowLeft } from '@lucide/astro';
+import { isUuid } from '../../lib/http';
+import { revealRows } from '../../lib/personal-data/cipher';
+import {
+  AGE_MAX,
+  AGE_MIN,
+  COORDINATOR_MAX,
+  DESCRIPTION_MAX,
+  LOCATION_MAX,
+  TITLE_MAX,
+  TOPIC_MAX,
+  ageLabel,
+  meetingDay,
+  meetingTime,
+  type AdminEnrollment,
+  type AdminMeeting,
+  type AdminProgramRow,
+} from '../../lib/catechesis';
+import { formatDay, parishToday } from '../../lib/subscriptions';
+import '../../styles/developer.css';
+
+const { supabase, personalData, readOnly } = Astro.locals;
+const empty = { data: [], error: null };
+
+const programsResult = readOnly ? empty : await supabase.rpc('catechesis_programs_admin');
+const programs = await revealRows(personalData, (programsResult.data ?? []) as AdminProgramRow[], 'coordinator', 'catechesis_coordinator');
+const requested = Astro.url.searchParams.get('program');
+const selected = programs.find((p) => isUuid(requested) && p.program_id === requested) ?? programs[0];
+
+const [meetingsResult, enrollmentsResult] = selected && !readOnly
+  ? await Promise.all([
+      supabase.rpc('catechesis_meetings_admin', { p_program: selected.program_id }),
+      supabase.rpc('catechesis_enrollments_admin', { p_program: selected.program_id }),
+    ])
+  : [empty, empty];
+const loadError = programsResult.error || meetingsResult.error || enrollmentsResult.error;
+if (loadError) console.error('Gestionare cateheză copii: încărcare eșuată', { code: loadError.code });
+
+const meetings = (meetingsResult.data ?? []) as AdminMeeting[];
+const enrollments = (await revealRows(
+  personalData,
+  await revealRows(personalData, (enrollmentsResult.data ?? []) as AdminEnrollment[], 'display_name', 'display_name'),
+  'group_name',
+  'group_name',
+)).sort((a, b) => String(a.display_name ?? '').localeCompare(String(b.display_name ?? ''), 'ro-RO'));
+const drafts = meetings.filter((m) => !m.published_at).length;
+const today = parishToday();
+const viaLabel = (e: AdminEnrollment) =>
+  e.group_kind === 'familie' ? `familia „${e.group_name ?? '—'}”` : e.group_kind === 'social' ? `grupul social „${e.group_name ?? '—'}”` : 'înscriere personală';
+const programHref = (id: string) => `/cateheza-copii/gestionare?program=${id}#titlu-program`;
+---
+
+<AppLayout title="Gestionare cateheză copii">
+  <div class="cat-admin" data-cat-admin>
+    <header>
+      <a class="back" href="/cateheza-copii"><ArrowLeft size={16} aria-hidden="true" /> Cateheza copii</a>
+      <SectionHeading title="Gestionare cateheză copii" icon="baby" />
+      <p class="muted">
+        Grupele (programele) de cateheză, întâlnirile și copiii înscriși. Întâlnirile noi rămân ciorne până la publicare;
+        la publicare, copiii înscriși și membrii grupurilor lor primesc o notificare (cei care nu au renunțat la ea).
+      </p>
+    </header>
+
+    <p class="alert" role="status" aria-live="polite" hidden data-flash></p>
+    {loadError && <p class="alert alert-error" role="alert">Datele nu au putut fi încărcate. Reîncărcați pagina.</p>}
+    {readOnly && <p class="muted">Indisponibil în modul doar citire.</p>}
+
+    <section class="card dev-block" aria-labelledby="titlu-programe">
+      <h2 id="titlu-programe">Programe</h2>
+      {programs.length === 0 ? (
+        <p class="muted">Nu există încă programe. Adăugați primul program mai jos.</p>
+      ) : (
+        <div class="dev-table-wrap">
+          <table class="dev-table">
+            <thead>
+              <tr>
+                <th scope="col">Program</th>
+                <th scope="col">Coordonator</th>
+                <th scope="col">Vârstă</th>
+                <th scope="col">Înscriși</th>
+                <th scope="col">Întâlniri viitoare</th>
+                <th scope="col"><span class="sr-only">Acțiuni</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              {programs.map((program) => (
+                <tr>
+                  <th scope="row">
+                    {program.title}
+                    <span class:list={['badge', program.enrollment_open ? 'badge-open' : 'badge-closed']}>
+                      {program.enrollment_open ? 'Locuri disponibile' : 'Nu se mai fac înscrieri'}
+                    </span>
+                  </th>
+                  <td>{program.coordinator ?? '—'}</td>
+                  <td>{ageLabel(program.age_min, program.age_max)}</td>
+                  <td>{program.enrolled_count}</td>
+                  <td>{program.upcoming_count}{Number(program.draft_count) > 0 && <span class="muted block">{program.draft_count} nepublicate</span>}</td>
+                  <td>
+                    <a class="btn small-btn" href={programHref(program.program_id)} aria-current={selected?.program_id === program.program_id ? 'true' : undefined}>Deschide</a>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {!readOnly && (
+        <div class="forms">
+          {programs.map((program) => (
+            <details class="panel">
+              <summary>Editează „{program.title}”</summary>
+              <form class="stack-form" data-action="program" data-program-id={program.program_id} novalidate>
+                <div class="field">
+                  <label for={`titlu-${program.program_id}`}>Titlu *</label>
+                  <input class="input" id={`titlu-${program.program_id}`} name="title" value={program.title} required minlength="2" maxlength={TITLE_MAX} />
+                </div>
+                <div class="field">
+                  <label for={`coord-${program.program_id}`}>Coordonator *</label>
+                  <input class="input" id={`coord-${program.program_id}`} name="coordinator" value={program.coordinator ?? ''} required minlength="2" maxlength={COORDINATOR_MAX} />
+                </div>
+                <fieldset class="ages">
+                  <legend>Interval de vârstă recomandat (ani) *</legend>
+                  <label class="sr-only" for={`min-${program.program_id}`}>Vârsta minimă</label>
+                  <input class="input narrow" id={`min-${program.program_id}`} name="ageMin" type="number" min={AGE_MIN} max={AGE_MAX} value={program.age_min} required />
+                  <span aria-hidden="true">–</span>
+                  <label class="sr-only" for={`max-${program.program_id}`}>Vârsta maximă</label>
+                  <input class="input narrow" id={`max-${program.program_id}`} name="ageMax" type="number" min={AGE_MIN} max={AGE_MAX} value={program.age_max} required />
+                </fieldset>
+                <div class="field">
+                  <label for={`desc-${program.program_id}`}>Descriere</label>
+                  <textarea class="input" id={`desc-${program.program_id}`} name="description" rows="4" maxlength={DESCRIPTION_MAX}>{program.description}</textarea>
+                </div>
+                <label class="check"><input type="checkbox" name="enrollmentOpen" checked={program.enrollment_open} /> <span>Se fac înscrieri („Locuri disponibile”)</span></label>
+                <div class="form-actions">
+                  <button type="submit" class="btn btn-primary">Salvează</button>
+                  <button
+                    type="button"
+                    class="btn danger-btn"
+                    data-delete-program={program.program_id}
+                    data-confirm={`Ștergeți programul „${program.title}”? Se șterg și întâlnirile și cele ${program.enrolled_count} înscrieri.`}
+                  >Șterge programul</button>
+                </div>
+              </form>
+            </details>
+          ))}
+          <details class="panel" open={programs.length === 0}>
+            <summary>Adaugă un program nou</summary>
+            <form class="stack-form" data-action="program" novalidate>
+              <div class="field">
+                <label for="program-nou-titlu">Titlu *</label>
+                <input class="input" id="program-nou-titlu" name="title" required minlength="2" maxlength={TITLE_MAX} placeholder="de exemplu Grupa mică" />
+              </div>
+              <div class="field">
+                <label for="program-nou-coord">Coordonator *</label>
+                <input class="input" id="program-nou-coord" name="coordinator" required minlength="2" maxlength={COORDINATOR_MAX} />
+              </div>
+              <fieldset class="ages">
+                <legend>Interval de vârstă recomandat (ani) *</legend>
+                <label class="sr-only" for="program-nou-min">Vârsta minimă</label>
+                <input class="input narrow" id="program-nou-min" name="ageMin" type="number" min={AGE_MIN} max={AGE_MAX} required />
+                <span aria-hidden="true">–</span>
+                <label class="sr-only" for="program-nou-max">Vârsta maximă</label>
+                <input class="input narrow" id="program-nou-max" name="ageMax" type="number" min={AGE_MIN} max={AGE_MAX} required />
+              </fieldset>
+              <div class="field">
+                <label for="program-nou-desc">Descriere</label>
+                <textarea class="input" id="program-nou-desc" name="description" rows="4" maxlength={DESCRIPTION_MAX}></textarea>
+              </div>
+              <label class="check"><input type="checkbox" name="enrollmentOpen" checked /> <span>Se fac înscrieri („Locuri disponibile”)</span></label>
+              <button type="submit" class="btn btn-primary">Adaugă programul</button>
+            </form>
+          </details>
+        </div>
+      )}
+    </section>
+
+    {selected && (
+      <section class="card dev-block" aria-labelledby="titlu-program">
+        <h2 id="titlu-program">{selected.title}</h2>
+        <p class="muted">
+          Coordonator: {selected.coordinator ?? '—'} · vârstă recomandată {ageLabel(selected.age_min, selected.age_max)} ·
+          {selected.enrolled_count} înscriși · {selected.enrollment_open ? 'se fac înscrieri' : 'înscrieri închise'}
+        </p>
+
+        <h3>Întâlniri</h3>
+        {meetings.length === 0 ? (
+          <p class="muted">Nu există întâlniri.</p>
+        ) : (
+          <div class="dev-table-wrap">
+            <table class="dev-table">
+              <thead>
+                <tr>
+                  <th scope="col">Data</th>
+                  <th scope="col">Loc</th>
+                  <th scope="col">Temă</th>
+                  <th scope="col">Stare</th>
+                  <th scope="col"><span class="sr-only">Acțiuni</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                {meetings.map((meeting) => (
+                  <tr class:list={[{ past: meeting.ends_at.slice(0, 10) < today }]}>
+                    <th scope="row">{meetingDay(meeting.starts_at)}<span class="block">{meetingTime(meeting.starts_at, meeting.ends_at)}</span></th>
+                    <td>{meeting.location || '—'}</td>
+                    <td>{meeting.topic || '—'}</td>
+                    <td>
+                      <span class:list={['badge', meeting.published_at ? 'badge-open' : 'badge-draft']}>
+                        {meeting.published_at ? 'Publicată' : 'Ciornă'}
+                      </span>
+                    </td>
+                    <td>
+                      {!readOnly && (
+                        <div class="row-actions">
+                          <details class="panel">
+                            <summary>Modifică</summary>
+                            <form class="stack-form" data-action="intalnire" data-program-id={selected.program_id} data-meeting-id={meeting.meeting_id} novalidate>
+                              <div class="field">
+                                <label for={`data-${meeting.meeting_id}`}>Data *</label>
+                                <input class="input narrow" id={`data-${meeting.meeting_id}`} name="date" type="date" value={meeting.starts_at.slice(0, 10)} required />
+                              </div>
+                              <div class="times">
+                                <div class="field">
+                                  <label for={`inceput-${meeting.meeting_id}`}>De la *</label>
+                                  <input class="input narrow" id={`inceput-${meeting.meeting_id}`} name="start" type="time" value={meeting.starts_at.slice(11, 16)} required />
+                                </div>
+                                <div class="field">
+                                  <label for={`sfarsit-${meeting.meeting_id}`}>Până la *</label>
+                                  <input class="input narrow" id={`sfarsit-${meeting.meeting_id}`} name="end" type="time" value={meeting.ends_at.slice(11, 16)} required />
+                                </div>
+                              </div>
+                              <div class="field">
+                                <label for={`loc-${meeting.meeting_id}`}>Loc</label>
+                                <input class="input" id={`loc-${meeting.meeting_id}`} name="location" value={meeting.location} maxlength={LOCATION_MAX} />
+                              </div>
+                              <div class="field">
+                                <label for={`tema-${meeting.meeting_id}`}>Temă</label>
+                                <input class="input" id={`tema-${meeting.meeting_id}`} name="topic" value={meeting.topic} maxlength={TOPIC_MAX} />
+                              </div>
+                              {meeting.published_at && <p class="hint">Întâlnirea este publicată: modificarea se vede imediat, fără o notificare nouă.</p>}
+                              <button type="submit" class="btn btn-primary">Salvează</button>
+                            </form>
+                          </details>
+                          <button type="button" class="btn small-btn" data-delete-meeting={meeting.meeting_id}>Șterge</button>
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {!readOnly && (
+          <div class="forms">
+            <details class="panel" open={meetings.length === 0}>
+              <summary>Adaugă o întâlnire</summary>
+              <form class="stack-form" data-action="intalnire" data-program-id={selected.program_id} novalidate>
+                <div class="field">
+                  <label for="intalnire-data">Data *</label>
+                  <input class="input narrow" id="intalnire-data" name="date" type="date" min={today} required />
+                </div>
+                <div class="times">
+                  <div class="field">
+                    <label for="intalnire-inceput">De la *</label>
+                    <input class="input narrow" id="intalnire-inceput" name="start" type="time" required />
+                  </div>
+                  <div class="field">
+                    <label for="intalnire-sfarsit">Până la *</label>
+                    <input class="input narrow" id="intalnire-sfarsit" name="end" type="time" required />
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="intalnire-loc">Loc</label>
+                  <input class="input" id="intalnire-loc" name="location" maxlength={LOCATION_MAX} placeholder="de exemplu Sala parohială" />
+                </div>
+                <div class="field">
+                  <label for="intalnire-tema">Temă</label>
+                  <input class="input" id="intalnire-tema" name="topic" maxlength={TOPIC_MAX} />
+                </div>
+                <button type="submit" class="btn btn-primary">Adaugă ca ciornă</button>
+              </form>
+            </details>
+            <div class="panel static">
+              <h4>Publicare</h4>
+              <p class="muted">
+                {drafts === 0
+                  ? 'Nu există întâlniri nepublicate.'
+                  : `${drafts === 1 ? 'O întâlnire nepublicată' : `${drafts} întâlniri nepublicate`}. La publicare, fiecare destinatar primește o singură notificare.`}
+              </p>
+              <button type="button" class="btn btn-primary" data-publish={selected.program_id} disabled={drafts === 0}>Publică întâlnirile</button>
+            </div>
+          </div>
+        )}
+
+        <h3>Înscriși ({enrollments.length})</h3>
+        {enrollments.length === 0 ? (
+          <p class="muted">Nu există încă înscrieri.</p>
+        ) : (
+          <div class="dev-table-wrap">
+            <table class="dev-table">
+              <thead>
+                <tr>
+                  <th scope="col">Nume</th>
+                  <th scope="col">ID cont</th>
+                  <th scope="col">Înscris prin</th>
+                  <th scope="col">Data</th>
+                  <th scope="col"><span class="sr-only">Acțiuni</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                {enrollments.map((enrollment) => (
+                  <tr>
+                    <th scope="row">
+                      {enrollment.display_name ?? '—'}
+                      {!enrollment.has_access && <span class="muted block">fără acces propriu</span>}
+                    </th>
+                    <td>{enrollment.account_id}</td>
+                    <td>{viaLabel(enrollment)}</td>
+                    <td>{formatDay(enrollment.enrolled_at)}</td>
+                    <td>
+                      {!readOnly && (
+                        <button
+                          type="button"
+                          class="btn small-btn"
+                          data-remove-enrollment={enrollment.enrollment_id}
+                          data-confirm={`Eliminați înscrierea lui ${enrollment.display_name ?? 'această persoană'}?`}
+                        >Elimină</button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    )}
+  </div>
+</AppLayout>
+
+<style>
+  .cat-admin { display: grid; gap: 1.25rem; }
+  header { display: grid; gap: 0.35rem; }
+  header :global(.section-heading) { justify-content: flex-start; }
+  header p { margin: 0; }
+  .back { display: inline-flex; align-items: center; gap: 0.35rem; width: fit-content; font-weight: 600; }
+  .dev-block h3 { margin: 1.25rem 0 0.5rem; }
+  .block { display: block; font-weight: 400; font-size: 0.85rem; }
+  .forms { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: 0.75rem; margin-block: 1rem; align-items: start; }
+  .panel { padding: 0.6rem 0.85rem; border: 1px solid var(--border); border-radius: 0.6rem; background: var(--surface); min-width: 0; }
+  .panel summary { cursor: pointer; font-weight: 600; }
+  .panel[open] summary { margin-bottom: 0.75rem; }
+  .panel.static { display: grid; gap: 0.5rem; align-content: start; }
+  .panel.static h4, .panel.static p { margin: 0; }
+  .stack-form { display: grid; gap: 0.65rem; max-width: 28rem; }
+  .stack-form p { margin: 0; }
+  .ages { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 0; padding: 0; border: 0; }
+  .ages legend { padding: 0; margin-bottom: 0.35rem; font-weight: 600; }
+  .times { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+  .check { display: flex; gap: 0.5rem; align-items: center; }
+  .check input { accent-color: var(--accent); width: 1.1rem; height: 1.1rem; }
+  .narrow { max-width: 10rem; }
+  .hint { color: var(--text-muted); font-size: 0.875rem; }
+  .form-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+  .danger-btn:hover:not(:disabled) { border-color: var(--danger); color: var(--danger); }
+  .row-actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0.5rem; }
+  .row-actions .panel[open] { flex: 1 1 100%; min-width: 18rem; }
+  .badge { display: inline-block; margin-left: 0.4rem; padding: 0.08rem 0.5rem; border: 1px solid currentColor; border-radius: 999px; font-size: 0.75rem; font-weight: 700; white-space: nowrap; }
+  .badge-open { color: var(--success); }
+  .badge-closed { color: var(--danger); }
+  .badge-draft { color: var(--accent-strong); }
+  td .badge { margin-left: 0; }
+  .past > * { color: var(--text-muted); }
+  .small-btn { min-height: 2.25rem; padding: 0.3rem 0.75rem; font-weight: 500; }
+  a.small-btn[aria-current='true'] { border-color: var(--accent); }
+</style>
+
+<script>
+  import { postJson } from '../../lib/client/post-json';
+
+  const FLASH_KEY = 'cateheza-gestionare-mesaj';
+  const API = '/api/cateheza-copii/gestionare';
+  const page = document.querySelector<HTMLElement>('[data-cat-admin]');
+  const flash = page?.querySelector<HTMLElement>('[data-flash]');
+
+  function show(message: string, ok: boolean) {
+    if (!flash) return;
+    flash.textContent = message;
+    flash.classList.toggle('alert-error', !ok);
+    flash.classList.toggle('alert-success', ok);
+    flash.hidden = false;
+    flash.scrollIntoView({ block: 'nearest' });
+  }
+
+  function reloadWith(message: string, href?: string) {
+    sessionStorage.setItem(FLASH_KEY, message);
+    if (href) window.location.assign(href);
+    else window.location.reload();
+  }
+
+  const stored = sessionStorage.getItem(FLASH_KEY);
+  if (stored) {
+    sessionStorage.removeItem(FLASH_KEY);
+    show(stored, true);
+  }
+
+  function values(form: HTMLFormElement): Record<string, unknown> {
+    const data: Record<string, unknown> = {};
+    for (const element of form.elements) {
+      if (!(element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement)) continue;
+      if (!element.name) continue;
+      data[element.name] = element instanceof HTMLInputElement && element.type === 'checkbox' ? element.checked : element.value.trim();
+    }
+    return data;
+  }
+
+  for (const form of page?.querySelectorAll<HTMLFormElement>('form[data-action]') ?? []) {
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const action = form.dataset.action ?? '';
+      const submit = form.querySelector<HTMLButtonElement>('button[type="submit"]');
+      if (submit) submit.disabled = true;
+      const result = await postJson(API, {
+        ...values(form),
+        action,
+        programId: form.dataset.programId,
+        meetingId: form.dataset.meetingId,
+      });
+      if (submit) submit.disabled = false;
+      if (!result.ok) {
+        show(result.error, false);
+        return;
+      }
+      if (action === 'program' && !form.dataset.programId && typeof result.data.programId === 'string') {
+        reloadWith('Programul a fost adăugat.', `/cateheza-copii/gestionare?program=${result.data.programId}#titlu-program`);
+        return;
+      }
+      reloadWith(action === 'program' ? 'Programul a fost salvat.' : 'Întâlnirea a fost salvată.');
+    });
+  }
+
+  async function buttonAction(button: HTMLButtonElement, body: Record<string, unknown>, success: (data: Record<string, unknown>) => string, href?: string) {
+    if (button.dataset.confirm && !window.confirm(button.dataset.confirm)) return;
+    button.disabled = true;
+    const result = await postJson(API, body);
+    if (result.ok) reloadWith(success(result.data), href);
+    else {
+      show(result.error, false);
+      button.disabled = false;
+    }
+  }
+
+  for (const button of page?.querySelectorAll<HTMLButtonElement>('[data-delete-program]') ?? []) {
+    button.addEventListener('click', () =>
+      void buttonAction(button, { action: 'sterge-program', programId: button.dataset.deleteProgram }, () => 'Programul a fost șters.', '/cateheza-copii/gestionare'));
+  }
+
+  for (const button of page?.querySelectorAll<HTMLButtonElement>('[data-delete-meeting]') ?? []) {
+    button.dataset.confirm = 'Ștergeți această întâlnire?';
+    button.addEventListener('click', () =>
+      void buttonAction(button, { action: 'sterge-intalnire', meetingId: button.dataset.deleteMeeting }, () => 'Întâlnirea a fost ștearsă.'));
+  }
+
+  for (const button of page?.querySelectorAll<HTMLButtonElement>('[data-remove-enrollment]') ?? []) {
+    button.addEventListener('click', () =>
+      void buttonAction(button, { action: 'elimina', enrollmentId: button.dataset.removeEnrollment }, () => 'Înscrierea a fost eliminată.'));
+  }
+
+  for (const button of page?.querySelectorAll<HTMLButtonElement>('[data-publish]') ?? []) {
+    button.dataset.confirm = 'Publicați întâlnirile? Copiii înscriși și membrii grupurilor lor vor primi o notificare.';
+    button.addEventListener('click', () =>
+      void buttonAction(button, { action: 'publica', programId: button.dataset.publish }, (data) => {
+        const published = Number(data.published ?? 0);
+        const recipients = Number(data.recipients ?? 0);
+        return `${published === 1 ? 'O întâlnire a fost publicată' : `${published} întâlniri au fost publicate`}. Notificări trimise către ${recipients} ${recipients === 1 ? 'persoană' : 'persoane'}.`;
+      }));
+  }
+</script>

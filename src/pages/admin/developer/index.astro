@@ -9,6 +9,7 @@ import IntegrationsPanel from '../../../components/developer/IntegrationsPanel.a
 import MailPanel from '../../../components/developer/MailPanel.astro';
 import PersonalDataPanel from '../../../components/developer/PersonalDataPanel.astro';
 import GuidesPanel from '../../../components/developer/GuidesPanel.astro';
+import ContentPanel from '../../../components/developer/ContentPanel.astro';
 import { DEVELOPER_TABS, developerTab } from '../../../lib/developer/tabs';
 import '../../../styles/developer.css';
 
@@ -55,6 +56,7 @@ const { readOnly } = Astro.locals;
     {active === 'integrari' && <IntegrationsPanel />}
     {active === 'corespondenta' && <MailPanel />}
     {active === 'date' && <PersonalDataPanel />}
+    {active === 'continut' && <ContentPanel />}
     {active === 'ghiduri' && <GuidesPanel />}
   </div>
 </AppLayout>

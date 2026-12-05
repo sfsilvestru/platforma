@@ -13,6 +13,8 @@ export interface AppFunction {
   section: string;
   kind: FunctionKind;
   status: FunctionStatus;
+  /** `false`: nu este implicită pentru administratori, se acordă doar explicit de developer (`app_functions.admin_implicit`). */
+  adminImplicit?: boolean;
 }
 
 export const FUNCTION_KINDS: Record<FunctionKind, string> = {
@@ -25,7 +27,7 @@ export const FUNCTION_KINDS: Record<FunctionKind, string> = {
 export const APP_FUNCTIONS = [
   { key: 'avizier.vizualizare', title: 'Vizualizare avizier și program liturgic', section: 'Avizier', kind: 'baza', status: 'planificat' },
   { key: 'spovedanie.programare', title: 'Programare la spovedanie', section: 'Programator spovedanie', kind: 'baza', status: 'activ' },
-  { key: 'cateheza_copii.vizualizare', title: 'Acces la Cateheza copii', section: 'Cateheza copii', kind: 'baza', status: 'planificat' },
+  { key: 'cateheza_copii.vizualizare', title: 'Acces la Cateheza copii', section: 'Cateheza copii', kind: 'baza', status: 'activ' },
   { key: 'cateheza_adulti.vizualizare', title: 'Acces la Cateheza adulți', section: 'Cateheza adulți', kind: 'baza', status: 'planificat' },
   { key: 'pomelnic.trimitere', title: 'Trimitere formular pomelnic', section: 'Formulare pomelnic', kind: 'baza', status: 'planificat' },
   { key: 'grupuri_sociale.solicitare', title: 'Solicitare și administrare grupuri sociale', section: 'Grupuri', kind: 'baza', status: 'activ' },
@@ -47,12 +49,14 @@ export const APP_FUNCTIONS = [
   { key: 'grupuri.aprobare', title: 'Aprobare grupuri sociale, cote de membri și adăugări', section: 'Grupuri', kind: 'administrare', status: 'activ' },
   { key: 'utilizatori.stergere', title: 'Procesarea cererilor de ștergere a conturilor', section: 'Utilizatori', kind: 'administrare', status: 'activ' },
   { key: 'corespondenta.anunturi', title: 'Anunțuri către toți enoriașii (intern și prin e-mail)', section: 'Corespondență', kind: 'administrare', status: 'activ' },
+  { key: 'cateheza_copii.gestionare', title: 'Gestionare cateheză copii: programe, întâlniri, înscrieri', section: 'Cateheza copii', kind: 'administrare', status: 'activ', adminImplicit: false },
 
   { key: 'dezvoltator.panou', title: 'Acces la panoul /admin/developer', section: 'Dezvoltare', kind: 'dezvoltare', status: 'activ' },
   { key: 'dezvoltator.privilegii', title: 'Matrice utilizatori × funcții, rol de bază și titlu de administrator', section: 'Dezvoltare', kind: 'dezvoltare', status: 'activ' },
   { key: 'dezvoltator.functii', title: 'Activare și dezactivare globală a funcțiilor', section: 'Dezvoltare', kind: 'dezvoltare', status: 'activ' },
   { key: 'dezvoltator.componente', title: 'Afișarea sau ascunderea globală a componentelor vizuale', section: 'Dezvoltare', kind: 'dezvoltare', status: 'activ' },
   { key: 'dezvoltator.corespondenta', title: 'Configurare corespondență: domeniu, căsuțe, membri, redirecționări, șabloane', section: 'Dezvoltare', kind: 'dezvoltare', status: 'activ' },
+  { key: 'dezvoltator.continut', title: 'Aspect și conținut: texte editabile ale platformei', section: 'Dezvoltare', kind: 'dezvoltare', status: 'activ' },
 ] as const satisfies readonly AppFunction[];
 
 export type FunctionKey = (typeof APP_FUNCTIONS)[number]['key'];
@@ -61,4 +65,8 @@ export const GRANTABLE_KINDS: readonly FunctionKind[] = ['moderare', 'administra
 
 export function getFunction(key: string): AppFunction | undefined {
   return APP_FUNCTIONS.find((f) => f.key === key);
+}
+
+export function isAdminImplicit(fn: AppFunction): boolean {
+  return GRANTABLE_KINDS.includes(fn.kind) && fn.adminImplicit !== false;
 }

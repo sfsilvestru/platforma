@@ -1,19 +1,24 @@
 /**
- * Protecția datelor personale la nivel de aplicație. Numele vizual, e-mailul, telefonul, numele grupurilor, adresele
+ * Protecția datelor personale la nivel de aplicație. Numele vizual, numele de familie și prenumele, e-mailul, telefonul, numele grupurilor, adresele
  * de livrare și metadatele corespondenței (subiecte, etichete) se stochează în baza de date doar criptate (AES-256-GCM, IV aleator, câmpul ca date asociate). Căutarea exactă
  * (autentificare, unicitate) folosește un index HMAC-SHA-256 al valorii normalizate. Toate cheile sunt derivate
  * (HKDF-SHA-256) din secretul Workerului `PERSONAL_DATA_ENCRYPTION_KEY`; baza de date nu le primește niciodată.
  */
 export type PersonalField =
   | 'display_name'
+  | 'last_name'
+  | 'first_name'
   | 'email'
   | 'phone'
   | 'group_name'
   | 'address'
   | 'mail_subject'
   | 'mail_label'
-  | 'mail_meta';
-export type LookupField = 'display_name' | 'email' | 'phone';
+  | 'mail_meta'
+  | 'push_subscription'
+  | 'confession_request'
+  | 'catechesis_coordinator';
+export type LookupField = 'display_name' | 'email' | 'phone' | 'push_endpoint';
 
 export interface PersonalDataCipher {
   seal(field: PersonalField, plaintext: string): Promise<string>;
@@ -138,7 +143,7 @@ export function createPersonalDataCipher(encodedKey: string): PersonalDataCipher
 /** Pereche valoare criptată + index de căutare, sau null pentru câmpuri opționale goale. */
 export async function sealWithLookup(
   cipher: PersonalDataCipher,
-  field: LookupField,
+  field: Extract<LookupField, PersonalField>,
   plaintext: string | null,
 ): Promise<{ value: string; lookup: string } | { value: null; lookup: null }> {
   if (plaintext === null) return { value: null, lookup: null };
@@ -149,7 +154,7 @@ export async function sealWithLookup(
 /** Parametrii RPC pentru numele, e-mailul și telefonul unui profil, criptate și cu indexurile de căutare. */
 export async function sealedIdentityParams(
   cipher: PersonalDataCipher,
-  input: { displayName: string; email?: string | null; phone?: string | null },
+  input: { displayName: string | null; email?: string | null; phone?: string | null },
 ) {
   const [name, email, phone] = await Promise.all([
     sealWithLookup(cipher, 'display_name', input.displayName),
@@ -164,6 +169,18 @@ export async function sealedIdentityParams(
     p_phone: phone.value,
     p_phone_lookup: phone.lookup,
   };
+}
+
+/** Parametrii RPC pentru numele de familie și prenume (criptate, fără index de căutare). */
+export async function sealedNameParams(
+  cipher: PersonalDataCipher,
+  input: { lastName: string | null; firstName: string | null },
+) {
+  const [lastName, firstName] = await Promise.all([
+    input.lastName === null ? null : cipher.seal('last_name', input.lastName),
+    input.firstName === null ? null : cipher.seal('first_name', input.firstName),
+  ]);
+  return { p_last_name: lastName, p_first_name: firstName };
 }
 
 /**

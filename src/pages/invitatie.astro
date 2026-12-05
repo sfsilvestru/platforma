@@ -9,6 +9,8 @@ import { reveal } from '../lib/personal-data/cipher';
 
 const ERRORS: Record<string, string> = {
   nume: 'Numele vizual trebuie să aibă 2–80 de caractere și să conțină litere.',
+  'nume-familie': 'Numele de familie este obligatoriu (cel mult 80 de caractere, cu litere).',
+  prenume: 'Prenumele este obligatoriu (cel mult 80 de caractere, cu litere).',
   telefon: 'Numărul de telefon nu este valid.',
   parola: `Parola trebuie să aibă cel puțin ${MIN_PASSWORD_LENGTH} caractere și să conțină litere și cifre.`,
   confirmare: 'Parolele introduse nu coincid.',
@@ -19,7 +21,15 @@ const ERRORS: Record<string, string> = {
 
 const token = Astro.url.searchParams.get('token');
 const errorCode = Astro.url.searchParams.get('eroare') ?? '';
-let invitation: { email: string; expires_at: string; display_name: string | null } | null = null;
+interface InvitationStatus {
+  email: string;
+  expires_at: string;
+  display_name: string | null;
+  last_name: string | null;
+  first_name: string | null;
+  phone: string | null;
+}
+let invitation: InvitationStatus | null = null;
 let unavailable = false;
 
 if (isInvitationToken(token)) {
@@ -30,12 +40,16 @@ if (isInvitationToken(token)) {
     console.error('Verificarea invitației a eșuat', { code: error.code });
     unavailable = true;
   } else {
-    invitation = (data as { email: string; expires_at: string; display_name: string | null }[] | null)?.[0] ?? null;
+    invitation = (data as InvitationStatus[] | null)?.[0] ?? null;
     if (invitation) {
+      const cipher = Astro.locals.personalData;
       invitation = {
         ...invitation,
-        email: (await reveal(Astro.locals.personalData, 'email', invitation.email)) ?? '',
-        display_name: await reveal(Astro.locals.personalData, 'display_name', invitation.display_name),
+        email: (await reveal(cipher, 'email', invitation.email)) ?? '',
+        display_name: await reveal(cipher, 'display_name', invitation.display_name),
+        last_name: await reveal(cipher, 'last_name', invitation.last_name),
+        first_name: await reveal(cipher, 'first_name', invitation.first_name),
+        phone: await reveal(cipher, 'phone', invitation.phone),
       };
     }
   }
@@ -78,7 +92,8 @@ const error = ERRORS[errorCode];
         invitation && (
           <>
             <p class="muted">
-              Invitație pentru <strong>{invitation.email}</strong>. Alegeți numele cu care veți apărea pe platformă și o parolă.
+              Invitație pentru <strong>{invitation.email}</strong>. Completați numele cu care veți apărea pe platformă,
+              numele de familie, prenumele și o parolă. Datele precompletate de parohie se pot modifica.
             </p>
             {error && (
               <p class="alert alert-error" role="alert">
@@ -93,8 +108,16 @@ const error = ERRORS[errorCode];
                 <span class="hint" id="nume-hint">Îl puteți folosi și la autentificare. Ex.: Maria P.</span>
               </div>
               <div class="field">
+                <label for="nume-familie">Nume de familie</label>
+                <input class="input" id="nume-familie" name="nume_familie" required maxlength="80" autocomplete="family-name" value={invitation.last_name ?? undefined} />
+              </div>
+              <div class="field">
+                <label for="prenume">Prenume</label>
+                <input class="input" id="prenume" name="prenume" required maxlength="80" autocomplete="given-name" value={invitation.first_name ?? undefined} />
+              </div>
+              <div class="field">
                 <label for="telefon">Telefon (opțional)</label>
-                <input class="input" id="telefon" name="telefon" type="tel" maxlength="20" autocomplete="tel" />
+                <input class="input" id="telefon" name="telefon" type="tel" maxlength="20" autocomplete="tel" value={invitation.phone ?? undefined} />
               </div>
               <div class="field">
                 <label for="parola">Parolă</label>

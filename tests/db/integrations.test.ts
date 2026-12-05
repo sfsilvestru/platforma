@@ -36,8 +36,8 @@ describe('configurări integrări', () => {
       developer,
       'select * from public.developer_integration_configs()',
     );
-    expect(rows).toHaveLength(6);
-    expect(rows.every((row) => !row.enabled && !row.configured)).toBe(true);
+    expect(rows).toHaveLength(10);
+    expect(rows.filter((row) => row.enabled || row.configured).map((row) => row.key)).toEqual(['mail_storage.r2_binding']);
 
     await as(developer,
       'select public.set_integration_config($1, true, $2)', ['oauth.google', ciphertext],
@@ -96,6 +96,33 @@ describe('configurări integrări', () => {
     }
     await as(developer, 'select public.set_integration_enabled($1, false)', ['email.brevo']);
     expect(await active()).toEqual([]);
+  });
+
+  it('un singur furnizor de e-mail activ; stocarea .eml are un adaptor principal', async () => {
+    const active = () => asServer(db, async (tx) => (await tx.query<{ key: string }>('select key from public.active_email_integration()')).rows);
+    await as(developer, 'select public.set_integration_config($1, true, $2)', ['email.brevo', ciphertext]);
+    await as(developer, 'select public.set_integration_config($1, false, $2)', ['email.cloudflare', ciphertext]);
+    await as(developer, 'select public.set_integration_enabled($1, true)', ['email.cloudflare']);
+    const enabled = await as<{ key: string }>(developer, "select key from public.developer_integration_configs() where enabled and key like 'email.%'");
+    expect(enabled.rows).toEqual([{ key: 'email.cloudflare' }]);
+    expect(await active()).toEqual([{ key: 'email.cloudflare' }]);
+
+    const adapters = () => asServer(db, async (tx) =>
+      (await tx.query<{ key: string; is_primary: boolean }>('select key, is_primary from public.mail_storage_adapters()')).rows);
+    expect(await adapters()).toEqual([{ key: 'mail_storage.r2_binding', is_primary: true }]);
+    await as(developer, 'select public.set_integration_config($1, true, $2)', ['mail_storage.s3', ciphertext]);
+    await as(developer, `select public.mail_admin_save_adapters(null, 'mail_storage.s3')`);
+    expect(await adapters()).toEqual([
+      { key: 'mail_storage.s3', is_primary: true },
+      { key: 'mail_storage.r2_binding', is_primary: false },
+    ]);
+    await expect(as(developer, `select public.mail_admin_save_adapters('altceva', null)`)).rejects.toThrow(/invalidă/);
+    await expect(as(admin, `select public.mail_admin_save_adapters('direct', null)`)).rejects.toThrow(/Neautorizat/);
+    await expect(as(developer, 'select * from public.mail_storage_adapters()')).rejects.toThrow();
+
+    await as(developer, 'select public.set_integration_enabled($1, false)', ['mail_storage.r2_binding']);
+    await as(developer, 'select public.set_integration_enabled($1, true)', ['mail_storage.r2_binding']);
+    expect((await adapters()).map((row) => row.key)).toEqual(['mail_storage.s3', 'mail_storage.r2_binding']);
   });
 
   it('nu permite activarea fără setare și șterge configurarea fără a dezvălui valorile', async () => {

@@ -10,6 +10,7 @@ import {
 import { developerFromEnv, login } from '../../../lib/auth/login';
 import { createSupabaseAdminClient } from '../../../lib/supabase/server';
 import { DEVELOPER_HOME, HOME_AFTER_LOGIN } from '../../../lib/permissions/routes';
+import { LOCK_COOKIE_OPTIONS, UNLOCK_COOKIE, UNLOCK_TTL_SECONDS } from '../../../lib/auth/app-lock';
 
 export const POST: APIRoute = async ({ request, locals, redirect, clientAddress, cookies }) => {
   const form = await request.formData().catch(() => null);
@@ -38,6 +39,9 @@ export const POST: APIRoute = async ({ request, locals, redirect, clientAddress,
     switch (outcome.status) {
       case 'ok':
         cookies.delete(DEVELOPER_SESSION_COOKIE, { path: '/' });
+        if (locals.appLock) {
+          cookies.set(UNLOCK_COOKIE, await locals.appLock.unlockValue(), { ...LOCK_COOKIE_OPTIONS, maxAge: UNLOCK_TTL_SECONDS });
+        }
         return redirect(HOME_AFTER_LOGIN, 303);
       case 'developer_readonly':
         if (!developer) return redirect('/?eroare=serviciu', 303);

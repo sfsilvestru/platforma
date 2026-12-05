@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { PGlite } from '@electric-sql/pglite';
 import { asUser, createTestDatabase, createUser } from './harness';
-import { UI_COMPONENTS } from '../../src/lib/ui/components';
+import { IDLE_DIMMING_COMPONENT, UI_COMPONENTS } from '../../src/lib/ui/components';
 
 let db: PGlite;
 let developer: string;
@@ -22,18 +22,20 @@ beforeEach(async () => {
 });
 
 describe('componente vizuale', () => {
-  it('baza de date conține exact componentele din catalogul aplicației, toate afișate', async () => {
+  it('baza de date conține exact componentele din catalogul aplicației, afișate; estomparea este implicit oprită', async () => {
     const { rows } = await db.query<{ key: string; visible: boolean }>('select key, visible from public.ui_components');
     expect(rows.map((r) => r.key).sort()).toEqual(UI_COMPONENTS.map((c) => c.key).sort());
-    expect(rows.every((r) => r.visible)).toBe(true);
+    expect(rows.filter((r) => !r.visible).map((r) => r.key)).toEqual([IDLE_DIMMING_COMPONENT]);
   });
 
   it('developerul ascunde și reafișează o componentă; starea este vizibilă și anonim', async () => {
     await asUser(db, developer, (tx) => tx.query(`select public.set_ui_component_visible('nota_date.autentificare', false)`));
-    expect(await hiddenKeys(null)).toEqual(['nota_date.autentificare']);
-    expect(await hiddenKeys(admin)).toEqual(['nota_date.autentificare']);
+    expect(await hiddenKeys(null)).toEqual(['nota_date.autentificare', IDLE_DIMMING_COMPONENT]);
+    expect(await hiddenKeys(admin)).toEqual(['nota_date.autentificare', IDLE_DIMMING_COMPONENT]);
 
     await asUser(db, developer, (tx) => tx.query(`select public.set_ui_component_visible('nota_date.autentificare', true)`));
+    expect(await hiddenKeys(null)).toEqual([IDLE_DIMMING_COMPONENT]);
+    await asUser(db, developer, (tx) => tx.query(`select public.set_ui_component_visible($1, true)`, [IDLE_DIMMING_COMPONENT]));
     expect(await hiddenKeys(null)).toEqual([]);
   });
 
@@ -47,6 +49,6 @@ describe('componente vizuale', () => {
     await expect(
       asUser(db, admin, (tx) => tx.query(`update public.ui_components set visible = false`)),
     ).rejects.toThrow();
-    expect(await hiddenKeys(null)).toEqual([]);
+    expect(await hiddenKeys(null)).toEqual([IDLE_DIMMING_COMPONENT]);
   });
 });

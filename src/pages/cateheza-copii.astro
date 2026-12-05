@@ -1,8 +1,491 @@
 ---
 import AppLayout from '../layouts/AppLayout.astro';
-import SectionPlaceholder from '../components/SectionPlaceholder.astro';
+import SectionHeading from '../components/SectionHeading.astro';
+import PushNotifications from '../components/PushNotifications.astro';
+import { revealRows } from '../lib/personal-data/cipher';
+import {
+  ageLabel,
+  meetingDay,
+  meetingTime,
+  type EnrollablePerson,
+  type MyEnrollment,
+  type NotificationMember,
+  type ProgramRow,
+} from '../lib/catechesis';
+import '../styles/developer.css';
+
+const { supabase, personalData, readOnly, functions } = Astro.locals;
+const canManage = functions.has('cateheza_copii.gestionare');
+const empty = { data: [], error: null };
+
+const [programsResult, peopleResult, mineResult, settingsResult] = readOnly
+  ? [empty, empty, empty, empty]
+  : await Promise.all([
+      supabase.rpc('catechesis_programs_list'),
+      supabase.rpc('catechesis_enrollable_people'),
+      supabase.rpc('my_catechesis'),
+      supabase.rpc('catechesis_notification_settings'),
+    ]);
+const loadError = programsResult.error || peopleResult.error || mineResult.error || settingsResult.error;
+if (loadError) console.error('Cateheza copii: încărcare eșuată', { code: loadError.code });
+
+const programs = await revealRows(personalData, (programsResult.data ?? []) as ProgramRow[], 'coordinator', 'catechesis_coordinator');
+const people = await revealRows(
+  personalData,
+  await revealRows(personalData, (peopleResult.data ?? []) as EnrollablePerson[], 'display_name', 'display_name'),
+  'group_name',
+  'group_name',
+);
+const mine = await revealRows(
+  personalData,
+  await revealRows(personalData, (mineResult.data ?? []) as MyEnrollment[], 'display_name', 'display_name'),
+  'coordinator',
+  'catechesis_coordinator',
+);
+const members = await revealRows(personalData, (settingsResult.data ?? []) as NotificationMember[], 'display_name', 'display_name', { sort: true });
+const optedOut = members[0]?.opted_out ?? false;
+const allMembers = members[0]?.all_members ?? false;
+
+interface Child {
+  profileId: string;
+  name: string;
+  isSelf: boolean;
+  enrollments: MyEnrollment[];
+}
+const childrenById = new Map<string, Child>();
+for (const row of mine) {
+  const child = childrenById.get(row.profile_id)
+    ?? { profileId: row.profile_id, name: row.display_name ?? '—', isSelf: row.is_self, enrollments: [] };
+  child.enrollments.push(row);
+  childrenById.set(row.profile_id, child);
+}
+const children = [...childrenById.values()].sort((a, b) =>
+  Number(b.isSelf) - Number(a.isSelf) || a.name.localeCompare(b.name, 'ro-RO'));
+
+const self = people.find((p) => p.group_id === null);
+const groups = new Map<string, { label: string; people: EnrollablePerson[] }>();
+for (const person of people.filter((p) => p.group_id !== null)) {
+  const key = person.group_id as string;
+  const label = person.group_kind === 'familie' ? `Familia „${person.group_name ?? '—'}”` : `Grupul social „${person.group_name ?? '—'}”`;
+  const group = groups.get(key) ?? { label, people: [] };
+  group.people.push(person);
+  groups.set(key, group);
+}
+for (const group of groups.values()) group.people.sort((a, b) => String(a.display_name).localeCompare(String(b.display_name), 'ro-RO'));
+const choiceValue = (person: EnrollablePerson) => `${person.profile_id}|${person.group_id ?? ''}`;
+const enrolledLabel = (count: number | string) => (Number(count) === 1 ? '1 înscris' : `${count} înscriși`);
 ---
 
 <AppLayout title="Cateheza copii">
-  <SectionPlaceholder title="Cateheza copii" description="Întâlniri și materiale de cateheză pentru copii." icon="baby" />
+  <div class="catechesis" data-catechesis>
+    <header class="page-head">
+      <SectionHeading title="Cateheza copii" icon="baby" />
+      <p class="muted">Grupele de cateheză ale parohiei pentru copii: înscrierea și următoarele întâlniri.</p>
+      {canManage && <a class="btn manage-link" href="/cateheza-copii/gestionare">Gestionează cateheza</a>}
+    </header>
+
+    <p class="alert" role="status" aria-live="polite" hidden data-flash></p>
+    {loadError && <p class="alert alert-error" role="alert">Datele nu au putut fi încărcate. Reîncărcați pagina.</p>}
+    {readOnly && <p class="muted">Indisponibil în modul doar citire.</p>}
+
+    {!readOnly && !loadError && children.length > 0 && (
+      <PushNotifications variant="browser" question="Doriți să primiți în acest browser o notificare când se publică întâlnirile de cateheză?" />
+    )}
+
+    {!readOnly && !loadError && (children.length === 0 ? (
+      <section class="card welcome" aria-labelledby="titlu-inscriere">
+        <h2 id="titlu-inscriere">Înscrieți copilul la cateheză</h2>
+        <p class="muted">
+          Alegeți copilul din familia sau din grupul social pe care îl administrați (sau înscrieți-vă dumneavoastră), apoi
+          grupa potrivită. După înscriere, aici veți vedea următoarea întâlnire a fiecărei grupe.
+        </p>
+        <button type="button" class="btn btn-primary enroll-cta" data-open-enroll>Înscriere</button>
+      </section>
+    ) : (
+      <section class="card enrolled" aria-labelledby="titlu-inscrieri">
+        <div class="enrolled-head">
+          <h2 id="titlu-inscrieri">Înscrieri</h2>
+          <button type="button" class="btn btn-primary" data-open-enroll>Înscriere nouă</button>
+        </div>
+        <div class="children">
+          {children.map((child) => (
+            <article class="child-row" aria-labelledby={`copil-${child.profileId}`}>
+              <h3 class="child-name" id={`copil-${child.profileId}`}>
+                {child.name}{child.isSelf && <span class="muted"> (eu)</span>}
+              </h3>
+              <div class="child-programs">
+                {child.enrollments.map((enrollment) => (
+                  <section class="program-col" aria-label={`${child.name} – ${enrollment.title}`}>
+                    <div class="program-col-head">
+                      <h4>{enrollment.title}</h4>
+                      {enrollment.coordinator && <span class="muted coordinator">{enrollment.coordinator}</span>}
+                    </div>
+                    {enrollment.next_starts_at && enrollment.next_ends_at ? (
+                      <div class="next-meeting">
+                        <span class="next-when">{meetingDay(enrollment.next_starts_at)}, {meetingTime(enrollment.next_starts_at, enrollment.next_ends_at)}</span>
+                        {enrollment.next_location && <span class="next-meta">{enrollment.next_location}</span>}
+                        {enrollment.next_topic && <span class="next-topic">{enrollment.next_topic}</span>}
+                      </div>
+                    ) : (
+                      <div class="next-meeting none">Nicio întâlnire programată încă.</div>
+                    )}
+                    {enrollment.can_cancel && (
+                      <button
+                        type="button"
+                        class="cancel-enrollment"
+                        data-cancel-enrollment={enrollment.enrollment_id}
+                        data-confirm={`Retrageți înscrierea lui ${child.name} de la „${enrollment.title}”?`}
+                      >Retrage înscrierea</button>
+                    )}
+                  </section>
+                ))}
+              </div>
+            </article>
+          ))}
+        </div>
+      </section>
+    ))}
+
+    {!readOnly && members.length > 0 && (
+      <section class="card notif-settings" aria-labelledby="titlu-notificari">
+        <h2 id="titlu-notificari">Notificări de cateheză</h2>
+        <p class="muted">
+          Când se publică întâlnirile, primiți o notificare și pentru membrii grupului dumneavoastră înscriși la cateheză.
+          Pe ecranul blocat apare doar „Aveți o notificare nouă.”.
+        </p>
+        <form class="notif-form" data-notif-form>
+          <label class="check">
+            <input type="checkbox" name="optout" checked={optedOut} data-optout />
+            <span>Nu vreau notificările de cateheză ale membrilor grupului</span>
+          </label>
+          <fieldset class="optout-members" data-optout-members hidden={!optedOut}>
+            <legend>De la cine nu doriți notificări?</legend>
+            <p class="hint">Dacă nu alegeți pe nimeni, nu veți primi notificările niciunui membru.</p>
+            {members.map((member) => (
+              <label class="check">
+                <input type="checkbox" name="member" value={member.member_id} checked={optedOut && !allMembers && member.muted} />
+                <span>{member.display_name ?? '—'}</span>
+              </label>
+            ))}
+          </fieldset>
+          <button type="submit" class="btn">Salvează</button>
+        </form>
+        <PushNotifications variant="comutator" />
+      </section>
+    )}
+
+    {!readOnly && !loadError && (
+      <dialog class="enroll-dialog" data-enroll-dialog aria-labelledby="titlu-dialog">
+        <form class="enroll-form" data-enroll-form novalidate>
+          <div class="dialog-head">
+            <h2 id="titlu-dialog">Înscriere la cateheză</h2>
+            <button type="button" class="dialog-close" data-close-enroll aria-label="Închide">×</button>
+          </div>
+
+          <fieldset class="step" data-step="1">
+            <legend><span class="step-no">Pasul 1 din 2</span> Pentru cine faceți înscrierea?</legend>
+            {self && (
+              <div class="choice-group">
+                <p class="choice-group-title">Înscriere personală</p>
+                <label class="choice">
+                  <input type="radio" name="persoana" value={choiceValue(self)} data-name={self.display_name ?? ''} data-enrolled={self.enrolled_programs.join(',')} />
+                  <span>{self.display_name} (eu)</span>
+                </label>
+              </div>
+            )}
+            {[...groups.values()].map((group) => (
+              <div class="choice-group">
+                <p class="choice-group-title">{group.label}</p>
+                {group.people.map((person) => (
+                  <label class="choice">
+                    <input type="radio" name="persoana" value={choiceValue(person)} data-name={person.display_name ?? ''} data-enrolled={person.enrolled_programs.join(',')} />
+                    <span>{person.display_name ?? '—'}</span>
+                  </label>
+                ))}
+              </div>
+            ))}
+            {groups.size === 0 && (
+              <p class="hint">
+                Copiii apar aici dacă fac parte din familia sau din grupul social pe care îl administrați (pagina
+                „Familie și grupuri”).
+              </p>
+            )}
+            {!self && groups.size === 0 && <p class="muted">Nu aveți persoane pe care să le puteți înscrie.</p>}
+            <div class="dialog-actions">
+              <button type="button" class="btn" data-close-enroll>Renunță</button>
+              <button type="button" class="btn btn-primary" data-next disabled>Continuă</button>
+            </div>
+          </fieldset>
+
+          <fieldset class="step" data-step="2" hidden>
+            <legend><span class="step-no">Pasul 2 din 2</span> Alegeți grupa pentru <strong data-chosen-name></strong></legend>
+            {programs.length === 0 ? (
+              <p class="muted">Nu există încă grupe de cateheză.</p>
+            ) : (
+              <div class="program-list">
+                {programs.map((program) => (
+                  <label class="program-choice" data-program={program.program_id}>
+                    <input type="radio" name="program" value={program.program_id} disabled={!program.enrollment_open} data-open={String(program.enrollment_open)} />
+                    <span class="program-card">
+                      <span class="program-top">
+                        <strong class="program-title">{program.title}</strong>
+                        {program.enrollment_open
+                          ? <span class="badge badge-open">Locuri disponibile</span>
+                          : <span class="badge badge-closed">Nu se mai fac înscrieri</span>}
+                      </span>
+                      <span class="program-meta">
+                        <span>Coordonator: {program.coordinator ?? '—'}</span>
+                        <span>Vârstă recomandată: {ageLabel(program.age_min, program.age_max)}</span>
+                        <span>{enrolledLabel(program.enrolled_count)}</span>
+                      </span>
+                      {program.description && <span class="program-desc">{program.description}</span>}
+                      <span class="already" data-already hidden>Deja înscris(ă) la această grupă</span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            )}
+            <p class="alert alert-error" role="alert" hidden data-enroll-error></p>
+            <div class="dialog-actions">
+              <button type="button" class="btn" data-back>Înapoi</button>
+              <button type="submit" class="btn btn-primary" data-submit disabled>Înscrie</button>
+            </div>
+          </fieldset>
+        </form>
+      </dialog>
+    )}
+  </div>
 </AppLayout>
+
+<style>
+  .catechesis { display: grid; gap: 1.25rem; }
+  .page-head { display: grid; gap: 0.5rem; justify-items: center; text-align: center; }
+  .page-head p { margin: 0; }
+  .manage-link { min-height: 2.25rem; padding: 0.35rem 0.9rem; }
+  .card { padding: 1.1rem 1.25rem; }
+  .card h2 { margin: 0 0 0.5rem; font-size: 1.15rem; }
+  .welcome { display: grid; gap: 0.75rem; justify-items: center; text-align: center; padding-block: 2rem; }
+  .welcome p { margin: 0; max-width: 36rem; }
+  .enroll-cta { min-height: 3.25rem; padding-inline: 2.5rem; font-size: 1.1rem; }
+  .enrolled-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.75rem; }
+  .enrolled-head h2 { margin: 0; }
+  .children { display: grid; gap: 0.75rem; }
+  .child-row { display: grid; grid-template-columns: minmax(8rem, 12rem) 1fr; gap: 0.75rem 1rem; padding-top: 0.75rem; border-top: 1px solid var(--border); }
+  .child-row:first-child { padding-top: 0; border-top: 0; }
+  .child-name { margin: 0; padding-top: 0.2rem; font-size: 1.05rem; overflow-wrap: anywhere; }
+  .child-programs { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr)); gap: 0.75rem; min-width: 0; }
+  .program-col { display: grid; gap: 0.4rem; align-content: start; min-width: 0; }
+  .program-col-head { display: grid; gap: 0.05rem; padding-bottom: 0.3rem; border-bottom: 2px solid var(--accent); }
+  .program-col-head h4 { margin: 0; color: var(--accent-strong); font-size: 0.95rem; overflow-wrap: anywhere; }
+  .coordinator { font-size: 0.82rem; }
+  .next-meeting { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.75rem; padding: 0.45rem 0.6rem; border-left: 4px solid var(--success); border-radius: 0.3rem; background: var(--surface-2); font-size: 0.9rem; }
+  .next-when { font-weight: 700; font-variant-numeric: tabular-nums; }
+  .next-meta { color: var(--text-muted); }
+  .next-topic { flex-basis: 100%; color: var(--text-muted); font-size: 0.85rem; }
+  .next-meeting.none { border-left-color: var(--text-muted); color: var(--text-muted); }
+  .cancel-enrollment { justify-self: start; padding: 0; border: 0; background: none; color: var(--text-muted); font: inherit; font-size: 0.82rem; text-decoration: underline; cursor: pointer; }
+  .cancel-enrollment:hover { color: var(--danger); }
+  .notif-form { display: grid; gap: 0.65rem; margin-top: 0.5rem; }
+  .check { display: flex; gap: 0.5rem; align-items: center; }
+  .check input { accent-color: var(--accent); width: 1.1rem; height: 1.1rem; }
+  .optout-members { display: grid; gap: 0.35rem; margin: 0; padding: 0.6rem 0.85rem; border: 1px solid var(--border); border-radius: 0.6rem; }
+  .optout-members[hidden] { display: none; }
+  .optout-members legend { padding: 0 0.25rem; font-weight: 600; }
+  .hint { margin: 0; color: var(--text-muted); font-size: 0.875rem; }
+  .notif-form .btn { justify-self: start; }
+
+  .enroll-dialog { width: min(100% - 2rem, 36rem); max-height: calc(100dvh - 2rem); padding: 0; border: 1px solid var(--accent); border-radius: 0.6rem; background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
+  .enroll-dialog::backdrop { background: rgb(0 0 0 / 0.55); }
+  .enroll-form { display: grid; gap: 0.75rem; padding: 1rem; }
+  .dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+  .dialog-head h2 { margin: 0; font-size: 1.1rem; }
+  .dialog-close { width: 2.5rem; height: 2.5rem; border: 1px solid var(--border); border-radius: 0.4rem; background: var(--surface-2); color: var(--text); font-size: 1.3rem; cursor: pointer; }
+  .step { display: grid; gap: 0.6rem; margin: 0; padding: 0; border: 0; min-width: 0; }
+  .step[hidden] { display: none; }
+  .step legend { display: grid; gap: 0.1rem; margin-bottom: 0.5rem; padding: 0; font-weight: 650; }
+  .step-no { color: var(--text-muted); font-size: 0.8rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+  .choice-group { display: grid; gap: 0.35rem; }
+  .choice-group-title { margin: 0; color: var(--text-muted); font-size: 0.85rem; font-weight: 600; }
+  .choice { display: flex; align-items: center; gap: 0.6rem; min-height: 2.75rem; padding: 0.4rem 0.75rem; border: 1px solid var(--border); border-radius: 0.5rem; background: var(--surface-2); cursor: pointer; }
+  .choice:has(input:checked) { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  .choice input, .program-choice input { accent-color: var(--accent); width: 1.1rem; height: 1.1rem; flex: none; }
+  .program-list { display: grid; gap: 0.5rem; }
+  .program-choice { display: flex; align-items: flex-start; gap: 0.6rem; padding: 0.65rem 0.75rem; border: 1px solid var(--border); border-radius: 0.5rem; background: var(--surface-2); cursor: pointer; }
+  .program-choice input { margin-top: 0.2rem; }
+  .program-choice:has(input:checked) { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  .program-choice:has(input:disabled) { cursor: not-allowed; opacity: 0.72; }
+  .program-card { display: grid; gap: 0.3rem; min-width: 0; }
+  .program-top { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.6rem; }
+  .program-title { overflow-wrap: anywhere; }
+  .program-meta { display: flex; flex-wrap: wrap; gap: 0.15rem 0.9rem; color: var(--text-muted); font-size: 0.85rem; }
+  .program-desc { font-size: 0.9rem; white-space: pre-line; overflow-wrap: anywhere; }
+  .already { color: var(--liturgic); font-size: 0.82rem; font-weight: 650; }
+  .already[hidden] { display: none; }
+  .badge { padding: 0.12rem 0.6rem; border: 1px solid currentColor; border-radius: 999px; font-size: 0.78rem; font-weight: 700; white-space: nowrap; }
+  .badge-open { color: var(--success); background: color-mix(in srgb, var(--success) 14%, transparent); }
+  .badge-closed { color: var(--danger); }
+  .dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.5rem; }
+  .enroll-form .alert[hidden] { display: none; }
+
+  @media (max-width: 40rem) {
+    .card { padding: 1rem; }
+    .child-row { grid-template-columns: 1fr; }
+    .enroll-dialog { width: 100%; max-width: none; margin: auto 0 0; border-radius: 0.75rem 0.75rem 0 0; }
+    .enroll-form { padding-bottom: calc(1rem + env(safe-area-inset-bottom)); }
+  }
+</style>
+
+<script>
+  import { postJson } from '../lib/client/post-json';
+
+  const FLASH_KEY = 'cateheza-copii-mesaj';
+  const page = document.querySelector<HTMLElement>('[data-catechesis]');
+  const flash = page?.querySelector<HTMLElement>('[data-flash]');
+
+  function show(message: string, ok: boolean) {
+    if (!flash) return;
+    flash.textContent = message;
+    flash.classList.toggle('alert-error', !ok);
+    flash.classList.toggle('alert-success', ok);
+    flash.hidden = false;
+    flash.scrollIntoView({ block: 'nearest' });
+  }
+
+  function reloadWith(message: string) {
+    sessionStorage.setItem(FLASH_KEY, message);
+    window.location.reload();
+  }
+
+  const stored = sessionStorage.getItem(FLASH_KEY);
+  if (stored) {
+    sessionStorage.removeItem(FLASH_KEY);
+    show(stored, true);
+  }
+
+  const dialog = page?.querySelector<HTMLDialogElement>('[data-enroll-dialog]');
+  const form = dialog?.querySelector<HTMLFormElement>('[data-enroll-form]');
+  const stepOne = form?.querySelector<HTMLElement>('[data-step="1"]');
+  const stepTwo = form?.querySelector<HTMLElement>('[data-step="2"]');
+  const next = form?.querySelector<HTMLButtonElement>('[data-next]');
+  const submit = form?.querySelector<HTMLButtonElement>('[data-submit]');
+  const chosenName = form?.querySelector<HTMLElement>('[data-chosen-name]');
+  const error = form?.querySelector<HTMLElement>('[data-enroll-error]');
+  const personRadios = [...(form?.querySelectorAll<HTMLInputElement>('input[name="persoana"]') ?? [])];
+  const programRadios = [...(form?.querySelectorAll<HTMLInputElement>('input[name="program"]') ?? [])];
+
+  const selectedPerson = () => personRadios.find((radio) => radio.checked);
+  const selectedProgram = () => programRadios.find((radio) => radio.checked && !radio.disabled);
+
+  function showStep(step: 1 | 2) {
+    if (stepOne) stepOne.hidden = step !== 1;
+    if (stepTwo) stepTwo.hidden = step !== 2;
+    if (error) error.hidden = true;
+    const target = step === 1 ? selectedPerson() ?? personRadios[0] : selectedProgram() ?? programRadios.find((radio) => !radio.disabled);
+    target?.focus();
+  }
+
+  function preparePrograms() {
+    const person = selectedPerson();
+    const enrolled = new Set((person?.dataset.enrolled ?? '').split(',').filter(Boolean));
+    if (chosenName) chosenName.textContent = person?.dataset.name ?? '';
+    for (const radio of programRadios) {
+      const already = enrolled.has(radio.value);
+      radio.disabled = already || radio.dataset.open !== 'true';
+      if (radio.disabled) radio.checked = false;
+      const note = radio.closest('label')?.querySelector<HTMLElement>('[data-already]');
+      if (note) note.hidden = !already;
+    }
+    if (submit) submit.disabled = !selectedProgram();
+  }
+
+  for (const button of page?.querySelectorAll<HTMLButtonElement>('[data-open-enroll]') ?? []) {
+    button.addEventListener('click', () => {
+      if (!dialog) return;
+      dialog.showModal();
+      showStep(1);
+    });
+  }
+  for (const button of dialog?.querySelectorAll<HTMLButtonElement>('[data-close-enroll]') ?? []) {
+    button.addEventListener('click', () => dialog?.close());
+  }
+  for (const radio of personRadios) {
+    radio.addEventListener('change', () => {
+      if (next) next.disabled = !selectedPerson();
+    });
+  }
+  for (const radio of programRadios) {
+    radio.addEventListener('change', () => {
+      if (submit) submit.disabled = !selectedProgram();
+    });
+  }
+  next?.addEventListener('click', () => {
+    if (!selectedPerson()) return;
+    preparePrograms();
+    showStep(2);
+  });
+  form?.querySelector('[data-back]')?.addEventListener('click', () => showStep(1));
+
+  form?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const person = selectedPerson();
+    const program = selectedProgram();
+    if (!person || !program || !submit) return;
+    const [profileId, groupId] = person.value.split('|');
+    submit.disabled = true;
+    const result = await postJson('/api/cateheza-copii', {
+      action: 'inscriere',
+      profileId,
+      groupId: groupId || null,
+      programId: program.value,
+    });
+    if (result.ok) {
+      reloadWith(`${person.dataset.name || 'Persoana'} a fost înscris(ă).`);
+      return;
+    }
+    submit.disabled = false;
+    if (error) {
+      error.textContent = result.error;
+      error.hidden = false;
+    }
+  });
+
+  for (const button of page?.querySelectorAll<HTMLButtonElement>('[data-cancel-enrollment]') ?? []) {
+    button.addEventListener('click', async () => {
+      if (!window.confirm(button.dataset.confirm ?? 'Retrageți înscrierea?')) return;
+      button.disabled = true;
+      const result = await postJson('/api/cateheza-copii', { action: 'retragere', enrollmentId: button.dataset.cancelEnrollment });
+      if (result.ok) reloadWith('Înscrierea a fost retrasă.');
+      else {
+        show(result.error, false);
+        button.disabled = false;
+      }
+    });
+  }
+
+  const notifForm = page?.querySelector<HTMLFormElement>('[data-notif-form]');
+  const optout = notifForm?.querySelector<HTMLInputElement>('[data-optout]');
+  const optoutMembers = notifForm?.querySelector<HTMLElement>('[data-optout-members]');
+  optout?.addEventListener('change', () => {
+    if (optoutMembers) optoutMembers.hidden = !optout.checked;
+  });
+  notifForm?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const button = notifForm.querySelector<HTMLButtonElement>('button[type="submit"]');
+    if (button) button.disabled = true;
+    const enabled = optout?.checked ?? false;
+    const members = enabled
+      ? [...notifForm.querySelectorAll<HTMLInputElement>('input[name="member"]:checked')].map((input) => input.value)
+      : [];
+    const result = await postJson('/api/cateheza-copii', { action: 'notificari', enabled, members });
+    if (button) button.disabled = false;
+    if (!result.ok) {
+      show(result.error, false);
+      return;
+    }
+    reloadWith(!enabled
+      ? 'Veți primi notificările de cateheză ale membrilor grupului.'
+      : members.length === 0
+        ? 'Nu veți mai primi notificările de cateheză ale membrilor grupului.'
+        : 'Nu veți mai primi notificările de cateheză ale membrilor aleși.');
+  });
+</script>

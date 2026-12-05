@@ -1,0 +1,127 @@
+---
+import { CONTENT_CHAPTERS, CONTENT_KEYS, MAX_CONTENT_LENGTH } from '../../lib/ui/content';
+import '../../styles/book.css';
+
+const { supabase, readOnly } = Astro.locals;
+
+const result = readOnly ? null : await supabase.rpc('app_content_get', { p_keys: CONTENT_KEYS });
+if (result?.error) console.error('Panou developer: conținutul nu a putut fi încărcat', { code: result.error.code });
+const rows = new Map(((result?.data ?? []) as { key: string; body: string; updated_at: string }[]).map((row) => [row.key, row]));
+const updatedFormat = new Intl.DateTimeFormat('ro-RO', { timeZone: 'Europe/Bucharest', dateStyle: 'medium', timeStyle: 'short' });
+---
+
+<section class="card dev-block" aria-labelledby="titlu-continut" data-content-panel>
+  <h2 id="titlu-continut">Aspect și conținut</h2>
+  <p class="muted">
+    Textele se scriu în Markdown restrâns și se afișează ca pagini de carte. O linie care conține doar <code>---</code>
+    începe o pagină nouă.
+  </p>
+  <details class="syntax-help">
+    <summary>Sintaxă</summary>
+    <ul>
+      <li><code># Titlu</code>, <code>## Subtitlu</code>, <code>### Titlu mic</code> – centrate, în roșu; primul paragraf după titlu are inițială mare.</li>
+      <li>Rândurile consecutive rămân pe rânduri separate; un rând gol începe un paragraf nou.</li>
+      <li><code>**text**</code> îngroșat, <code>*text*</code> cursiv.</li>
+      <li><code>&gt; (de trei ori)</code> – indicație tipiconală, cu roșu.</li>
+      <li><code>- element</code> – listă.</li>
+      <li>HTML-ul nu este interpretat (se afișează ca text).</li>
+    </ul>
+  </details>
+  {result?.error && <p class="alert alert-error dev-feedback" role="alert">Conținutul nu a putut fi încărcat. Reîncărcați pagina.</p>}
+
+  {CONTENT_CHAPTERS.map((chapter) => (
+    <section class="content-chapter">
+      <h3>{chapter.title}</h3>
+      <p class="muted">{chapter.description}</p>
+      {chapter.items.map((item) => {
+        const row = rows.get(item.key);
+        return (
+          <form class="content-item" data-content-form data-key={item.key}>
+            <label class="field">
+              <span>{item.title} <code>{item.key}</code></span>
+              <textarea
+                class="input content-editor"
+                name="content"
+                rows="16"
+                maxlength={MAX_CONTENT_LENGTH}
+                spellcheck="true"
+                lang="ro"
+                disabled={readOnly || !row}
+              >{row?.body ?? ''}</textarea>
+            </label>
+            <div class="content-actions">
+              <button class="btn btn-primary" type="submit" disabled={readOnly || !row}>Salvează</button>
+              <button class="btn" type="button" data-preview-toggle aria-expanded="false">Previzualizează</button>
+              <span class="muted" role="status" data-content-status>
+                {row ? `Actualizat: ${updatedFormat.format(new Date(row.updated_at))}` : readOnly ? 'Indisponibil în modul doar citire' : 'Lipsește din baza de date (migrare neaplicată)'}
+              </span>
+            </div>
+            <div class="content-preview" data-preview hidden></div>
+          </form>
+        );
+      })}
+    </section>
+  ))}
+</section>
+
+<style>
+  .syntax-help summary { cursor: pointer; color: var(--accent-strong); }
+  .syntax-help ul { margin: 0.5rem 0 0; padding-left: 1.2rem; display: grid; gap: 0.25rem; }
+  .content-chapter { display: grid; gap: 0.75rem; padding-top: 0.75rem; border-top: 1px solid var(--border); }
+  .content-chapter h3 { margin: 0; }
+  .content-chapter > p { margin: 0; }
+  .content-item { display: grid; gap: 0.5rem; }
+  .content-editor { width: 100%; min-height: 16rem; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.9rem; line-height: 1.5; resize: vertical; }
+  .content-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+  .content-preview { display: flex; gap: 0.75rem; height: 30rem; overflow-x: auto; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; }
+  .content-preview[hidden] { display: none; }
+  .content-preview :global(.book-page) { flex-basis: min(100%, 26rem); }
+</style>
+
+<script>
+  import { postJson } from '../../lib/client/post-json';
+  import { renderBook } from '../../lib/ui/book-markdown';
+
+  for (const form of document.querySelectorAll<HTMLFormElement>('[data-content-form]')) {
+    const editor = form.querySelector<HTMLTextAreaElement>('textarea');
+    const status = form.querySelector<HTMLElement>('[data-content-status]');
+    const preview = form.querySelector<HTMLElement>('[data-preview]');
+    const toggle = form.querySelector<HTMLButtonElement>('[data-preview-toggle]');
+    const title = form.querySelector('label span')?.firstChild?.textContent?.trim() ?? '';
+
+    const renderPreview = () => {
+      if (!preview || !editor) return;
+      const pages = renderBook(editor.value);
+      preview.replaceChildren(...pages.map((html, index) => {
+        const page = document.createElement('article');
+        page.className = 'book-page';
+        // HTML-ul vine din `renderBook`, care escapează tot textul.
+        page.innerHTML = `<div class="book-sheet"><header class="book-running"></header><div class="book-text">${html}</div><footer class="book-folio">Pagina ${index + 1} / ${pages.length}</footer></div>`;
+        const running = page.querySelector('.book-running');
+        if (running) running.textContent = title;
+        return page;
+      }));
+      if (pages.length === 0) preview.textContent = 'Fără conținut: secțiunea nu apare în Spovedanie Live.';
+    };
+
+    toggle?.addEventListener('click', () => {
+      if (!preview) return;
+      preview.hidden = !preview.hidden;
+      toggle.setAttribute('aria-expanded', String(!preview.hidden));
+      if (!preview.hidden) renderPreview();
+    });
+    editor?.addEventListener('input', () => {
+      if (preview && !preview.hidden) renderPreview();
+    });
+
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (!editor) return;
+      const submit = form.querySelector<HTMLButtonElement>('button[type="submit"]');
+      if (submit) submit.disabled = true;
+      const result = await postJson('/api/developer/continut', { key: form.dataset.key, content: editor.value });
+      if (submit) submit.disabled = false;
+      if (status) status.textContent = result.ok ? 'Salvat.' : result.error;
+    });
+  }
+</script>

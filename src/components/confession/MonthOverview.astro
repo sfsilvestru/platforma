@@ -1,0 +1,94 @@
+---
+import { dayName, shiftMonth, weekdayStart, type MonthView } from '../../lib/confession/calendar';
+
+interface Props {
+  priestKey: string;
+  startDate: string;
+  today: string;
+  anchorMonth: string;
+  months: MonthView[];
+  /** Orele grilei, păstrate la navigare (`&ora_de_la=…`). */
+  hoursQuery: string;
+  unavailable: boolean;
+}
+
+const { priestKey, startDate, today, anchorMonth, months, hoursQuery, unavailable } = Astro.props;
+const link = (weekStart: string, month: string) => `?preot=${priestKey}&de_la=${weekStart}&luna=${month}${hoursQuery}`;
+---
+
+<section class="month-overview" aria-labelledby="month-overview-title">
+  <div class="month-overview-heading">
+    <h2 id="month-overview-title">Calendar lunar</h2>
+    <div class="month-nav">
+      <a class="month-arrow" href={link(startDate, shiftMonth(anchorMonth, -1))} aria-label="Luna precedentă">←</a>
+      <a class="month-arrow" href={link(startDate, shiftMonth(anchorMonth, 1))} aria-label="Luna următoare">→</a>
+    </div>
+  </div>
+  {unavailable && <p class="muted" role="alert">Zilele cu sesiuni nu au putut fi încărcate.</p>}
+  <div class="months">
+    {months.map((month) => (
+      <div class:list={['month', { 'month-side': month.key !== anchorMonth }]}>
+        <h3>{month.title}</h3>
+        <div class="month-weekdays" aria-hidden="true">
+          {['Lu', 'Ma', 'Mi', 'Jo', 'Vi', 'Sâ', 'Du'].map((day) => <span>{day}</span>)}
+        </div>
+        {month.weeks.map((week) => (
+          <div class:list={['month-week', { 'selected-week': week.start === startDate }]}>
+            {week.days.map((cell) => (
+              <a
+                class:list={['month-day', {
+                  'other-month': !cell.inMonth,
+                  'has-sessions': cell.inMonth && cell.sessions > 0,
+                  'has-unpublished': cell.inMonth && cell.unpublished > 0,
+                  today: cell.date === today,
+                }]}
+                href={link(weekdayStart(cell.date), anchorMonth)}
+                aria-current={week.start === startDate && cell.date === startDate ? 'date' : undefined}
+                aria-label={`${dayName(cell.date)}${cell.sessions > 0 ? `, ${cell.sessions === 1 ? 'o sesiune' : `${cell.sessions} sesiuni`}` : ''}${cell.unpublished > 0 ? ', nepublicate' : ''}`}
+              >{cell.number}</a>
+            ))}
+          </div>
+        ))}
+      </div>
+    ))}
+  </div>
+  <p class="month-legend">
+    <span><i class="legend-mark sessions" aria-hidden="true"></i>zile cu sesiuni</span>
+    <span><i class="legend-mark unpublished" aria-hidden="true"></i>sesiuni nepublicate</span>
+    <span><i class="legend-mark week" aria-hidden="true"></i>săptămâna afișată</span>
+  </p>
+</section>
+
+<style>
+  .month-overview { display: grid; gap: 0.75rem; padding: 0.85rem; border: 1px solid var(--border); border-radius: 0.5rem; background: var(--surface); }
+  .month-overview-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+  .month-overview-heading h2 { margin: 0; font-size: 1.05rem; }
+  .month-nav { display: flex; gap: 0.4rem; }
+  .month-arrow { width: 2.25rem; height: 2.25rem; display: grid; place-items: center; border: 1px solid var(--border); border-radius: 50%; color: var(--text); text-decoration: none; }
+  .month-arrow:hover { border-color: var(--accent); color: var(--accent-strong); }
+  .months { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.25rem; }
+  .month { display: grid; align-content: start; gap: 0.2rem; }
+  .month h3 { margin: 0 0 0.3rem; font-size: 0.95rem; text-align: center; text-transform: capitalize; }
+  .month-weekdays, .month-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 0.15rem; text-align: center; }
+  .month-weekdays span { color: var(--text-muted); font-size: 0.72rem; font-weight: 650; }
+  .month-week { padding: 0.1rem; border: 2px solid transparent; border-radius: 1.4rem; }
+  .month-week.selected-week { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+  .month-day { min-height: 2rem; display: grid; place-items: center; border: 2px solid transparent; border-radius: 50%; color: var(--text); font-size: 0.78rem; font-variant-numeric: tabular-nums; text-decoration: none; }
+  .month-day:hover { border-color: var(--border); }
+  .month-day.other-month { color: var(--text-muted); opacity: 0.45; }
+  .month-day.has-sessions { background: color-mix(in srgb, var(--success) 28%, var(--surface)); font-weight: 750; }
+  .month-day.has-unpublished { border-style: dashed; border-color: var(--accent); }
+  .month-day.today { text-decoration: underline; text-underline-offset: 3px; }
+  .month-day[aria-current='date'] { color: var(--accent-strong); }
+  .month-legend { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; margin: 0; color: var(--text-muted); font-size: 0.75rem; }
+  .month-legend span { display: inline-flex; align-items: center; gap: 0.35rem; }
+  .legend-mark { width: 0.9rem; height: 0.9rem; display: inline-block; border: 2px solid transparent; border-radius: 50%; }
+  .legend-mark.sessions { background: color-mix(in srgb, var(--success) 28%, var(--surface)); }
+  .legend-mark.unpublished { border-style: dashed; border-color: var(--accent); }
+  .legend-mark.week { width: 1.4rem; border-color: var(--accent); border-radius: 1rem; }
+  @media (max-width: 700px) {
+    .months { grid-template-columns: 1fr; }
+    .month-side { display: none; }
+    .month-day { min-height: 2.5rem; font-size: 0.88rem; }
+  }
+</style>

@@ -76,9 +76,11 @@ export async function handleCloudflareEmail(message: CloudflareEmailMessage, dep
   if (outcome.action === 'reject') {
     message.setReject(outcome.reason);
   } else if (outcome.action === 'forward-only') {
-    if (!(await forward(message, outcome.forwardTo))) message.setReject('Mesajul nu a putut fi livrat.');
-  } else if (outcome.action !== 'relayed' && outcome.forwardTo) {
-    await forward(message, outcome.forwardTo);
+    let delivered = false;
+    for (const address of outcome.forwardTo) delivered = (await forward(message, address)) || delivered;
+    if (!delivered) message.setReject('Mesajul nu a putut fi livrat.');
+  } else if (outcome.action === 'stored' || outcome.action === 'duplicate') {
+    for (const address of outcome.forwardTo) await forward(message, address);
   }
 }
 

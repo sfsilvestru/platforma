@@ -24,6 +24,9 @@ export function cloudflareConfigFromValues(values: Record<string, string> | null
 export function createCloudflareProvider(config: CloudflareEmailConfig, loadRuntime: () => Promise<CloudflareSendRuntime | null>): EmailProvider {
   return {
     name: 'Cloudflare',
+    async check() {
+      if (!(await loadRuntime())) throw new EmailDeliveryError('Cloudflare', 0, false);
+    },
     async send(message) {
       const runtime = await loadRuntime();
       if (!runtime) throw new EmailDeliveryError('Cloudflare', 0, false);

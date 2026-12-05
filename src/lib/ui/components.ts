@@ -15,6 +15,8 @@ export function headerComponentKey(href: string): string {
   return `antet.${href.slice(1).replaceAll('-', '_').replaceAll('/', '.')}`;
 }
 
+export const IDLE_DIMMING_COMPONENT = 'spovedanie.estompare_inactivitate';
+
 export const UI_COMPONENTS: readonly UiComponent[] = [
   ...SECTIONS.filter((s) => !s.hidden).map((s) => ({
     key: headerComponentKey(s.href),
@@ -23,6 +25,11 @@ export const UI_COMPONENTS: readonly UiComponent[] = [
   })),
   { key: 'nota_date.autentificare', title: 'Link pe pagina de autentificare', group: 'Nota de informare privind datele personale' },
   { key: 'nota_date.profil', title: 'Trimitere din profil („Datele mele”)', group: 'Nota de informare privind datele personale' },
+  {
+    key: IDLE_DIMMING_COMPONENT,
+    title: 'Estomparea programatorului de spovedanie după 1 minut de inactivitate (pauza actualizărilor live)',
+    group: 'Comportament',
+  },
 ];
 
 /** Cheile componentelor ascunse; la eroare toate rămân vizibile. */

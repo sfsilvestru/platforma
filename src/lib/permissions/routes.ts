@@ -17,6 +17,7 @@ const USERS_PAGE_FUNCTIONS: readonly FunctionKey[] = [
   'utilizatori.stergere',
 ];
 const GROUPS_FUNCTIONS: readonly FunctionKey[] = ['familie.administrare', 'grupuri_sociale.solicitare'];
+const USER_CREATION_FUNCTIONS: readonly FunctionKey[] = ['utilizatori.creare_manuala', 'utilizatori.invitare'];
 
 export const SECTIONS: readonly Section[] = [
   { href: '/spovedanie/gestionare', label: 'Gestionare spovedanie', requires: 'spovedanie.programare', hidden: true },
@@ -26,6 +27,9 @@ export const SECTIONS: readonly Section[] = [
   { href: '/avizier', label: 'Avizier', requires: 'avizier.vizualizare' },
   { href: '/spovedanie', label: 'Programator spovedanie', requires: 'spovedanie.programare' },
   { href: '/profil', label: 'Profil', requires: 'spovedanie.programare', hidden: true },
+  { href: '/cateheza-copii/gestionare', label: 'Gestionare cateheză copii', requires: 'cateheza_copii.gestionare', hidden: true },
+  { href: '/api/cateheza-copii/gestionare', label: 'API gestionare cateheză copii', requires: 'cateheza_copii.gestionare', hidden: true },
+  { href: '/api/cateheza-copii', label: 'API cateheză copii', requires: 'cateheza_copii.vizualizare', hidden: true },
   { href: '/cateheza-copii', label: 'Cateheza copii', requires: 'cateheza_copii.vizualizare' },
   { href: '/cateheza-adulti', label: 'Cateheza adulți', requires: 'cateheza_adulti.vizualizare' },
   { href: '/pomelnic', label: 'Formulare pomelnic', requires: 'pomelnic.trimitere' },
@@ -43,6 +47,8 @@ export const SECTIONS: readonly Section[] = [
   { href: '/api/utilizatori/creare', label: 'Creare utilizator', requires: 'utilizatori.creare_manuala', hidden: true },
   { href: '/api/utilizatori/invitatie', label: 'Invitație', requires: 'utilizatori.invitare', hidden: true },
   { href: '/api/utilizatori/inrolare', label: 'Înrolare', requires: 'utilizatori.invitare', hidden: true },
+  { href: '/api/utilizatori/anunt', label: 'Anunț cont creat', requires: 'utilizatori.invitare', hidden: true },
+  { href: '/api/utilizatori/cont', label: 'Administrare conturi', requires: USER_CREATION_FUNCTIONS, hidden: true },
   { href: '/api/utilizatori/invitatie-revocare', label: 'Revocare invitație', requires: 'utilizatori.invitare', hidden: true },
   { href: '/api/utilizatori/administratori-familie', label: 'Administratori familie', requires: 'familie.acordare', hidden: true },
   { href: '/api/utilizatori/aprobari', label: 'Aprobări grupuri', requires: 'grupuri.aprobare', hidden: true },
@@ -52,7 +58,7 @@ export const SECTIONS: readonly Section[] = [
 /** Rutele accesibile fără autentificare. Orice altă rută cere un utilizator activ. */
 export const PUBLIC_PATHS: readonly string[] = ['/', '/api/auth/login', '/invitatie', '/api/invitatie/accepta', '/confidentialitate'];
 
-export const HOME_AFTER_LOGIN = '/avizier';
+export const HOME_AFTER_LOGIN = '/bun-venit';
 export const DEVELOPER_HOME = '/admin/developer';
 
 /** În modul doar citire sunt permise numai cereri de citire și ieșirea din cont. */

@@ -18,3 +18,12 @@ DEVELOPER_BYPASS_LOGIN_GUARD=false
 # Cheie separată (32 octeți Base64) pentru criptarea fișierelor .eml ale corespondenței în stocare (R2).
 # Generare: openssl rand -base64 32. Local, R2 este simulat de wrangler; fără cheie corespondența este indisponibilă.
 MAIL_ENCRYPTION_KEY=
+# Notificări push și blocarea aplicației instalate: valorile se generează cu `npm run keys:generate` (alt set pentru fiecare mediu).
+# Fără ele, notificările push, respectiv blocarea aplicației, sunt dezactivate.
+VAPID_PUBLIC_KEY=
+VAPID_PRIVATE_KEY=
+VAPID_SUBJECT=mailto:
+APP_LOCK_KEY=
+# Actualizări live (Supabase Realtime): cheia generată cu `npm run keys:realtime` (JWK pe o linie, între apostrofuri) și
+# importată în Supabase ca cheie JWT suplimentară, sau secretul JWT vechi al proiectului. Fără ea paginile folosesc citirea periodică.
+REALTIME_JWT_KEY=

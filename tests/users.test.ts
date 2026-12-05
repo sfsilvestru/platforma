@@ -51,8 +51,11 @@ describe('validarea utilizatorilor noi', () => {
   it('validează întregul formular de creare manuală', () => {
     expect(parseNewUser({ displayName: 'Ion Test', email: '', phone: '', role: 'enorias', password: 'parolabuna1' })).toEqual({
       ok: true,
-      value: { displayName: 'Ion Test', email: null, phone: null, role: 'enorias', password: 'parolabuna1' },
+      value: { displayName: 'Ion Test', lastName: null, firstName: null, email: null, phone: null, role: 'enorias', password: 'parolabuna1' },
     });
+    expect(parseNewUser({ displayName: 'Ion Test', lastName: '  Pop  Ionescu ', firstName: 'Ion', role: 'enorias', password: 'parolabuna1' }))
+      .toMatchObject({ ok: true, value: { lastName: 'Pop Ionescu', firstName: 'Ion' } });
+    expect(parseNewUser({ displayName: 'Ion Test', lastName: '1234', role: 'enorias', password: 'parolabuna1' }).ok).toBe(false);
     expect(parseNewUser({ displayName: 'Ion Test', role: 'admin', password: 'parolabuna1' }).ok).toBe(false);
     expect(parseNewUser({ displayName: 'Ion Test', role: 'enorias', password: 'x' }).ok).toBe(false);
   });

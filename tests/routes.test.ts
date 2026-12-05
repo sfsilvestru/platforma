@@ -38,6 +38,12 @@ describe('rute', () => {
     expect(users && canAccessSection(users, new Set(['avizier.vizualizare']))).toBe(false);
     expect(sectionFor('/api/utilizatori/stergere')?.requires).toBe('utilizatori.stergere');
     expect(sectionFor('/api/utilizatori/aprobari')?.requires).toBe('grupuri.aprobare');
+    const accounts = sectionFor('/api/utilizatori/cont');
+    expect(accounts && canAccessSection(accounts, new Set(['utilizatori.creare_manuala']))).toBe(true);
+    expect(accounts && canAccessSection(accounts, new Set(['utilizatori.invitare']))).toBe(true);
+    expect(accounts && canAccessSection(accounts, new Set(['utilizatori.stergere']))).toBe(false);
+    expect(sectionFor('/api/utilizatori/anunt')?.requires).toBe('utilizatori.invitare');
+    expect(sectionFor('/api/profil/date')?.hidden).toBe(true);
     expect(sectionFor('/api/cont/export')).toBeUndefined();
   });
 
@@ -47,6 +53,14 @@ describe('rute', () => {
     expect(sectionFor('/abonamente/gestionare')).toMatchObject({ requires: 'abonamente.gestionare', hidden: true });
     expect(sectionFor('/api/abonamente')?.requires).toBe('abonamente.vizualizare');
     expect(sectionFor('/api/abonamente/gestionare')?.requires).toBe('abonamente.gestionare');
+  });
+
+  it('cateheza copii: pagina e în meniu, gestionarea cere funcția acordată de developer', () => {
+    expect(sectionFor('/cateheza-copii')).toMatchObject({ requires: 'cateheza_copii.vizualizare' });
+    expect(sectionFor('/cateheza-copii')?.hidden).toBeUndefined();
+    expect(sectionFor('/cateheza-copii/gestionare')).toMatchObject({ requires: 'cateheza_copii.gestionare', hidden: true });
+    expect(sectionFor('/api/cateheza-copii')?.requires).toBe('cateheza_copii.vizualizare');
+    expect(sectionFor('/api/cateheza-copii/gestionare')?.requires).toBe('cateheza_copii.gestionare');
   });
 });
 

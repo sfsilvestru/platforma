@@ -1,7 +1,29 @@
 ---
 import AppLayout from '../../layouts/AppLayout.astro';
 import SectionHeading from '../../components/SectionHeading.astro';
-import { revealRows } from '../../lib/personal-data/cipher';
+import ScheduleEditor, { type EditorDay } from '../../components/confession/ScheduleEditor.astro';
+import MonthOverview from '../../components/confession/MonthOverview.astro';
+import EligibilityForm from '../../components/confession/EligibilityForm.astro';
+import { reveal, revealRows } from '../../lib/personal-data/cipher';
+import { candidateOptions, type CandidateRow } from '../../lib/confession/candidates';
+import {
+  DEFAULT_GRID_END_HOUR,
+  DEFAULT_GRID_START_HOUR,
+  MAX_GRID_END_HOUR,
+  buildDayGrid,
+  buildEvents,
+  dayName,
+  localDate,
+  monthView,
+  parseGridHour,
+  placeEvents,
+  plusDays,
+  shiftMonth,
+  validDate,
+  weekdayStart,
+  type CalendarRow,
+  withoutEndedSessions,
+} from '../../lib/confession/calendar';
 
 interface PriestOption {
   priest_key: string;
@@ -10,56 +32,14 @@ interface PriestOption {
   can_delegate: boolean;
 }
 
-interface CalendarItem {
-  item_type: 'slot' | 'block';
-  item_id: string;
-  starts_at: string;
-  ends_at: string;
-  label: string | null;
-  seat_count: number | null;
-  minutes_per_seat: number | null;
-  seat_number: number | null;
-  occupied: boolean | null;
-  booking_id: string | null;
-  booked_by: string | null;
-}
-
-function localDate(): string {
-  const parts = new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Europe/Bucharest', year: 'numeric', month: '2-digit', day: '2-digit',
-  }).formatToParts(new Date());
-  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
-  return `${values.year}-${values.month}-${values.day}`;
-}
-
-function plusDays(value: string, days: number): string {
-  const date = new Date(`${value}T12:00:00Z`);
-  date.setUTCDate(date.getUTCDate() + days);
-  return date.toISOString().slice(0, 10);
-}
-
-function validDate(value: string | null): value is string {
-  if (value === null || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const parsed = new Date(`${value}T12:00:00Z`);
-  return !Number.isNaN(parsed.valueOf()) && parsed.toISOString().slice(0, 10) === value;
-}
-
-function weekdayStart(value: string): string {
-  const date = new Date(`${value}T12:00:00Z`);
-  date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7));
-  return date.toISOString().slice(0, 10);
-}
-
-function dayName(value: string): string {
-  const date = new Date(`${value.slice(0, 10)}T12:00:00Z`);
-  const formatted = new Intl.DateTimeFormat('ro-RO', {
-    timeZone: 'Europe/Bucharest', weekday: 'long', day: 'numeric', month: 'long',
-  }).format(date);
-  return formatted.charAt(0).toLocaleUpperCase('ro-RO') + formatted.slice(1);
-}
-
-function durationMinutes(startsAt: string, endsAt: string): number {
-  return Math.round((Date.parse(`${endsAt.replace(' ', 'T')}Z`) - Date.parse(`${startsAt.replace(' ', 'T')}Z`)) / 60_000);
+interface EditState {
+  is_editing: boolean;
+  edit_started_at: string | null;
+  edit_started_by: string | null;
+  unpublished_sessions: number;
+  changed_profiles: number;
+  unannounced_sessions: number;
+  queued_notifications: number;
 }
 
 const optionsResult = await Astro.locals.supabase.rpc('confession_priest_options');
@@ -69,77 +49,54 @@ const requestedPriest = Astro.url.searchParams.get('preot');
 const selected = manageable.find((option) => option.priest_key === requestedPriest) ?? manageable[0];
 const requestedDate = Astro.url.searchParams.get('de_la');
 const requestedSessionId = Astro.url.searchParams.get('sesiune');
-const startDate = weekdayStart(validDate(requestedDate) ? requestedDate : localDate());
+const today = localDate();
+const startDate = weekdayStart(validDate(requestedDate) ? requestedDate : today);
 const endDate = plusDays(startDate, 6);
 const feedback = Astro.url.searchParams.get('stare');
-const GRID_START_MINUTE = 6 * 60;
-const GRID_END_MINUTE = 23 * 60;
-const GRID_STEP_MINUTE = 5;
-const GRID_ROW_COUNT = (GRID_END_MINUTE - GRID_START_MINUTE) / GRID_STEP_MINUTE;
+const startHour = parseGridHour(Astro.url.searchParams.get('ora_de_la'), 0, 12, DEFAULT_GRID_START_HOUR);
+const endHour = parseGridHour(Astro.url.searchParams.get('ora_pana'), 14, MAX_GRID_END_HOUR, DEFAULT_GRID_END_HOUR);
+const requestedMonth = Astro.url.searchParams.get('luna');
+const monthParam = requestedMonth && /^\d{4}-(0[1-9]|1[0-2])$/.test(requestedMonth) ? requestedMonth : null;
+const anchorMonth = monthParam ?? startDate.slice(0, 7);
+const hoursQuery = `${startHour !== DEFAULT_GRID_START_HOUR ? `&ora_de_la=${startHour}` : ''}${endHour !== DEFAULT_GRID_END_HOUR ? `&ora_pana=${endHour}` : ''}`;
+const viewQuery = `${hoursQuery}${monthParam ? `&luna=${monthParam}` : ''}`;
 
 if (!selected) Astro.response.status = 404;
 
-const calendarResult = selected
-  ? await Astro.locals.supabase.rpc('confession_calendar', {
-    p_priest_key: selected.priest_key, p_from: startDate, p_until: endDate,
-  })
-  : { data: [], error: null };
-const calendar = await revealRows(Astro.locals.personalData, (calendarResult.data ?? []) as CalendarItem[], 'booked_by', 'display_name');
-const inactiveResult = selected
-  ? await Astro.locals.supabase.rpc('confession_inactive_bookings', {
-    p_priest_key: selected.priest_key, p_from: startDate, p_until: endDate,
-  })
-  : { data: [], error: null };
+const priestKey = selected?.priest_key ?? '';
+const empty = { data: null, error: null };
+const call = (name: string, args: Record<string, unknown>) =>
+  selected ? Astro.locals.supabase.rpc(name, args) : Promise.resolve(empty);
+const [calendarResult, inactiveResult, stateResult, daysResult] = await Promise.all([
+  // Ziua următoare intră în interogare pentru sesiunile de după miezul nopții ale duminicii.
+  call('confession_calendar', { p_priest_key: priestKey, p_from: startDate, p_until: plusDays(endDate, 1) }),
+  call('confession_inactive_bookings', { p_priest_key: priestKey, p_from: startDate, p_until: endDate }),
+  call('confession_edit_state', { p_priest_key: priestKey }),
+  call('confession_session_days', {
+    p_priest_key: priestKey,
+    p_from: `${shiftMonth(anchorMonth, -1)}-01`,
+    p_until: plusDays(`${shiftMonth(anchorMonth, 2)}-01`, -1),
+  }),
+]);
+
+const calendarRows = withoutEndedSessions(
+  await revealRows(Astro.locals.personalData, (calendarResult.data ?? []) as CalendarRow[], 'booked_by', 'display_name'),
+);
 const inactiveBookings = await revealRows(
   Astro.locals.personalData,
   (inactiveResult.data ?? []) as { booking_id: string; starts_at: string; ends_at: string; booked_by: string | null }[],
   'booked_by',
   'display_name',
 );
-const slots = new Map<string, {
-  id: string;
-  starts_at: string;
-  ends_at: string;
-  seat_count: number;
-  minutes_per_seat: number;
-  booked: { id: string; seat: number; display_name: string }[];
-}>();
-const blocks: CalendarItem[] = [];
-for (const item of calendar) {
-  if (item.item_type === 'block') {
-    blocks.push(item);
-  } else {
-    const slot = slots.get(item.item_id) ?? {
-      id: item.item_id, starts_at: item.starts_at, ends_at: item.ends_at,
-      seat_count: item.seat_count ?? 0, booked: [],
-      minutes_per_seat: item.minutes_per_seat ?? 15,
-    };
-    if (item.occupied && item.booked_by && item.booking_id) {
-      slot.booked.push({ id: item.booking_id, seat: item.seat_number ?? 0, display_name: item.booked_by });
-    }
-    slots.set(item.item_id, slot);
-  }
-}
-const events = [
-  ...[...slots.values()].map((slot) => ({ ...slot, type: 'slot' as const })),
-  ...blocks.map((block) => ({ ...block, type: 'block' as const })),
-].sort((a, b) => a.starts_at.localeCompare(b.starts_at));
-const eventsByDay = new Map<string, typeof events>();
-for (const event of events) {
-  const day = event.starts_at.slice(0, 10);
-  eventsByDay.set(day, [...(eventsByDay.get(day) ?? []), event]);
-}
-const weekDays = Array.from({ length: 7 }, (_, index) => {
-  const date = plusDays(startDate, index);
-  const dayEvents = eventsByDay.get(date) ?? [];
-  const sessions = dayEvents.filter((event) => event.type === 'slot');
+const weekDates = Array.from({ length: 7 }, (_, index) => plusDays(startDate, index));
+const { placed, gridStart, gridEnd } = placeEvents(buildEvents(calendarRows), weekDates, startHour, endHour);
+const days: EditorDay[] = weekDates.map((date) => {
+  const sessions = placed.flatMap((item) => (item.day === date && item.event.type === 'slot' ? [item.event] : []));
   const activeSession = sessions.find((session) => session.id === requestedSessionId)
     ?? (sessions.length === 1 ? sessions[0] : null);
   return {
     date,
     label: dayName(date),
-    events: dayEvents,
-    sessions,
     sessionCount: sessions.length,
     headerSeats: activeSession?.seat_count ?? 8,
     headerMinutes: activeSession?.minutes_per_seat ?? 15,
@@ -148,50 +105,17 @@ const weekDays = Array.from({ length: 7 }, (_, index) => {
     headerHintHidden: sessions.length <= 1 || Boolean(activeSession),
   };
 });
-const gridRows = Array.from({ length: GRID_ROW_COUNT }, (_, index) => ({
-  index,
-  minute: GRID_START_MINUTE + index * GRID_STEP_MINUTE,
-  hour: Math.floor((GRID_START_MINUTE + index * GRID_STEP_MINUTE) / 60),
-  minuteOfHour: (GRID_START_MINUTE + index * GRID_STEP_MINUTE) % 60,
-}));
-const dayGridRows = weekDays.map((day) => {
-  const positioned = day.events.map((event) => {
-    const startMinute = Number(event.starts_at.slice(11, 13)) * 60 + Number(event.starts_at.slice(14, 16));
-    const endMinute = Number(event.ends_at.slice(11, 13)) * 60 + Number(event.ends_at.slice(14, 16));
-    return {
-      event,
-      rowStart: Math.max(0, Math.floor((startMinute - GRID_START_MINUTE) / GRID_STEP_MINUTE)),
-      rowEnd: Math.min(GRID_ROW_COUNT, Math.ceil((endMinute - GRID_START_MINUTE) / GRID_STEP_MINUTE)),
-    };
-  }).filter((item) => item.rowEnd > 0 && item.rowStart < GRID_ROW_COUNT);
+const grid = weekDates.map((date) => buildDayGrid(placed, date, gridStart, gridEnd));
 
-  return gridRows.map((row) => {
-    const starts = positioned.find((item) => item.rowStart === row.index);
-    if (starts) return { kind: 'event' as const, event: starts.event, rowSpan: starts.rowEnd - starts.rowStart };
-    const covered = positioned.some((item) => item.rowStart < row.index && item.rowEnd > row.index);
-    return covered ? { kind: 'covered' as const } : { kind: 'empty' as const, minute: row.minute };
-  });
-});
-const monthFirst = `${startDate.slice(0, 7)}-01`;
-const monthFirstDate = new Date(`${monthFirst}T12:00:00Z`);
-const monthTitle = new Intl.DateTimeFormat('ro-RO', {
-  timeZone: 'Europe/Bucharest', month: 'long', year: 'numeric',
-}).format(monthFirstDate);
-const monthGridStart = weekdayStart(monthFirst);
-const monthCells = Array.from({ length: 42 }, (_, index) => {
-  const date = plusDays(monthGridStart, index);
-  return {
-    date,
-    number: Number(date.slice(-2)),
-    inMonth: date.slice(0, 7) === monthFirst.slice(0, 7),
-    inSelectedWeek: date >= startDate && date <= endDate,
-    isWeekStart: date === startDate,
-  };
-});
-const previousMonthAnchor = plusDays(monthFirst, -1);
-const nextMonthFirstDate = new Date(`${monthFirst}T12:00:00Z`);
-nextMonthFirstDate.setUTCMonth(nextMonthFirstDate.getUTCMonth() + 1);
-const nextMonthAnchor = nextMonthFirstDate.toISOString().slice(0, 10);
+const editState = (stateResult.data as EditState[] | null)?.[0];
+const editing = Boolean(editState?.is_editing);
+const editStartedBy = await reveal(Astro.locals.personalData, 'display_name', editState?.edit_started_by);
+
+const sessionDays = new Map(
+  ((daysResult.data ?? []) as { session_day: string; sessions: number; unpublished: number }[])
+    .map((row) => [row.session_day, { sessions: row.sessions, unpublished: row.unpublished }]),
+);
+const months = [-1, 0, 1].map((offset) => monthView(shiftMonth(anchorMonth, offset), sessionDays));
 
 const delegatesResult = selected?.can_manage && selected.can_delegate
   ? await Astro.locals.supabase.rpc('confession_delegates_list', { p_priest_key: selected.priest_key })
@@ -199,23 +123,39 @@ const delegatesResult = selected?.can_manage && selected.can_delegate
 const candidatesResult = selected?.can_delegate
   ? await Astro.locals.supabase.rpc('confession_delegate_candidates', { p_priest_key: selected.priest_key })
   : { data: [], error: null };
-const policyResult = selected?.can_delegate
-  ? await Astro.locals.supabase.rpc('confession_priest_booking_policy', { p_priest_key: selected.priest_key })
-  : { data: 5, error: null };
-const minimumBookingDays = Number(policyResult.data) || 5;
+const eligibilityResult = selected?.can_delegate
+  ? await Astro.locals.supabase.rpc('confession_priest_eligibility', { p_priest_key: selected.priest_key })
+  : { data: null, error: null };
+const eligibility = (eligibilityResult.data as { minimum_days: number; minimum_enabled: boolean }[] | null)?.[0];
+// Lista enoriașilor pentru programare este disponibilă titularului, gestionarilor globali și developerului.
+const bookingCandidatesResult = selected && editing
+  ? await Astro.locals.supabase.rpc('confession_booking_candidates', { p_priest_key: selected.priest_key })
+  : { data: [], error: null };
 type PersonRow = { profile_id: string; display_name: string; account_id: number };
 const delegates = await revealRows(Astro.locals.personalData, (delegatesResult.data ?? []) as PersonRow[], 'display_name', 'display_name', { sort: true });
 const candidates = await revealRows(Astro.locals.personalData, (candidatesResult.data ?? []) as PersonRow[], 'display_name', 'display_name', { sort: true });
+const bookingCandidates = bookingCandidatesResult.error
+  ? []
+  : await candidateOptions(Astro.locals.personalData, (bookingCandidatesResult.data ?? []) as CandidateRow[]);
 
 const notices: Record<string, string> = {
-  salvat: 'Modificările au fost salvate.',
+  salvat: 'Modificarea a fost aplicată. Enoriașii vor fi notificați la confirmarea modificărilor.',
+  editare: 'Editarea a început. Confirmați modificările când ați terminat.',
+  confirmat: 'Modificările au fost confirmate și sesiunile noi au fost publicate.',
+  anuntat: 'Notificarea de locuri noi a fost pregătită pentru trimitere.',
   delegat: 'Accesul a fost actualizat.',
-  'regula-salvata': 'Intervalul minim a fost actualizat.',
+  'eligibilitate-salvata': 'Condițiile de eligibilitate au fost actualizate.',
+  'editare-inchisa': 'Activați editarea pentru a modifica programul.',
+  'fara-locuri-noi': 'Nu există sesiuni noi neanunțate.',
+  'alt-duhovnic': 'Enoriașul are ales alt duhovnic și nu poate fi programat aici.',
+  'deja-programat': 'Enoriașul are deja un loc în această sesiune.',
+  'enorias-invalid': 'Enoriașul nu a fost găsit. Alegeți-l din listă sau introduceți ID-ul contului.',
   ocupat: 'Intervalul se suprapune cu un interval existent.',
   invalid: 'Datele introduse nu sunt valide.',
   interzis: 'Nu aveți permisiunea pentru această acțiune.',
   eroare: 'Operația nu a putut fi efectuată. Încercați din nou.',
 };
+const successNotices = new Set(['salvat', 'editare', 'confirmat', 'anuntat', 'delegat', 'eligibilitate-salvata']);
 ---
 
 <AppLayout title="Gestionare program spovedanie">
@@ -232,7 +172,7 @@ const notices: Record<string, string> = {
         </div>
       </header>
 
-      {feedback && notices[feedback] && <p class={`alert ${feedback === 'salvat' || feedback === 'delegat' || feedback === 'regula-salvata' ? 'success' : 'alert-error'}`} role="status">{notices[feedback]}</p>}
+      {feedback && notices[feedback] && <p class={`alert ${successNotices.has(feedback) ? 'success' : 'alert-error'}`} role="status">{notices[feedback]}</p>}
       {optionsResult.error && <p class="alert alert-error" role="alert">Programul nu este disponibil momentan.</p>}
 
       {manageable.length > 1 && (
@@ -248,249 +188,51 @@ const notices: Record<string, string> = {
         </form>
       )}
 
+      <ScheduleEditor
+        priestKey={selected.priest_key}
+        startDate={startDate}
+        endDate={endDate}
+        today={today}
+        editing={editing}
+        editStartedAt={editState?.edit_started_at ?? null}
+        editStartedBy={editStartedBy}
+        unpublished={editState?.unpublished_sessions ?? 0}
+        changedProfiles={editState?.changed_profiles ?? 0}
+        unannounced={editState?.unannounced_sessions ?? 0}
+        queued={editState?.queued_notifications ?? 0}
+        autoSend={feedback === 'confirmat' || feedback === 'anuntat'}
+        days={days}
+        grid={grid}
+        gridStart={gridStart}
+        gridEnd={gridEnd}
+        startHour={startHour}
+        endHour={endHour}
+        viewQuery={viewQuery}
+        monthParam={monthParam}
+        cancelledBookings={inactiveBookings}
+        candidates={bookingCandidates}
+        calendarError={Boolean(calendarResult.error || stateResult.error)}
+      />
+
+      <MonthOverview
+        priestKey={selected.priest_key}
+        startDate={startDate}
+        today={today}
+        anchorMonth={anchorMonth}
+        months={months}
+        hoursQuery={hoursQuery}
+        unavailable={Boolean(daysResult.error)}
+      />
+
       {selected.can_delegate && (
-        <form class="editor-form booking-policy" method="post" action="/api/spovedanie/gestionare">
-          <SectionHeading level="h2" title="Interval minim între programări" icon="shield" />
-          <p class="muted">Se aplică enoriașilor asignați acestui preot.</p>
-          <input type="hidden" name="actiune" value="regula-programare" />
-          <input type="hidden" name="preot" value={selected.priest_key} />
-          <input type="hidden" name="de_la" value={startDate} />
-          <label class="field">
-            <span>Zile calendaristice</span>
-            <input class="input" type="number" name="zile_minime" min="1" max="365" step="1" value={minimumBookingDays} required />
-          </label>
-          <button class="btn btn-primary" type="submit">Salvează regula</button>
-          {policyResult.error && <p class="muted" role="alert">Regula nu a putut fi încărcată.</p>}
-        </form>
+        <EligibilityForm
+          priestKey={selected.priest_key}
+          startDate={startDate}
+          minimumDays={eligibility?.minimum_days ?? 5}
+          minimumEnabled={eligibility?.minimum_enabled ?? true}
+          unavailable={Boolean(eligibilityResult.error)}
+        />
       )}
-
-      <details class="secondary-settings bulk-options">
-        <summary>Generare recurentă</summary>
-      <form class="repeat-builder" method="post" action="/api/spovedanie/gestionare">
-        <div class="builder-heading">
-          <div><p class="eyebrow">Creare automată</p><h2>Repetă sesiunea</h2></div>
-          <button class="btn btn-primary" type="submit">Generează program</button>
-        </div>
-        <input type="hidden" name="actiune" value="repetare" />
-        <input type="hidden" name="preot" value={selected.priest_key} />
-        <input type="hidden" name="de_la" value={startDate} />
-        <div class="repeat-fields">
-          <label class="field"><span>De la</span><input class="input" type="date" name="incepand" value={startDate} required /></label>
-          <label class="field"><span>Până la</span><input class="input" type="date" name="pana" value={endDate} required /></label>
-          <label class="field"><span>Începe</span><input class="input" type="time" name="ora_inceput" required /></label>
-          <label class="field"><span>Se încheie</span><input class="input" type="time" name="ora_final" required /></label>
-          <label class="field"><span>Locuri / sesiune</span><input class="input" type="number" name="locuri" min="1" max="50" required /></label>
-        </div>
-        <fieldset class="weekdays">
-          <legend>Zile</legend>
-          <div class="weekday-options">
-            {[
-              { value: 1, label: 'Luni' }, { value: 2, label: 'Marți' }, { value: 3, label: 'Miercuri' },
-              { value: 4, label: 'Joi' }, { value: 5, label: 'Vineri' }, { value: 6, label: 'Sâmbătă' },
-              { value: 7, label: 'Duminică' },
-            ].map((weekday) => (
-              <label class="weekday-option"><input type="checkbox" name="zile" value={weekday.value} /><span>{weekday.label}</span></label>
-            ))}
-          </div>
-        </fieldset>
-      </form>
-
-      </details>
-
-      <nav class="month-navigator" aria-label="Navigator lunar">
-        <div class="month-heading">
-          <a class="month-arrow" href={`?preot=${selected.priest_key}&de_la=${weekdayStart(previousMonthAnchor)}`} aria-label="Luna precedentă">←</a>
-          <h2>{monthTitle}</h2>
-          <a class="month-arrow" href={`?preot=${selected.priest_key}&de_la=${weekdayStart(nextMonthAnchor)}`} aria-label="Luna următoare">→</a>
-        </div>
-        <div class="month-grid">
-          {['Lu', 'Ma', 'Mi', 'Jo', 'Vi', 'Sâ', 'Du'].map((day) => <span class="month-weekday">{day}</span>)}
-          {monthCells.map((cell) => (
-            <a
-              class:list={['month-day', { 'other-month': !cell.inMonth, 'selected-week': cell.inSelectedWeek }]}
-              href={`?preot=${selected.priest_key}&de_la=${weekdayStart(cell.date)}`}
-              aria-current={cell.isWeekStart ? 'date' : undefined}
-              aria-label={dayName(cell.date)}
-            >{cell.number}</a>
-          ))}
-        </div>
-      </nav>
-
-      <section class="week" aria-labelledby="week-title">
-        <div class="week-heading">
-          <div><p class="eyebrow">Calendar săptămânal</p><h2 id="week-title">{dayName(startDate)} – {dayName(endDate)}</h2></div>
-          <div class="week-buttons">
-            <a class="btn" href={`?preot=${selected.priest_key}&de_la=${plusDays(startDate, -7)}`} aria-label="Săptămâna precedentă">←</a>
-            <a class="btn" href={`?preot=${selected.priest_key}&de_la=${plusDays(startDate, 7)}`} aria-label="Săptămâna următoare">→</a>
-          </div>
-        </div>
-        {calendarResult.error && <p class="alert alert-error" role="alert">Calendarul nu a putut fi încărcat.</p>}
-        {inactiveBookings.length > 0 && (
-          <section class="inactive-bookings" aria-labelledby="inactive-bookings-title">
-            <h3 id="inactive-bookings-title">Programări din sesiuni șterse</h3>
-            <p class="muted">Nu mai ocupă locuri; enoriașul le vede ca inactive și le poate șterge.</p>
-            <ul>
-              {inactiveBookings.map((booking) => (
-                <li>
-                  <time datetime={booking.starts_at.replace(' ', 'T')}>{dayName(booking.starts_at)}, {booking.starts_at.slice(11, 16)}–{booking.ends_at.slice(11, 16)}</time>
-                  <span>{booking.booked_by}</span>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-        <p class="selection-status" data-selection-status aria-live="polite">Trageți pe orar pentru a selecta un interval. Pas implicit: 15 minute.</p>
-        <nav class="mobile-day-picker" aria-label="Alegeți ziua">
-          {weekDays.map((day) => (
-            <button
-              class="mobile-day-button"
-              type="button"
-              data-mobile-day={day.date}
-              aria-pressed={day.date === (weekDays.find((item) => item.date === localDate())?.date ?? startDate)}
-            >
-              <span>{day.label.split(' ')[0].slice(0, 2)}</span><strong>{day.date.slice(-2)}</strong>
-            </button>
-          ))}
-        </nav>
-        <div class="calendar-scroll" data-calendar-scroll data-scroll-restoration="editor-calendar">
-          <table class="calendar-table">
-            <thead>
-              <tr>
-                <th class="time-corner" scope="col">Ora</th>
-                {weekDays.map((day) => (
-                  <th class="day-column-heading" scope="col" data-day={day.date}>
-                    <div><strong>{day.label.split(' ')[0]}</strong><time datetime={day.date}>{day.date.slice(8, 10)}.{day.date.slice(5, 7)}</time></div>
-                    <div class="session-config" data-day-config={day.date} data-session-count={day.sessionCount} data-initial-session={day.initialSessionId}>
-                      <div class="session-config-fields">
-                        <label><span>Locuri</span><input class="input" type="number" min="1" max="50" value={day.headerSeats} data-day-seats={day.date} disabled={day.headerLocked} /></label>
-                        <label><span>Min/loc</span><input class="input" type="number" min="5" max="720" step="5" value={day.headerMinutes} data-day-minutes={day.date} disabled={day.headerLocked} /></label>
-                      </div>
-                      <button class="apply-day-settings" type="button" data-apply-day-settings={day.date} hidden={!day.initialSessionId}>Salvează</button>
-                      <p class="session-config-hint" data-session-config-hint={day.date} hidden={day.headerHintHidden}>Selectați o sesiune din orar.</p>
-                    </div>
-                    <label class="day-step"><span>Pas</span>
-                      <select class="input" data-step-for={day.date} aria-label={`Pas de selectare ${day.label}`}>
-                        {[5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60].map((step) => <option value={step} selected={step === 15}>{step}′</option>)}
-                      </select>
-                    </label>
-                    <form method="post" action="/api/spovedanie/gestionare" hidden data-session-settings-form={day.date}>
-                      <input type="hidden" name="actiune" value="setari-sesiune" />
-                      <input type="hidden" name="preot" value={selected.priest_key} />
-                      <input type="hidden" name="de_la" value={startDate} />
-                      <input type="hidden" name="interval" data-settings-session-id />
-                      <input type="hidden" name="locuri" data-settings-seats />
-                      <input type="hidden" name="minute_loc" data-settings-minutes />
-                    </form>
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {gridRows.map((row) => (
-                <tr class:list={{ 'hour-line': row.minuteOfHour === 0, 'quarter-line': row.minuteOfHour % 15 === 0 }}>
-                  <th class="time-axis" scope="row">{row.minuteOfHour === 0 ? `${String(row.hour).padStart(2, '0')}:00` : ''}</th>
-                  {weekDays.map((day, dayIndex) => {
-                    const cell = dayGridRows[dayIndex][row.index];
-                    if (cell.kind === 'covered') return null;
-                    if (cell.kind === 'event') {
-                      const event = cell.event;
-                      return event.type === 'block' ? (
-                        <td class="event-cell block-cell" data-day={day.date} rowspan={cell.rowSpan}>
-                          <article class="timeline-block">
-                            <time>{event.starts_at.slice(11, 16)}–{event.ends_at.slice(11, 16)}</time>
-                            <strong>{event.label}</strong>
-                          </article>
-                        </td>
-                      ) : (
-                        <td class="event-cell slot-cell" data-day={day.date} data-session-id={event.id} rowspan={cell.rowSpan}>
-                          <article class="timeline-session" data-session-details={event.id}>
-                            <button
-                              class="timeline-session-select"
-                              type="button"
-                              data-select-session={event.id}
-                              data-session-day={day.date}
-                              data-session-seat-count={event.seat_count}
-                              data-session-minutes={event.minutes_per_seat}
-                              data-session-duration={durationMinutes(event.starts_at, event.ends_at)}
-                              data-session-start={event.starts_at.slice(11, 16)}
-                              data-session-end={event.ends_at.slice(11, 16)}
-                              aria-pressed={day.initialSessionId === event.id}
-                            >
-                              <time>{event.starts_at.slice(11, 16)}–{event.ends_at.slice(11, 16)}</time><span>{event.booked.length}/{event.seat_count} locuri · {event.minutes_per_seat}′/loc</span>
-                            </button>
-                            <details>
-                              <summary>Detalii și locuri</summary>
-                              <ol class="numbered-seats">
-                                {Array.from({ length: event.seat_count }, (_, index) => {
-                                  const seatNumber = index + 1;
-                                  const booking = event.booked.find((item) => item.seat === seatNumber);
-                                  return (
-                                    <li class:list={{ booked: Boolean(booking), free: !booking }}>
-                                      <span class="seat-number">{seatNumber}</span>
-                                      <span class="seat-name">{booking?.display_name ?? 'Liber'}</span>
-                                      {booking && <form method="post" action="/api/spovedanie/rezervare"><input type="hidden" name="actiune" value="anulare" /><input type="hidden" name="programare" value={booking.id} /><input type="hidden" name="preot" value={selected.priest_key} /><input type="hidden" name="de_la" value={startDate} /><button class="icon-action" type="submit" aria-label={`Anulează locul ${seatNumber}`}>×</button></form>}
-                                    </li>
-                                  );
-                                })}
-                              </ol>
-                              <form
-                                class="delete-session"
-                                method="post"
-                                action="/api/spovedanie/gestionare"
-                                data-confirm={event.booked.length > 0 ? `Sesiunea are ${event.booked.length} programări. Ele vor rămâne vizibile ca inactive pentru enoriași și în acest program. Ștergeți sesiunea?` : undefined}
-                              >
-                                <input type="hidden" name="actiune" value="sterge" /><input type="hidden" name="preot" value={selected.priest_key} /><input type="hidden" name="de_la" value={startDate} /><input type="hidden" name="interval" value={event.id} />
-                                <button class="text-action" type="submit">Șterge sesiunea</button>
-                              </form>
-                            </details>
-                          </article>
-                        </td>
-                      );
-                    }
-                    return (
-                      <td class="select-cell" data-day={day.date}>
-                        <button
-                          class="time-cell"
-                          type="button"
-                          data-select-day={day.date}
-                          data-select-minute={cell.minute}
-                          aria-label={`Selectează interval începând cu ${String(Math.floor(cell.minute / 60)).padStart(2, '0')}:${String(cell.minute % 60).padStart(2, '0')}`}
-                        ></button>
-                      </td>
-                    );
-                  })}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <section class="selection-panel" data-selection-panel hidden aria-live="polite">
-          <p data-selection-label></p>
-          <div>
-            <button class="btn btn-primary" type="button" data-create-selection>Creează sesiunea</button>
-            <button class="btn" type="button" data-cancel-selection>Renunță</button>
-          </div>
-        </section>
-        <form method="post" action="/api/spovedanie/gestionare" hidden data-selection-form>
-          <input type="hidden" name="actiune" value="interval" />
-          <input type="hidden" name="preot" value={selected.priest_key} />
-          <input type="hidden" name="de_la" value={startDate} />
-          <input type="hidden" name="incepe" data-selection-start />
-          <input type="hidden" name="se_incheie" data-selection-end />
-          <input type="hidden" name="locuri" data-selection-seats />
-          <input type="hidden" name="minute_loc" data-selection-minutes />
-        </form>
-        <dialog class="day-options-dialog" data-day-options-dialog>
-          <form method="dialog" class="dialog-content">
-            <p class="eyebrow">Setări zi</p>
-            <h2 data-dialog-day-label>Detalii interval</h2>
-            <label class="field"><span>Rezoluția selecției</span><select class="input" data-dialog-step>{[5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60].map((step) => <option value={step}>{step} minute</option>)}</select></label>
-            <label class="field"><span>Locuri</span><input class="input" type="number" min="1" max="50" value="8" data-dialog-seats /></label>
-            <label class="field"><span>Minute / loc</span><input class="input" type="number" min="5" max="720" step="5" value="15" data-dialog-minutes /></label>
-            <div class="dialog-actions"><button class="btn btn-primary" value="save" data-save-day-options>Aplică</button><button class="btn" value="cancel">Închide</button></div>
-          </form>
-        </dialog>
-      </section>
 
       <details class="secondary-settings">
         <summary>Blocaje și acces delegat</summary>
@@ -548,21 +290,13 @@ const notices: Record<string, string> = {
 
 <style>
   .editor { display: grid; gap: 1.25rem; }
-  .editor-heading, .week-heading { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+  .editor-heading { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
   .editor-heading :global(.section-heading) { justify-content: center; }
   .editor-heading-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
-  .inactive-bookings { padding: 0.6rem 0.8rem; border: 1px dashed var(--border); border-radius: 0.4rem; background: color-mix(in srgb, var(--text-muted) 7%, var(--surface)); }
-  .inactive-bookings h3 { margin: 0; font-size: 0.95rem; }
-  .inactive-bookings p { margin: 0.15rem 0 0.4rem; font-size: 0.8rem; }
-  .inactive-bookings ul { margin: 0; padding: 0; display: grid; gap: 0.25rem; list-style: none; font-size: 0.85rem; }
-  .inactive-bookings li { display: flex; flex-wrap: wrap; gap: 0.2rem 0.75rem; }
-  .inactive-bookings time { color: var(--text-muted); font-variant-numeric: tabular-nums; text-decoration: line-through; }
   .eyebrow { margin: 0 0 0.2rem; color: var(--liturgic); font-size: 0.75rem; font-weight: 700; text-transform: uppercase; }
   .priest-select { max-width: 28rem; display: flex; align-items: end; gap: 0.75rem; }
-  .editor-layout { display: grid; grid-template-columns: minmax(17rem, 0.8fr) minmax(0, 1.5fr); gap: 1.5rem; align-items: start; }
-  .forms-column { display: grid; gap: 1rem; }
   .editor-form { display: grid; gap: 0.8rem; padding: 1rem; background: var(--surface); border: 1px solid var(--border); border-radius: 0.5rem; }
-  .editor-form h2, .week h2 { margin: 0; font-size: 1.15rem; }
+  .editor-form h2 { margin: 0; font-size: 1.15rem; }
   .editor-form .btn { justify-self: start; }
   .form-note { margin: 0; font-size: 0.85rem; }
   .delegates { gap: 0.65rem; }
@@ -571,621 +305,17 @@ const notices: Record<string, string> = {
   .delegate-row form { margin: 0; }
   .grant-form { display: grid; gap: 0.6rem; padding-top: 0.65rem; border-top: 1px solid var(--border); }
   .grant-form .field { margin-bottom: -0.5rem; }
-  .week { display: grid; gap: 0.8rem; min-width: 0; }
-  .week-heading { padding-bottom: 0.6rem; border-bottom: 1px solid var(--border); }
-  .week-heading h2 { font-size: 1rem; }
-  .week-buttons { display: flex; gap: 0.4rem; }
-  .week-buttons .btn { min-width: 2.75rem; padding-inline: 0.65rem; }
-  .month-navigator { width: min(100%, 22rem); padding: 0.75rem; border: 1px solid var(--border); border-radius: 0.45rem; background: var(--surface); }
-  .month-heading { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin-bottom: 0.55rem; }
-  .month-heading h2 { margin: 0; font-size: 0.95rem; text-transform: capitalize; }
-  .month-arrow { width: 2.25rem; height: 2.25rem; display: grid; place-items: center; border: 1px solid var(--border); border-radius: 50%; color: var(--text); text-decoration: none; }
-  .month-arrow:hover { border-color: var(--accent); color: var(--accent-strong); }
-  .month-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 0.15rem; text-align: center; }
-  .month-weekday, .month-day { min-height: 2rem; display: grid; place-items: center; font-size: 0.75rem; }
-  .month-weekday { color: var(--text-muted); font-weight: 650; }
-  .month-day { border-radius: 50%; color: var(--text); text-decoration: none; }
-  .month-day.other-month { color: var(--text-muted); opacity: 0.55; }
-  .month-day.selected-week { background: var(--surface-2); color: var(--accent-strong); }
-  .month-day[aria-current='date'] { outline: 1px solid var(--accent); font-weight: 700; }
-  .day { display: grid; gap: 0.45rem; }
-  .day h3 { margin: 0.45rem 0 0; font-size: 0.95rem; text-transform: capitalize; }
-  .calendar-row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.7rem; border: 1px solid var(--border); border-radius: 0.35rem; background: var(--surface); }
-  .calendar-row form { margin: 0; }
-  .row-details { display: grid; gap: 0.2rem; min-width: 0; }
-  .booking-row { display: flex; align-items: center; justify-content: space-between; gap: 0.65rem; flex-wrap: wrap; }
-  .booking-row span { overflow-wrap: anywhere; }
-  .row-details time, .calendar-row time { font-variant-numeric: tabular-nums; }
-  .row-details span, .row-details small { color: var(--text-muted); }
-  .block-row { justify-content: flex-start; color: var(--text-muted); background: color-mix(in srgb, var(--text-muted) 13%, var(--surface)); }
-  .empty-state { color: var(--text-muted); }
   .success { color: var(--success); border-color: var(--success); }
   .not-found { padding: 2rem 0; }
-  .repeat-builder { display: grid; gap: 1rem; padding: 1rem; border: 1px solid var(--border); border-radius: 0.45rem; background: var(--surface); }
-  .builder-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
-  .builder-heading h2 { margin: 0; font-size: 1.15rem; }
-  .builder-heading .eyebrow { margin-bottom: 0.15rem; }
-  .repeat-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: 0.75rem; }
-  .weekdays { min-width: 0; margin: 0; padding: 0; border: 0; }
-  .weekdays legend { margin-bottom: 0.5rem; font-weight: 650; }
-  .weekday-options { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 0.35rem; }
-  .weekday-option { position: relative; cursor: pointer; }
-  .weekday-option input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
-  .weekday-option span { min-height: 2.5rem; display: grid; place-items: center; padding: 0.35rem; border: 1px solid var(--border); border-radius: 0.35rem; color: var(--text-muted); font-size: 0.85rem; text-align: center; }
-  .weekday-option input:checked + span { border-color: var(--accent); background: var(--surface-2); color: var(--accent-strong); }
-  .weekday-option input:focus-visible + span { outline: 3px solid var(--focus); outline-offset: 2px; }
-  .quick-builder { padding: 0.25rem 0 1rem; border-bottom: 1px solid var(--border); }
-  .quick-fields { display: grid; grid-template-columns: repeat(3, minmax(7rem, 1fr)) minmax(12rem, 1.25fr); align-items: end; gap: 0.7rem; }
-  .template-button { min-height: 2.75rem; display: flex; align-items: center; justify-content: flex-start; gap: 0.6rem; padding: 0.55rem 0.8rem; border: 1px dashed var(--accent); border-radius: 0.4rem; background: var(--surface-2); color: var(--text); font: inherit; font-weight: 650; cursor: grab; }
-  .template-button:active { cursor: grabbing; }
-  .template-button[aria-pressed='true'] { outline: 2px solid var(--focus); outline-offset: 2px; }
-  .template-button:disabled { opacity: 0.55; cursor: not-allowed; }
-  .template-icon { color: var(--accent-strong); font-size: 1.4rem; line-height: 1; }
-  .quick-feedback { margin: 0.5rem 0 0; color: var(--danger); font-size: 0.875rem; }
-  .calendar-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: 0.65rem; }
-  .calendar-day { min-width: 0; min-height: 10rem; padding: 0.65rem; border: 1px solid var(--border); border-radius: 0.4rem; background: var(--surface); transition: border-color 120ms ease, background-color 120ms ease; }
-  .calendar-day.is-drop-target { border-color: var(--accent); background: var(--surface-2); }
-  .calendar-day-heading { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding-bottom: 0.5rem; border-bottom: 1px solid var(--border); }
-  .calendar-day-heading h3 { margin: 0; font-size: 0.95rem; }
-  .calendar-day-heading time { color: var(--text-muted); font-size: 0.78rem; }
-  .day-add { width: 2.5rem; height: 2.5rem; flex: 0 0 2.5rem; border: 1px solid var(--border); border-radius: 50%; background: var(--surface-2); color: var(--accent-strong); font: inherit; font-size: 1.35rem; cursor: pointer; }
-  .day-add:hover { border-color: var(--accent); }
-  .day-sessions { display: grid; gap: 0.5rem; padding-top: 0.5rem; }
-  .day-empty { margin: 0.2rem 0; color: var(--text-muted); font-size: 0.8rem; }
-  .session-card { min-width: 0; padding: 0.55rem; border: 1px solid var(--border); border-radius: 0.35rem; background: var(--bg); }
-  .session-card > header { display: flex; align-items: center; justify-content: space-between; gap: 0.35rem; padding-bottom: 0.35rem; border-bottom: 1px solid var(--border); font-size: 0.83rem; font-variant-numeric: tabular-nums; }
-  .session-card > header span { color: var(--text-muted); font-size: 0.75rem; }
-  .numbered-seats { display: grid; gap: 0.15rem; margin: 0.35rem 0; padding: 0; list-style: none; }
-  .numbered-seats li { min-width: 0; display: grid; grid-template-columns: 1.5rem minmax(0, 1fr) auto; align-items: center; gap: 0.35rem; min-height: 1.8rem; padding: 0.12rem 0.2rem; border-radius: 0.25rem; font-size: 0.75rem; }
-  .numbered-seats li.booked { background: color-mix(in srgb, var(--accent) 10%, transparent); }
-  .numbered-seats li.free { color: var(--text-muted); }
-  .seat-number { width: 1.35rem; height: 1.35rem; display: grid; place-items: center; border: 1px solid var(--border); border-radius: 50%; font-variant-numeric: tabular-nums; }
-  .seat-name { min-width: 0; overflow-wrap: anywhere; }
-  .numbered-seats form, .session-block form { margin: 0; }
-  .icon-action { width: 1.8rem; height: 1.8rem; border: 0; border-radius: 50%; background: transparent; color: var(--text-muted); font: inherit; font-size: 1.1rem; cursor: pointer; }
-  .icon-action:hover { background: var(--surface-2); color: var(--danger); }
-  .delete-session { display: flex; justify-content: flex-end; margin: 0; padding-top: 0.25rem; border-top: 1px solid var(--border); }
-  .text-action { padding: 0.25rem 0; border: 0; background: transparent; color: var(--text-muted); font: inherit; font-size: 0.75rem; cursor: pointer; }
-  .text-action:disabled { opacity: 0.45; cursor: not-allowed; }
-  .session-block { display: flex; align-items: center; justify-content: space-between; gap: 0.35rem; padding: 0.45rem; border: 1px dashed var(--border); border-radius: 0.3rem; background: color-mix(in srgb, var(--text-muted) 13%, var(--surface)); color: var(--text-muted); font-size: 0.75rem; }
-  .session-block > div { min-width: 0; display: grid; gap: 0.2rem; }
-  .session-block time { font-variant-numeric: tabular-nums; }
   .secondary-settings { border-top: 1px solid var(--border); }
   .secondary-settings summary { width: fit-content; padding: 0.7rem 0; color: var(--accent-strong); cursor: pointer; }
   .settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: 1rem; padding-top: 0.5rem; }
   .settings-grid .editor-form { align-content: start; }
   .settings-grid .delegates { align-content: start; }
-  .bulk-options { padding-bottom: 0.35rem; }
-  .calendar-tools { display: flex; align-items: end; justify-content: space-between; gap: 0.75rem 1rem; flex-wrap: wrap; }
-  .default-seats { display: flex; align-items: center; gap: 0.55rem; font-size: 0.85rem; }
-  .default-seats .input { width: 5rem; min-height: 2.4rem; }
-  .selection-status { min-height: 1.4rem; margin: 0; color: var(--text-muted); font-size: 0.85rem; text-align: right; }
-  .mobile-day-picker { display: none; }
-  .calendar-scroll { max-height: min(68vh, 52rem); min-height: 24rem; overflow: auto; overscroll-behavior: contain; border: 1px solid var(--border); border-radius: 0.4rem; background: var(--surface); }
-  .calendar-table { width: 100%; min-width: 980px; table-layout: fixed; border-collapse: separate; border-spacing: 0; }
-  .calendar-table th, .calendar-table td { padding: 0; }
-  .calendar-table thead { position: sticky; top: 0; z-index: 4; }
-  .time-corner { position: sticky; left: 0; z-index: 6; width: 3.6rem; padding: 0.4rem !important; background: var(--surface-2); color: var(--text-muted); font-size: 0.7rem; text-align: right; }
-  .day-column-heading { min-width: 7rem; padding: 0.4rem !important; background: var(--surface-2); border-left: 1px solid var(--border); text-align: left; vertical-align: top; }
-  .day-column-heading > div { display: flex; align-items: baseline; justify-content: space-between; gap: 0.25rem; }
-  .day-column-heading strong { font-size: 0.8rem; text-transform: capitalize; }
-  .day-column-heading time { color: var(--text-muted); font-size: 0.72rem; }
-  .session-config { display: grid; gap: 0.2rem; margin-top: 0.3rem; }
-  .session-config-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.3rem; }
-  .session-config-fields label { min-width: 0; display: grid; gap: 0.1rem; color: var(--text-muted); font-size: 0.62rem; }
-  .session-config-fields .input { width: 100%; min-width: 0; min-height: 1.65rem; padding: 0.1rem 0.25rem; font-size: 0.72rem; }
-  .session-config-fields .input:disabled { opacity: 0.45; }
-  .session-config-hint { margin: 0; color: var(--text-muted); font-size: 0.58rem; line-height: 1.15; }
-  .apply-day-settings { justify-self: start; padding: 0.15rem 0.35rem; border: 0; background: transparent; color: var(--accent-strong); font: inherit; font-size: 0.65rem; cursor: pointer; }
-  .apply-day-settings[hidden], .session-config-hint[hidden] { display: none; }
-  .session-config.has-ambiguous-sessions .session-config-fields { opacity: 0.55; }
-  .day-step { display: flex; align-items: center; gap: 0.25rem; margin-top: 0.3rem; color: var(--text-muted); font-size: 0.68rem; }
-  .day-step .input { min-height: 1.8rem; padding: 0.15rem 0.25rem; font-size: 0.72rem; }
-  .calendar-table tbody tr { height: 7px; }
-  .time-axis { position: sticky; left: 0; z-index: 2; width: 3.6rem; height: 7px; padding: 0 0.35rem 0 0 !important; border-right: 1px solid var(--border); background: var(--surface); color: var(--text-muted); font-size: 0.65rem; font-weight: 500; line-height: 1; text-align: right; vertical-align: top; }
-  .hour-line .time-axis { color: var(--text); font-weight: 700; }
-  .select-cell { height: 7px; padding: 0 !important; border-left: 1px solid var(--border); border-bottom: 1px solid color-mix(in srgb, var(--border) 45%, transparent); }
-  .hour-line .select-cell { border-top: 1px solid var(--border); }
-  .quarter-line .select-cell { border-bottom-color: color-mix(in srgb, var(--border) 70%, transparent); }
-  .time-cell { position: relative; z-index: 1; display: block; width: 100%; height: 7px; min-height: 7px; padding: 0; border: 0; background: transparent; cursor: crosshair; }
-  .time-cell:hover { background: color-mix(in srgb, var(--accent) 18%, transparent); }
-  .time-cell.selection-preview { background: color-mix(in srgb, var(--accent) 28%, transparent); }
-  .time-cell.selection-start { background: var(--accent); }
-  .time-cell[data-preview]::after { position: absolute; top: 50%; left: 50%; z-index: 10; width: max-content; max-width: 12rem; padding: 0.25rem 0.45rem; transform: translate(-50%, -50%); border: 1px solid var(--accent); border-radius: 0.25rem; background: var(--surface); color: var(--text); content: attr(data-preview); font-size: 0.72rem; font-weight: 700; line-height: 1.2; pointer-events: none; white-space: nowrap; }
-  .time-cell[data-preview][data-pointer-side='left']::after { right: 0.2rem; left: auto; transform: translateY(-50%); }
-  .time-cell[data-preview][data-pointer-side='right']::after { right: auto; left: 0.2rem; transform: translateY(-50%); }
-  .event-cell { height: 1px; padding: 0 !important; border-left: 1px solid var(--border); vertical-align: top; }
-  .slot-cell { background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
-  .block-cell { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--text-muted) 13%, var(--surface)), color-mix(in srgb, var(--text-muted) 13%, var(--surface)) 5px, color-mix(in srgb, var(--text-muted) 20%, var(--surface)) 5px, color-mix(in srgb, var(--text-muted) 20%, var(--surface)) 10px); }
-  .timeline-session, .timeline-block { min-width: 0; min-height: 100%; padding: 0.15rem 0.3rem; overflow: hidden; font-size: 0.68rem; line-height: 1.2; }
-  .timeline-session { border-left: 2px solid var(--accent); }
-  .timeline-session.is-selected { outline: 2px solid var(--focus); outline-offset: -2px; background: color-mix(in srgb, var(--accent) 18%, var(--surface)); }
-  .timeline-session-select { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 0.2rem; padding: 0; border: 0; background: transparent; color: var(--accent-strong); font: inherit; font-size: 0.68rem; text-align: left; cursor: pointer; }
-  .timeline-session-select span { color: var(--text-muted); white-space: nowrap; }
-  .timeline-session-select[aria-pressed='true'] { font-weight: 750; }
-  .timeline-session details { position: relative; }
-  .timeline-session summary { overflow: hidden; color: var(--text-muted); cursor: pointer; text-overflow: ellipsis; white-space: nowrap; }
-  .timeline-session details[open] { position: relative; z-index: 5; overflow: visible; }
-  .timeline-session details[open] > summary { overflow: visible; }
-  .timeline-session details[open] .numbered-seats { position: absolute; top: 100%; left: 0; z-index: 7; width: max(12rem, 100%); max-height: 16rem; overflow: auto; padding: 0.5rem; border: 1px solid var(--border); border-radius: 0.35rem; background: var(--surface); box-shadow: var(--shadow); }
-  .timeline-block { display: flex; flex-direction: column; gap: 0.15rem; overflow: hidden; color: var(--text-muted); }
-  .timeline-block time { font-variant-numeric: tabular-nums; font-weight: 700; white-space: nowrap; }
-  .timeline-block strong { overflow: hidden; text-overflow: ellipsis; }
-  .selection-panel { position: sticky; bottom: 0.5rem; z-index: 8; display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; padding: 0.65rem 0.8rem; border: 1px solid var(--accent); border-radius: 0.4rem; background: var(--surface); box-shadow: var(--shadow); }
-  .selection-panel[hidden] { display: none; }
-  .selection-panel p { margin: 0; font-weight: 650; font-variant-numeric: tabular-nums; }
-  .selection-panel > div { display: flex; gap: 0.45rem; }
-  .day-options-dialog { width: min(100% - 2rem, 26rem); padding: 0; border: 1px solid var(--border); border-radius: 0.5rem; background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
-  .day-options-dialog::backdrop { background: rgb(0 0 0 / 0.62); }
-  .dialog-content { display: grid; gap: 0.9rem; padding: 1.25rem; }
-  .dialog-content h2 { margin: 0; font-size: 1.2rem; }
-  .dialog-content .eyebrow { margin: 0; }
-  .dialog-actions { display: flex; justify-content: flex-end; gap: 0.5rem; }
-  @media (max-width: 850px) { .editor-layout { grid-template-columns: 1fr; } }
   @media (max-width: 560px) {
     .editor-heading { align-items: start; flex-direction: column; }
     .editor-heading .btn { align-self: stretch; }
     .editor-heading-actions { align-self: stretch; flex-direction: column; }
     .priest-select { align-items: stretch; flex-direction: column; }
-    .calendar-row { align-items: start; }
-    .quick-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .template-button { grid-column: 1 / -1; }
-    .weekday-options { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-    .builder-heading { align-items: stretch; flex-direction: column; }
-    .month-navigator { width: 100%; max-width: 22rem; }
-  }
-  @media (max-width: 700px) {
-    .mobile-day-picker { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 0.25rem; }
-    .mobile-day-button { min-width: 0; min-height: 2.8rem; display: grid; place-items: center; padding: 0.2rem; border: 1px solid var(--border); border-radius: 0.35rem; background: var(--surface); color: var(--text-muted); font: inherit; line-height: 1.1; }
-    .mobile-day-button span { font-size: 0.65rem; text-transform: capitalize; }
-    .mobile-day-button strong { font-size: 0.8rem; }
-    .mobile-day-button[aria-pressed='true'] { border-color: var(--accent); background: var(--surface-2); color: var(--accent-strong); }
-    .calendar-table { min-width: 100%; }
-    .day-column-heading { min-width: 0; }
-    .calendar-scroll { max-height: 62vh; min-height: 19rem; }
-    .selection-status { flex: 1 1 100%; text-align: left; }
-    .selection-panel { align-items: stretch; flex-direction: column; }
-    .selection-panel > div { display: grid; grid-template-columns: 1fr auto; }
   }
 </style>
-
-<script>
-  for (const form of document.querySelectorAll<HTMLFormElement>('form.delete-session[data-confirm]')) {
-    form.addEventListener('submit', (event) => {
-      if (!window.confirm(form.dataset.confirm ?? 'Continuați?')) event.preventDefault();
-    });
-  }
-
-  type DraftSelection = { day: string; start: number; end: number };
-  type DragSelection = { pointerId: number; day: string; start: number; originY: number; moved: boolean };
-
-  const TIME_GRID_START = 360;
-  const TIME_GRID_END = 1380;
-  const steps = new Map<string, number>();
-  const mobileButtons = [...document.querySelectorAll<HTMLButtonElement>('[data-mobile-day]')];
-  const dayCells = [...document.querySelectorAll<HTMLElement>('[data-day]')];
-  const statusLine = document.querySelector<HTMLElement>('[data-selection-status]');
-  const selectionPanel = document.querySelector<HTMLElement>('[data-selection-panel]');
-  const selectionLabel = selectionPanel?.querySelector<HTMLElement>('[data-selection-label]');
-  const selectionForm = document.querySelector<HTMLFormElement>('[data-selection-form]');
-  const optionsDialog = document.querySelector<HTMLDialogElement>('[data-day-options-dialog]');
-  const dialogDayLabel = optionsDialog?.querySelector<HTMLElement>('[data-dialog-day-label]');
-  const dialogStep = optionsDialog?.querySelector<HTMLSelectElement>('[data-dialog-step]');
-  const dialogSeats = optionsDialog?.querySelector<HTMLInputElement>('[data-dialog-seats]');
-  const dialogMinutes = optionsDialog?.querySelector<HTMLInputElement>('[data-dialog-minutes]');
-  let selectedMobileDay = mobileButtons.find((button) => button.getAttribute('aria-pressed') === 'true')?.dataset.mobileDay ?? '';
-  let dragging: DragSelection | null = null;
-  let draft: DraftSelection | null = null;
-  let touchStart: { day: string; minute: number } | null = null;
-  let hoverCell: HTMLButtonElement | null = null;
-  let editingDay = '';
-  let dialogInitialSeats = '';
-  let dialogInitialMinutes = '';
-  const selectedSessionByDay = new Map<string, string>();
-  const lastEditedByDay = new Map<string, 'seats' | 'minutes'>();
-  const dayConfigs = [...document.querySelectorAll<HTMLElement>('[data-day-config]')];
-
-  for (const config of dayConfigs) {
-    const day = config.dataset.dayConfig;
-    const initialSession = config.dataset.initialSession;
-    if (day && initialSession) selectedSessionByDay.set(day, initialSession);
-  }
-
-  function formatTime(minute: number): string {
-    return `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
-  }
-
-  function stepFor(day: string): number {
-    const select = document.querySelector<HTMLSelectElement>(`[data-step-for="${day}"]`);
-    return steps.get(day) ?? Number(select?.value) ?? 15;
-  }
-
-  function dayControls(day: string) {
-    return {
-      wrapper: document.querySelector<HTMLElement>(`[data-day-config="${day}"]`),
-      seats: document.querySelector<HTMLInputElement>(`[data-day-seats="${day}"]`),
-      minutes: document.querySelector<HTMLInputElement>(`[data-day-minutes="${day}"]`),
-      hint: document.querySelector<HTMLElement>(`[data-session-config-hint="${day}"]`),
-      apply: document.querySelector<HTMLButtonElement>(`[data-apply-day-settings="${day}"]`),
-      form: document.querySelector<HTMLFormElement>(`[data-session-settings-form="${day}"]`),
-    };
-  }
-
-  function setDayControlsEnabled(day: string, enabled: boolean) {
-    const controls = dayControls(day);
-    if (controls.seats) controls.seats.disabled = !enabled;
-    if (controls.minutes) controls.minutes.disabled = !enabled;
-    if (controls.hint) controls.hint.hidden = enabled;
-    if (controls.wrapper) controls.wrapper.classList.toggle('has-ambiguous-sessions', !enabled);
-  }
-
-  function prepareNewSlot(day: string) {
-    selectedSessionByDay.delete(day);
-    for (const button of document.querySelectorAll<HTMLButtonElement>(`[data-select-session][data-session-day="${day}"]`)) {
-      button.setAttribute('aria-pressed', 'false');
-      button.closest('.timeline-session')?.classList.remove('is-selected');
-    }
-    setDayControlsEnabled(day, true);
-    const controls = dayControls(day);
-    if (controls.apply) controls.apply.hidden = true;
-  }
-
-  function selectSession(day: string, sessionId: string, button: HTMLButtonElement) {
-    cancelDraft();
-    selectedSessionByDay.set(day, sessionId);
-    for (const candidate of document.querySelectorAll<HTMLButtonElement>(`[data-select-session][data-session-day="${day}"]`)) {
-      const selected = candidate.dataset.selectSession === sessionId;
-      candidate.setAttribute('aria-pressed', String(selected));
-      candidate.closest('.timeline-session')?.classList.toggle('is-selected', selected);
-    }
-    const controls = dayControls(day);
-    if (controls.seats) controls.seats.value = button.dataset.sessionSeatCount ?? '1';
-    if (controls.minutes) controls.minutes.value = button.dataset.sessionMinutes ?? '15';
-    if (controls.apply) controls.apply.hidden = false;
-    setDayControlsEnabled(day, true);
-    if (statusLine) statusLine.textContent = `Sesiunea ${button.dataset.sessionStart}–${button.dataset.sessionEnd} selectată. Setările din antet se aplică acesteia.`;
-  }
-
-  function targetDuration(day: string): number | null {
-    if (draft?.day === day) return draft.end - draft.start;
-    const sessionId = selectedSessionByDay.get(day);
-    if (!sessionId) return null;
-    const button = document.querySelector<HTMLButtonElement>(`[data-select-session="${sessionId}"]`);
-    return Number(button?.dataset.sessionDuration) || null;
-  }
-
-  function updatePairedSetting(day: string, changed: 'seats' | 'minutes', duration: number | null) {
-    const controls = dayControls(day);
-    if (!controls.seats || !controls.minutes) return;
-    if (!duration) {
-      lastEditedByDay.set(day, changed);
-      return;
-    }
-    const maxSeats = Math.min(50, Math.floor(duration / 5));
-    const maxMinutes = Math.floor(duration / 5) * 5;
-    if (maxSeats < 1 || maxMinutes < 5) return;
-
-    if (changed === 'seats') {
-      const seats = Math.max(1, Math.min(maxSeats, Math.floor(Number(controls.seats.value) || 1)));
-      controls.seats.value = String(seats);
-      controls.minutes.value = String(Math.max(5, Math.floor(duration / seats / 5) * 5));
-    } else {
-      const requested = Math.round((Number(controls.minutes.value) || 5) / 5) * 5;
-      const minutes = Math.max(5, Math.min(maxMinutes, requested));
-      controls.minutes.value = String(minutes);
-      controls.seats.value = String(Math.max(1, Math.min(50, Math.floor(duration / minutes))));
-    }
-    lastEditedByDay.set(day, changed);
-    if (draft?.day === day && selectionLabel) {
-      selectionLabel.textContent = describeRange(day, draft.start, draft.end);
-    }
-  }
-
-  function snapStart(minute: number, step: number): number {
-    const offset = Math.max(0, Math.min(TIME_GRID_END - TIME_GRID_START, minute - TIME_GRID_START));
-    return TIME_GRID_START + Math.floor(offset / step) * step;
-  }
-
-  function snapEnd(minute: number, step: number): number {
-    const offset = Math.max(0, Math.min(TIME_GRID_END - TIME_GRID_START, minute - TIME_GRID_START));
-    return Math.min(TIME_GRID_END, TIME_GRID_START + Math.ceil(offset / step) * step);
-  }
-
-  function clearDraftClasses(day: string) {
-    for (const cell of document.querySelectorAll<HTMLButtonElement>(`.time-cell[data-select-day="${day}"]`)) {
-      cell.classList.remove('selection-preview', 'selection-start');
-      if (cell !== hoverCell) cell.removeAttribute('data-preview');
-    }
-  }
-
-  function paintRange(day: string, start: number, end: number) {
-    clearDraftClasses(day);
-    for (const cell of document.querySelectorAll<HTMLButtonElement>(`.time-cell[data-select-day="${day}"]`)) {
-      const minute = Number(cell.dataset.selectMinute);
-      if (minute === start) cell.classList.add('selection-start');
-      if (minute >= start && minute < end) cell.classList.add('selection-preview');
-    }
-  }
-
-  function describeRange(day: string, start: number, end: number): string {
-    const dayButton = mobileButtons.find((button) => button.dataset.mobileDay === day);
-    const dayText = dayButton?.getAttribute('aria-label') ?? day;
-    const controls = dayControls(day);
-    const seats = controls.seats?.value || '1';
-    const minutes = controls.minutes?.value || '15';
-    return `${dayText} · ${formatTime(start)}–${formatTime(end)} · ${seats} locuri × ${minutes} min`;
-  }
-
-  function showDraft(day: string, start: number, end: number) {
-    if (end <= start) end = Math.min(TIME_GRID_END, start + stepFor(day));
-    draft = { day, start, end };
-    updatePairedSetting(day, lastEditedByDay.get(day) ?? 'minutes', end - start);
-    paintRange(day, start, end);
-    if (selectionPanel) selectionPanel.hidden = false;
-    if (selectionLabel) selectionLabel.textContent = describeRange(day, start, end);
-    if (statusLine) statusLine.textContent = `Interval selectat: ${formatTime(start)}–${formatTime(end)}. Confirmați sau ajustați selecția.`;
-  }
-
-  function cancelDraft() {
-    if (draft) clearDraftClasses(draft.day);
-    if (selectionPanel) selectionPanel.hidden = true;
-    draft = null;
-    touchStart = null;
-    if (statusLine) statusLine.textContent = 'Trageți pe orar pentru a selecta un interval. Pas implicit: 15 minute.';
-  }
-
-  function cellAtPoint(x: number, y: number): HTMLButtonElement | null {
-    const target = document.elementFromPoint(x, y);
-    return target instanceof Element ? target.closest<HTMLButtonElement>('.time-cell[data-select-minute]') : null;
-  }
-
-  function setMobileDay(day: string) {
-    selectedMobileDay = day;
-    const mobile = window.matchMedia('(max-width: 700px)').matches;
-    for (const button of mobileButtons) {
-      button.setAttribute('aria-pressed', String(button.dataset.mobileDay === day));
-    }
-    for (const cell of dayCells) {
-      cell.hidden = mobile && cell.dataset.day !== day;
-    }
-  }
-
-  for (const button of mobileButtons) {
-    button.addEventListener('click', () => {
-      if (button.dataset.mobileDay) setMobileDay(button.dataset.mobileDay);
-    });
-  }
-  window.addEventListener('resize', () => setMobileDay(selectedMobileDay));
-  if (selectedMobileDay) setMobileDay(selectedMobileDay);
-
-  for (const select of document.querySelectorAll<HTMLSelectElement>('[data-step-for]')) {
-    const day = select.dataset.stepFor;
-    if (!day) continue;
-    steps.set(day, Number(select.value) || 15);
-    select.addEventListener('change', () => {
-      steps.set(day, Number(select.value));
-      touchStart = null;
-      if (statusLine) statusLine.textContent = `Pas pentru ${day}: ${select.value} minute.`;
-      if (draft?.day === day) cancelDraft();
-    });
-  }
-
-  for (const config of dayConfigs) {
-    const day = config.dataset.dayConfig;
-    if (!day) continue;
-    const initialSession = config.dataset.initialSession;
-    const controls = dayControls(day);
-    if (initialSession) {
-      const sessionButton = document.querySelector<HTMLButtonElement>(`[data-select-session="${initialSession}"]`);
-      sessionButton?.closest('.timeline-session')?.classList.add('is-selected');
-      if (controls.apply) controls.apply.hidden = false;
-      setDayControlsEnabled(day, true);
-    } else if (Number(config.dataset.sessionCount) > 1) {
-      setDayControlsEnabled(day, false);
-    }
-  }
-
-  for (const button of document.querySelectorAll<HTMLButtonElement>('[data-select-session]')) {
-    button.addEventListener('click', () => {
-      const day = button.dataset.sessionDay;
-      const sessionId = button.dataset.selectSession;
-      if (day && sessionId) selectSession(day, sessionId, button);
-    });
-  }
-
-  for (const config of dayConfigs) {
-    const day = config.dataset.dayConfig;
-    if (!day) continue;
-    const controls = dayControls(day);
-    controls.seats?.addEventListener('change', () => {
-      updatePairedSetting(day, 'seats', targetDuration(day));
-      if (statusLine) statusLine.textContent = selectedSessionByDay.has(day)
-        ? 'Setări recalculate. Apăsați „Salvează” pentru a le aplica sesiunii.'
-        : 'Setări implicite pentru sesiunea nouă.';
-    });
-    controls.minutes?.addEventListener('change', () => {
-      updatePairedSetting(day, 'minutes', targetDuration(day));
-      if (statusLine) statusLine.textContent = selectedSessionByDay.has(day)
-        ? 'Setări recalculate. Apăsați „Salvează” pentru a le aplica sesiunii.'
-        : 'Setări implicite pentru sesiunea nouă.';
-    });
-    controls.apply?.addEventListener('click', () => {
-      const sessionId = selectedSessionByDay.get(day);
-      if (!sessionId || !controls.form || !controls.seats || !controls.minutes || !controls.apply) return;
-      const idField = controls.form.querySelector<HTMLInputElement>('[data-settings-session-id]');
-      const seatsField = controls.form.querySelector<HTMLInputElement>('[data-settings-seats]');
-      const minutesField = controls.form.querySelector<HTMLInputElement>('[data-settings-minutes]');
-      if (!idField || !seatsField || !minutesField) return;
-      idField.value = sessionId;
-      seatsField.value = controls.seats.value;
-      minutesField.value = controls.minutes.value;
-      controls.apply.disabled = true;
-      controls.form.requestSubmit();
-    });
-  }
-
-  document.addEventListener('pointermove', (event) => {
-    if (dragging && event.pointerId === dragging.pointerId) {
-      const cell = cellAtPoint(event.clientX, event.clientY);
-      if (!cell || cell.dataset.selectDay !== dragging.day) return;
-      const step = stepFor(dragging.day);
-      const current = snapEnd(Number(cell.dataset.selectMinute), step);
-      const start = current < dragging.start ? snapStart(current, step) : dragging.start;
-      const end = current < dragging.start ? dragging.start + step : Math.max(dragging.start + step, current);
-      dragging.moved = dragging.moved || Math.abs(event.clientY - dragging.originY) >= 6;
-      paintRange(dragging.day, start, end);
-      cell.dataset.preview = `${formatTime(start)}–${formatTime(end)}`;
-      cell.dataset.pointerSide = event.clientX > cell.getBoundingClientRect().left + cell.getBoundingClientRect().width / 2 ? 'left' : 'right';
-      hoverCell = cell;
-      if (statusLine) statusLine.textContent = `${formatTime(start)}–${formatTime(end)}`;
-      return;
-    }
-
-    if (event.pointerType !== 'mouse') return;
-    const cell = cellAtPoint(event.clientX, event.clientY);
-    if (!cell) {
-      hoverCell?.removeAttribute('data-preview');
-      hoverCell = null;
-      return;
-    }
-    const day = cell.dataset.selectDay;
-    if (!day) return;
-    if (hoverCell && hoverCell !== cell) hoverCell.removeAttribute('data-preview');
-    hoverCell = cell;
-    cell.dataset.preview = formatTime(snapStart(Number(cell.dataset.selectMinute), stepFor(day)));
-    cell.dataset.pointerSide = event.clientX > cell.getBoundingClientRect().left + cell.getBoundingClientRect().width / 2 ? 'left' : 'right';
-  });
-
-  document.addEventListener('pointerdown', (event) => {
-    const target = event.target;
-    const cell = target instanceof Element ? target.closest<HTMLButtonElement>('.time-cell[data-select-minute]') : null;
-    if (!cell) return;
-    const day = cell.dataset.selectDay;
-    if (!day) return;
-    const step = stepFor(day);
-    const minute = snapStart(Number(cell.dataset.selectMinute), step);
-
-    if (event.pointerType === 'touch' || event.pointerType === 'pen') {
-      if (touchStart?.day === day && touchStart.minute !== minute) {
-        const start = Math.min(touchStart.minute, minute);
-        const end = Math.max(touchStart.minute, minute);
-        showDraft(day, start, Math.max(end, start + step));
-        touchStart = null;
-      } else {
-        cancelDraft();
-        prepareNewSlot(day);
-        touchStart = { day, minute };
-        paintRange(day, minute, minute + step);
-        cell.dataset.preview = `De la ${formatTime(minute)}`;
-        if (statusLine) statusLine.textContent = `Început ${formatTime(minute)}. Atingeți ora de încheiere în aceeași zi.`;
-      }
-      return;
-    }
-
-    if (event.button !== 0) return;
-    cancelDraft();
-    prepareNewSlot(day);
-    dragging = { pointerId: event.pointerId, day, start: minute, originY: event.clientY, moved: false };
-    paintRange(day, minute, minute + step);
-    cell.dataset.preview = `De la ${formatTime(minute)}`;
-    hoverCell = cell;
-    cell.setPointerCapture(event.pointerId);
-    if (statusLine) statusLine.textContent = `De la ${formatTime(minute)}… trageți până la ora de încheiere.`;
-  });
-
-  document.addEventListener('pointerup', (event) => {
-    if (!dragging || event.pointerId !== dragging.pointerId) return;
-    const drag = dragging;
-    dragging = null;
-    const cell = cellAtPoint(event.clientX, event.clientY);
-    if (!drag.moved || !cell || cell.dataset.selectDay !== drag.day) {
-      if (statusLine) statusLine.textContent = `Ora de început: ${formatTime(drag.start)}. Trageți pentru a selecta durata.`;
-      return;
-    }
-    const step = stepFor(drag.day);
-    const endpoint = snapEnd(Number(cell.dataset.selectMinute), step);
-    const start = endpoint < drag.start ? snapStart(endpoint, step) : drag.start;
-    const end = endpoint < drag.start ? drag.start + step : Math.max(drag.start + step, endpoint);
-    showDraft(drag.day, start, end);
-  });
-
-  document.addEventListener('pointercancel', () => {
-    if (!dragging) return;
-    dragging = null;
-    cancelDraft();
-  });
-
-  document.addEventListener('click', (event) => {
-    const target = event.target;
-    const cell = target instanceof Element ? target.closest<HTMLButtonElement>('.time-cell[data-select-minute]') : null;
-    if (!cell || event.detail !== 0) return;
-    const day = cell.dataset.selectDay;
-    if (!day) return;
-    const step = stepFor(day);
-    const minute = snapStart(Number(cell.dataset.selectMinute), step);
-    if (touchStart?.day === day) {
-      const start = Math.min(touchStart.minute, minute);
-      const end = Math.max(touchStart.minute, minute);
-      showDraft(day, start, Math.max(start + step, end));
-      touchStart = null;
-    } else {
-      touchStart = { day, minute };
-      if (statusLine) statusLine.textContent = `Început ${formatTime(minute)}. Alegeți ora de încheiere.`;
-    }
-  });
-
-  document.addEventListener('dblclick', (event) => {
-    const target = event.target;
-    const cell = target instanceof Element ? target.closest<HTMLButtonElement>('.time-cell[data-select-minute]') : null;
-    const day = cell?.dataset.selectDay;
-    if (!cell || !day || !optionsDialog) return;
-    editingDay = day;
-    if (!selectedSessionByDay.has(day)) prepareNewSlot(day);
-    const controls = dayControls(day);
-    const step = stepFor(day);
-    const dateLabel = mobileButtons.find((button) => button.dataset.mobileDay === day)?.textContent?.trim() ?? day;
-    if (dialogDayLabel) dialogDayLabel.textContent = `${dateLabel} · ${formatTime(Number(cell.dataset.selectMinute))}`;
-    if (dialogStep) dialogStep.value = String(step);
-    if (dialogSeats && controls.seats) dialogSeats.value = controls.seats.value;
-    if (dialogMinutes && controls.minutes) dialogMinutes.value = controls.minutes.value;
-    dialogInitialSeats = dialogSeats?.value ?? '';
-    dialogInitialMinutes = dialogMinutes?.value ?? '';
-    optionsDialog.showModal();
-  });
-
-  optionsDialog?.addEventListener('close', () => {
-    if (optionsDialog.returnValue !== 'save' || !editingDay) return;
-    const select = document.querySelector<HTMLSelectElement>(`[data-step-for="${editingDay}"]`);
-    if (select && dialogStep) {
-      select.value = dialogStep.value;
-      select.dispatchEvent(new Event('change', { bubbles: true }));
-    }
-    const controls = dayControls(editingDay);
-    if (controls.seats && dialogSeats) controls.seats.value = dialogSeats.value;
-    if (controls.minutes && dialogMinutes) controls.minutes.value = dialogMinutes.value;
-    const changed = dialogSeats?.value !== dialogInitialSeats
-      ? 'seats'
-      : dialogMinutes?.value !== dialogInitialMinutes ? 'minutes' : 'minutes';
-    const duration = targetDuration(editingDay);
-    if (duration) updatePairedSetting(editingDay, changed, duration);
-    else lastEditedByDay.set(editingDay, changed);
-    if (selectedSessionByDay.has(editingDay) && controls.apply) controls.apply.hidden = false;
-  });
-
-  document.querySelector('[data-create-selection]')?.addEventListener('click', () => {
-    if (!draft || !selectionForm) return;
-    const start = selectionForm.querySelector<HTMLInputElement>('[data-selection-start]');
-    const end = selectionForm.querySelector<HTMLInputElement>('[data-selection-end]');
-    const seats = selectionForm.querySelector<HTMLInputElement>('[data-selection-seats]');
-    const minutes = selectionForm.querySelector<HTMLInputElement>('[data-selection-minutes]');
-    const controls = dayControls(draft.day);
-    if (!start || !end || !seats || !minutes || !controls.seats || !controls.minutes) return;
-    start.value = `${draft.day}T${formatTime(draft.start)}`;
-    end.value = `${draft.day}T${formatTime(draft.end)}`;
-    seats.value = controls.seats.value;
-    minutes.value = controls.minutes.value;
-    selectionForm.requestSubmit();
-  });
-
-  document.querySelector('[data-cancel-selection]')?.addEventListener('click', cancelDraft);
-</script>

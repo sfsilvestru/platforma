@@ -9,6 +9,7 @@ const { POST: groupAction } = await import('../src/pages/api/grupuri/index');
 const { GET: exportData } = await import('../src/pages/api/cont/export');
 const { POST: enrollment } = await import('../src/pages/api/utilizatori/inrolare');
 const { POST: sendInvitation } = await import('../src/pages/api/utilizatori/invitatie');
+const { POST: sendNotice } = await import('../src/pages/api/utilizatori/anunt');
 
 // Cheie fictivă, doar pentru teste.
 const cipher = createPersonalDataCipher(Buffer.alloc(32, 3).toString('base64'));
@@ -87,13 +88,18 @@ describe('endpointuri cu date personale', () => {
 
   it('adăugarea pentru înrolare cere doar e-mailul și îl trimite criptat', async () => {
     const rpc = vi.fn().mockResolvedValue({ data: [{ profile_id: 'p2', account_id: 100012 }], error: null });
-    const response = await enrollment(jsonContext('/api/utilizatori/inrolare', { action: 'adauga', email: 'Nou@Example.test', displayName: '' }, {
+    const response = await enrollment(jsonContext('/api/utilizatori/inrolare', {
+      action: 'adauga', email: 'Nou@Example.test', displayName: '', lastName: ' Popescu ', firstName: '', phone: '0722 123 456',
+    }, {
       supabase: { rpc }, personalData: cipher,
     }));
     expect(await response.json()).toEqual({ ok: true, accountId: 100012 });
     const [name, params] = rpc.mock.calls[0] as [string, Record<string, string | null>];
     expect(name).toBe('create_enrollment');
     expect(await cipher.open('email', params.p_email ?? '')).toBe('nou@example.test');
+    expect(await cipher.open('last_name', params.p_last_name ?? '')).toBe('Popescu');
+    expect(await cipher.open('phone', params.p_phone ?? '')).toBe('+40722123456');
+    expect(params.p_first_name).toBeNull();
     expect(params.p_display_name).toBeNull();
     expect(params.p_role).toBe('enorias');
 
@@ -117,5 +123,30 @@ describe('endpointuri cu date personale', () => {
     expect(send.mock.calls[0][0]).toMatchObject({ to: 'invitat@example.test', tags: ['invitatie'] });
     expect(response.status).toBe(502);
     expect(rpc).toHaveBeenLastCalledWith('revoke_invitation', { p_invitation: 'i1' });
+  });
+
+  it('invitația pentru un cont creat cu parolă conține numele și ID-ul, nu parola, și se consemnează', async () => {
+    const profileId = '00000000-0000-4000-8000-000000000003';
+    const rpc = vi.fn().mockResolvedValueOnce({
+      data: [{
+        email: await cipher.seal('email', 'cont@example.test'),
+        display_name: await cipher.seal('display_name', 'Ion Cont'),
+        account_id: 100020,
+      }],
+      error: null,
+    }).mockResolvedValue({ data: null, error: null });
+    const send = vi.fn().mockResolvedValue(undefined);
+    const response = await sendNotice(jsonContext('/api/utilizatori/anunt', { profileId }, {
+      supabase: { rpc }, personalData: cipher, email: { isConfigured: async () => true, send },
+    }));
+
+    expect(response.status).toBe(200);
+    expect(rpc.mock.calls[0]).toEqual(['account_notice_target', { p_profile: profileId }]);
+    const message = send.mock.calls[0][0] as { to: string; text: string };
+    expect(message.to).toBe('cont@example.test');
+    expect(message.text).toContain('Ion Cont');
+    expect(message.text).toContain('100020');
+    expect(message.text).toContain('http://localhost:8787/');
+    expect(rpc).toHaveBeenLastCalledWith('record_account_notice', { p_profile: profileId });
   });
 });

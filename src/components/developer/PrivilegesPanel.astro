@@ -1,5 +1,5 @@
 ---
-import { APP_FUNCTIONS, GRANTABLE_KINDS } from '../../lib/permissions/catalog';
+import { APP_FUNCTIONS, GRANTABLE_KINDS, isAdminImplicit, type AppFunction } from '../../lib/permissions/catalog';
 import { profileTitle, ROLE_LABELS, type Profile } from '../../lib/permissions/profile';
 import { revealRows } from '../../lib/personal-data/cipher';
 
@@ -41,9 +41,9 @@ function grantCount(userId: string) {
   return grantable.filter((f) => grants.has(`${userId}:${f.key}`)).length;
 }
 
-function implicitReason(p: Profile, kind: string): string | null {
+function implicitReason(p: Profile, f: AppFunction): string | null {
   if (p.is_developer) return 'Implicit pentru developer (toate funcțiile)';
-  if (p.is_admin && GRANTABLE_KINDS.includes(kind as never)) return 'Implicit pentru administrator';
+  if (p.is_admin && isAdminImplicit(f)) return 'Implicit pentru administrator';
   return null;
 }
 ---
@@ -123,7 +123,7 @@ function implicitReason(p: Profile, kind: string): string | null {
                 />
               </td>
               {grantable.map((f) => {
-                const implicit = implicitReason(p, f.kind);
+                const implicit = implicitReason(p, f);
                 return (
                   <td class="center">
                     <input
@@ -145,7 +145,8 @@ function implicitReason(p: Profile, kind: string): string | null {
   </div>
   <p class="muted dev-note">
     Developerul are implicit toate funcțiile, inclusiv cele dezactivate global. Bifele dezactivate sunt funcții implicite
-    (developer sau administrator). Titlul de moderator apare automat pentru enoriașii cu cel puțin o funcție acordată.
+    (developer sau administrator). Funcțiile „doar explicit” (de exemplu gestionarea catehezei pentru copii) nu sunt
+    implicite pentru administratori. Titlul de moderator apare automat pentru enoriașii cu cel puțin o funcție acordată.
   </p>
 </section>
 

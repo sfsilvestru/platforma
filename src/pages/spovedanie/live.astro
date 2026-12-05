@@ -1,7 +1,13 @@
 ---
 import BaseLayout from '../../layouts/BaseLayout.astro';
+import PushNotifications from '../../components/PushNotifications.astro';
+import RealtimeConfig from '../../components/RealtimeConfig.astro';
+import { realtimeConnectSrc } from '../../lib/realtime/token';
 import { Activity, Bell } from '@lucide/astro';
 import { revealRows } from '../../lib/personal-data/cipher';
+import { candidateOptions, type CandidateRow } from '../../lib/confession/candidates';
+import { renderBook } from '../../lib/ui/book-markdown';
+import '../../styles/book.css';
 
 interface PriestOption {
   priest_key: string;
@@ -46,13 +52,9 @@ interface PublicSeat extends SessionBase {
   notice_kind: NoticeKind | null;
   notice_delay: number | null;
   notice_at: string | null;
-}
-
-interface Candidate {
-  profile_id: string;
-  display_name: string;
-  account_id: number;
-  assigned: boolean;
+  represented: boolean;
+  represented_call_at: string | null;
+  represented_name: string | null;
 }
 
 interface Session<T> {
@@ -135,6 +137,8 @@ const selected = priests.find((option) => option.priest_key === requestedPriest)
   ?? priests[0];
 if (!selected) Astro.response.status = 404;
 const manager = Boolean(selected?.can_manage);
+const connectSrc = selected ? realtimeConnectSrc(Astro.locals) : null;
+if (connectSrc) Astro.csp?.insertDirective(connectSrc);
 
 const [seatsResult, candidatesResult] = !selected
   ? [{ data: [], error: null }, { data: [], error: null }]
@@ -155,12 +159,25 @@ const priestSessions = manager
       'display_name',
     ))
   : [];
-const candidates = (await revealRows(personalData, (candidatesResult.data ?? []) as Candidate[], 'display_name', 'display_name', { sort: true }))
-  .sort((left, right) => Number(right.assigned) - Number(left.assigned));
-const publicSessions = manager ? [] : groupSessions((seatsResult.data ?? []) as PublicSeat[]);
+const candidates = candidatesResult.error
+  ? []
+  : await candidateOptions(personalData, (candidatesResult.data ?? []) as CandidateRow[]);
+// Numele membrilor reprezentați (familie, grup social) vin doar pentru administratorul lor.
+const publicSessions = manager
+  ? []
+  : groupSessions(await revealRows(personalData, (seatsResult.data ?? []) as PublicSeat[], 'represented_name', 'display_name'));
 const sessionCount = manager ? priestSessions.length : publicSessions.length;
 
 const myPlace = publicSessions.flatMap((session) => session.seats.map((seat) => ({ session, seat }))).find(({ seat }) => seat.mine);
+// Chemările nevăzute ale persoanelor reprezentate, cele mai recente primele.
+const memberCalls = publicSessions.flatMap((session) => session.seats)
+  .filter((seat) => seat.represented_call_at)
+  .sort((left, right) => (right.represented_call_at ?? '').localeCompare(left.represented_call_at ?? ''))
+  .map((seat) => ({
+    name: seat.represented_name ?? 'un membru al familiei sau grupului',
+    at: clock(seat.represented_call_at ?? ''),
+    seat: time(seat.seat_starts_at),
+  }));
 const myCard = myPlace && (() => {
   const { session, seat } = myPlace;
   const pending = session.seats.filter((other) => other.seat_number < seat.seat_number && other.occupied && !other.done).length;
@@ -170,13 +187,16 @@ const myCard = myPlace && (() => {
   const arrivalFrom = addMinutes(seat.seat_starts_at, -60);
   return {
     bookingId: seat.my_booking_id ?? '',
+    slotId: seat.slot_id,
+    seatNumber: seat.seat_number,
     interval: `${time(seat.seat_starts_at)}–${time(seat.seat_ends_at)}`,
     status: seat.my_status,
     replaced: seat.my_replaced,
     pending,
     estimate: time(addMinutes(base, pending * seat.minutes_per_seat)),
     started: now.stamp >= stamp(session.starts_at),
-    canNotify: !readOnly && !ended && !settled,
+    // Înlocuitorul (fără programare proprie) nu are anunțurile legate de programarea titularului.
+    canNotify: !readOnly && !ended && !settled && Boolean(seat.my_booking_id),
     canArrive: now.stamp >= arrivalFrom,
     arrivalFrom: time(arrivalFrom),
     callAt: seat.call_at ? clock(seat.call_at) : null,
@@ -197,25 +217,56 @@ const NOTICES: Record<string, { text: string; error?: boolean }> = {
   eroare: { text: 'Operația nu a putut fi efectuată. Încercați din nou.', error: true },
 };
 const notice = NOTICES[Astro.url.searchParams.get('stare') ?? ''];
+
+// Actualizarea live cere doar programul; paginile de rugăciuni se încarcă o singură dată.
+const PRAYERS = [
+  { key: 'rugaciuni.inainte_spovedanie', anchor: 'rugaciuni-inainte', short: 'Înainte', title: 'Rugăciuni înainte de Sfânta Spovedanie' },
+  { key: 'rugaciuni.dupa_spovedanie', anchor: 'rugaciuni-dupa', short: 'După', title: 'Rugăciuni după Sfânta Spovedanie' },
+] as const;
+const prayersResult = selected && !manager && !Astro.url.searchParams.has('actualizare')
+  ? await supabase.rpc('app_content_get', { p_keys: PRAYERS.map((prayer) => prayer.key) })
+  : { data: [], error: null };
+if (prayersResult.error) console.error('Rugăciunile nu au putut fi încărcate', { code: prayersResult.error.code });
+const prayerBodies = new Map(((prayersResult.data ?? []) as { key: string; body: string }[]).map((row) => [row.key, row.body]));
+const prayerSections = PRAYERS
+  .map((prayer) => ({ ...prayer, pages: renderBook(prayerBodies.get(prayer.key) ?? '') }))
+  .filter((section) => section.pages.length > 0);
 ---
 
 <BaseLayout title="Spovedanie Live">
   <header class="live-header">
     <h1>
-      <span class="live-pulse" aria-hidden="true" data-live-pulse><Activity size={22} stroke-width={2.2} /></span>
-      Spovedanie Live
+      <span class="live-pulse" aria-hidden="true" data-live-pulse><Activity size={16} stroke-width={2.4} /></span>
+      <time class="live-clock" data-live-clock aria-label="Ora curentă">{now.stamp.slice(11, 16)}</time>
+      <span class="live-title">Spovedanie Live</span>
     </h1>
-    <a class="btn" href={exitHref}>Ieșire</a>
+    {prayerSections.length > 0 && (
+      <nav class="live-tabs" aria-label="Pagini">
+        <a href="#continut" data-pager-tab="live" aria-current="page">Live</a>
+        {prayerSections.map((section) => <a href={`#${section.anchor}`} data-pager-tab={section.anchor}>{section.short}</a>)}
+      </nav>
+    )}
+    <a class="btn live-exit" href={exitHref}>Ieșire</a>
   </header>
 
+  {!manager && <div class="live-push"><PushNotifications variant="browser" /></div>}
+  <RealtimeConfig priest={selected?.priest_key} />
+  {manager && <div hidden data-combo-options={JSON.stringify(candidates)}></div>}
+  <div class="live-idle" role="status" aria-live="polite" data-live-idle hidden>
+    <p>Actualizarea live este în pauză din cauza inactivității.<br />Atingeți ecranul pentru a relua.</p>
+  </div>
+
+  <div class:list={['live-pager', { paged: prayerSections.length > 0 }]} data-live-pager>
+  <div class="live-page" data-pager-page="live">
   <main
     id="continut"
-    class="live-main"
+    class:list={['live-main', { split: !manager && Boolean(myCard) }]}
     data-live-session
     data-mode={manager ? 'preot' : 'enorias'}
     data-has-booking={myCard ? 'true' : 'false'}
-    data-refresh-url={selected ? `/spovedanie/live?preot=${selected.priest_key}` : ''}
+    data-refresh-url={selected ? `/spovedanie/live?preot=${selected.priest_key}&actualizare=1` : ''}
   >
+    <div class="live-top">
     {selected && <p class="live-meta">{selected.display_name} · {dayName(today)} <span class="live-state" data-live-state></span></p>}
     {notice && <p class:list={['alert', { 'alert-error': notice.error }]} role={notice.error ? 'alert' : 'status'}>{notice.text}</p>}
     {!selected && <p class="alert alert-error" role="alert">Programul de spovedanie nu este disponibil.</p>}
@@ -232,26 +283,44 @@ const notice = NOTICES[Astro.url.searchParams.get('stare') ?? ''];
             <p><strong>Preotul vă cheamă</strong> ({myCard.callAt}): urmează rândul dumneavoastră.</p>
             {!readOnly && (
               <form method="post" action="/api/spovedanie/sesiune" data-live-form>
-                <input type="hidden" name="actiune" value="vazut" />
                 <input type="hidden" name="preot" value={selected.priest_key} />
-                <input type="hidden" name="programare" value={myCard.bookingId} />
+                {myCard.bookingId ? (
+                  <>
+                    <input type="hidden" name="actiune" value="vazut" />
+                    <input type="hidden" name="programare" value={myCard.bookingId} />
+                  </>
+                ) : (
+                  <>
+                    <input type="hidden" name="actiune" value="vazut-chemare" />
+                    <input type="hidden" name="interval" value={myCard.slotId} />
+                    <input type="hidden" name="loc" value={myCard.seatNumber} />
+                  </>
+                )}
                 <button class="btn btn-primary" type="submit">Am înțeles</button>
               </form>
             )}
           </div>
         )}
-        <h2 id="my-card-title">Programarea dumneavoastră · {myCard.interval}</h2>
+        <div class="my-head">
+          <h2 id="my-card-title">Programarea dumneavoastră</h2>
+          <span class="my-interval">{myCard.interval}</span>
+        </div>
         {myCard.replaced ? (
           <p class="my-progress">Locul dumneavoastră a fost preluat de altă persoană.</p>
         ) : myCard.status ? (
           <p class="my-progress">{myCard.status === 'prezent' ? 'Ați fost bifat prezent.' : 'Ați fost consemnat absent.'}</p>
         ) : (
-          <p class="my-progress">
-            {myCard.pending === 0
-              ? (myCard.started ? 'Urmează rândul dumneavoastră.' : 'Sunteți primul la rând în această sesiune.')
-              : `Înaintea dumneavoastră: ${myCard.pending} ${myCard.pending === 1 ? 'persoană' : 'persoane'}.`}
-            <span class="my-estimate">Estimare: ≈ {myCard.estimate}</span>
-          </p>
+          <div class="my-stats">
+            <p class="my-stat">
+              <span>{myCard.pending === 0 ? 'Rândul' : 'Înaintea dumneavoastră'}</span>
+              <strong>
+                {myCard.pending === 0
+                  ? (myCard.started ? 'Urmează rândul dumneavoastră' : 'Sunteți primul la rând')
+                  : `${myCard.pending} ${myCard.pending === 1 ? 'persoană' : 'persoane'}`}
+              </strong>
+            </p>
+            <p class="my-stat"><span>Estimare</span><strong>≈ {myCard.estimate}</strong></p>
+          </div>
         )}
         {myCard.notice && <p class="my-notice">Ați anunțat: {myCard.notice}</p>}
         {myCard.canNotify && (
@@ -286,38 +355,50 @@ const notice = NOTICES[Astro.url.searchParams.get('stare') ?? ''];
         <p class="live-error" role="alert" data-live-error hidden></p>
       </section>
     )}
+    {selected && !manager && memberCalls.length > 0 && (
+      <div id="chemare-membru" class="call-banner member-call" role="alert" data-live-patch data-fp={fingerprint(memberCalls)} data-member-call-at={memberCalls.map((call) => `${call.name}@${call.at}`).join(',')}>
+        <Bell size={22} aria-hidden="true" />
+        <div class="member-call-list">
+          {memberCalls.map((call) => (
+            <p>Preotul îl cheamă pe <strong>{call.name}</strong> ({call.at}) · locul de la {call.seat}</p>
+          ))}
+        </div>
+      </div>
+    )}
     {selected && !manager && !myCard && sessionCount > 0 && (
       <p class="live-meta">Nu aveți programare astăzi la acest preot; puteți urmări desfășurarea sesiunii.</p>
     )}
+    </div>
 
-    {publicSessions.map((session) => (
-      <section class="live-session" aria-label={`Sesiunea ${time(session.starts_at)}–${time(session.ends_at)}`}>
-        <h2>
-          <span>Sesiunea {time(session.starts_at)}–{time(session.ends_at)}</span>
-          <small id={`progres-${session.id}`} data-live-patch data-fp={fingerprint(session.seats.map((seat) => [seat.occupied, seat.done]))}>
-            {session.seats.filter((seat) => seat.done).length}/{session.seats.filter((seat) => seat.occupied).length} bifate
-          </small>
-        </h2>
-        <ol class="seat-list">
-          {session.seats.map((seat) => (
-            <li
-              id={`loc-${seat.slot_id}-${seat.seat_number}`}
-              class:list={['seat', 'public-seat', { free: !seat.occupied, done: seat.done, mine: seat.mine }]}
-              data-seat
-              data-live-patch
-              data-fp={fingerprint([seat.occupied, seat.done, seat.mine])}
-              data-start={time(seat.seat_starts_at)}
-              data-end={time(seat.seat_ends_at)}
-            >
-              <time class="seat-time" datetime={seat.seat_starts_at.replace(' ', 'T')}>{time(seat.seat_starts_at)}–{time(seat.seat_ends_at)}</time>
-              <span class="seat-state">
-                {seat.mine ? 'Programarea dumneavoastră' : seat.done ? '✓ Bifat' : seat.occupied ? 'Ocupat' : 'Liber'}
-              </span>
-            </li>
+    {publicSessions.length > 0 && (
+      <section class="live-schedule" aria-label="Programul zilei">
+        <div class="live-schedule-scroll" data-schedule-scroll>
+          {publicSessions.map((session) => (
+            <section class="live-session" aria-label={`Sesiunea ${time(session.starts_at)}–${time(session.ends_at)}`}>
+              <ol class="seat-list">
+                {session.seats.map((seat) => (
+                  <li
+                    id={`loc-${seat.slot_id}-${seat.seat_number}`}
+                    class:list={['seat', 'public-seat', { free: !seat.occupied, done: seat.done, mine: seat.mine, member: seat.represented }]}
+                    data-seat
+                    data-live-patch
+                    data-fp={fingerprint([seat.occupied, seat.done, seat.mine, seat.represented, seat.represented_name])}
+                    data-start={time(seat.seat_starts_at)}
+                    data-end={time(seat.seat_ends_at)}
+                  >
+                    <time class="seat-time" datetime={seat.seat_starts_at.replace(' ', 'T')}>{time(seat.seat_starts_at)}–{time(seat.seat_ends_at)}</time>
+                    <span class="seat-badge" data-live-badge hidden>În curs</span>
+                    <span class="seat-state">
+                      {seat.mine ? 'Programarea dumneavoastră' : seat.represented ? `${seat.done ? '✓ ' : ''}${seat.represented_name ?? 'Membru familie/grup'}` : seat.done ? '✓ Bifat' : seat.occupied ? 'Ocupat' : 'Liber'}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            </section>
           ))}
-        </ol>
+        </div>
       </section>
-    ))}
+    )}
 
     {selected && priestSessions.map((session) => {
       const occupied = session.seats.filter((seat) => seat.booking_id || seat.attendee_name).length;
@@ -380,7 +461,7 @@ const notice = NOTICES[Astro.url.searchParams.get('stare') ?? ''];
                           <button class="mark mark-absent" type="submit" name="actiune" value={seat.status === 'absent' ? 'neconsemnat' : 'absent'} aria-pressed={seat.status === 'absent'}>Absent</button>
                         </form>
                       )}
-                      {seat.booking_id && !replaced && (
+                      {((seat.booking_id && !replaced) || (replaced && !seat.attendee_external)) && (
                         <form class="attendance-form" method="post" action="/api/spovedanie/sesiune" data-live-form>
                           <input type="hidden" name="actiune" value="cheama" />
                           <input type="hidden" name="preot" value={selected.priest_key} />
@@ -403,10 +484,31 @@ const notice = NOTICES[Astro.url.searchParams.get('stare') ?? ''];
                           <input type="hidden" name="preot" value={selected.priest_key} />
                           <input type="hidden" name="interval" value={seat.slot_id} />
                           <input type="hidden" name="loc" value={seat.seat_number} />
-                          <label class="field">
-                            <span>Enoriaș din listă sau nume extern</span>
-                            <input class="input" type="text" name="inlocuitor" list="enoriasi" required minlength="2" maxlength="120" autocomplete="off" />
-                          </label>
+                          <div class="combo" data-combo>
+                            <label for={`inlocuitor-${seat.slot_id}-${seat.seat_number}`}>Enoriaș sau persoană fără cont</label>
+                            <div class="combo-field">
+                            <input
+                              id={`inlocuitor-${seat.slot_id}-${seat.seat_number}`}
+                              class="input combo-input"
+                              type="text"
+                              name="inlocuitor"
+                              required
+                              minlength="2"
+                              maxlength="120"
+                              autocomplete="off"
+                              autocapitalize="words"
+                              spellcheck="false"
+                              role="combobox"
+                              aria-autocomplete="list"
+                              aria-expanded="false"
+                              aria-controls={`sugestii-${seat.slot_id}-${seat.seat_number}`}
+                              placeholder="Scrieți numele, prenumele sau ID-ul…"
+                              data-combo-input
+                            />
+                            <ul class="combo-list" id={`sugestii-${seat.slot_id}-${seat.seat_number}`} role="listbox" hidden data-combo-list></ul>
+                            </div>
+                            <p class="combo-hint">Alegeți din sugestii; un nume care nu apare în listă se salvează ca persoană fără cont.</p>
+                          </div>
                           <button class="btn btn-primary" type="submit">Confirmă</button>
                         </form>
                         {replaced && (
@@ -430,49 +532,82 @@ const notice = NOTICES[Astro.url.searchParams.get('stare') ?? ''];
       );
     })}
 
-    {manager && (
-      <datalist id="enoriasi">
-        {candidates.map((candidate) => <option value={`${candidate.display_name} · ID ${candidate.account_id}`}></option>)}
-      </datalist>
-    )}
   </main>
+  </div>
+  {prayerSections.flatMap((section) => section.pages.map((page, index) => (
+    <article
+      class="book-page"
+      id={index === 0 ? section.anchor : undefined}
+      data-pager-page={section.anchor}
+      data-book-index={index}
+      aria-label={`${section.title}, pagina ${index + 1} din ${section.pages.length}`}
+    >
+      <div class="book-sheet">
+        <header class="book-running">{section.title}</header>
+        <div class="book-text" set:html={page} />
+        <footer class="book-folio" aria-hidden="true">Pagina {index + 1} / {section.pages.length}</footer>
+      </div>
+    </article>
+  )))}
+  </div>
 </BaseLayout>
 
 <style>
-  .live-header { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.6rem max(1rem, env(safe-area-inset-left)); border-bottom: 1px solid var(--border); background: var(--surface); }
-  .live-header h1 { margin: 0; display: flex; align-items: center; gap: 0.55rem; font-size: 1.3rem; }
-  .live-pulse { position: relative; display: inline-grid; place-items: center; width: 2.1rem; height: 2.1rem; border-radius: 50%; background: color-mix(in srgb, var(--success) 18%, var(--surface)); color: var(--success); }
+  .live-header { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 0.5rem; padding: max(0.3rem, env(safe-area-inset-top)) max(0.75rem, env(safe-area-inset-right)) 0.3rem max(0.75rem, env(safe-area-inset-left)); border-bottom: 1px solid var(--border); background: var(--surface); }
+  .live-header h1 { margin: 0; display: flex; align-items: center; gap: 0.4rem; font-size: 1rem; white-space: nowrap; }
+  .live-push { flex: none; padding: 0.5rem max(0.75rem, env(safe-area-inset-right)) 0 max(0.75rem, env(safe-area-inset-left)); }
+  .live-push:not(:has(.push:not([hidden]))) { display: none; }
+  .live-push :global(.push) { margin: 0; }
+  .live-pulse { position: relative; flex: none; display: inline-grid; place-items: center; width: 1.6rem; height: 1.6rem; border-radius: 50%; background: color-mix(in srgb, var(--success) 18%, var(--surface)); color: var(--success); }
   .live-pulse::after { content: ''; position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--success); animation: live-pulse 1.8s ease-out infinite; }
   .live-pulse.offline { background: var(--surface-2); color: var(--text-muted); }
   .live-pulse.offline::after { display: none; }
   @keyframes live-pulse { from { transform: scale(0.9); opacity: 0.9; } to { transform: scale(1.6); opacity: 0; } }
   @media (prefers-reduced-motion: reduce) { .live-pulse::after { animation: none; opacity: 0.5; } }
+  .live-tabs { display: flex; gap: 0.15rem; margin-inline: auto; padding: 0.15rem; border-radius: 999px; background: var(--surface-2); }
+  .live-tabs a { min-height: 2rem; padding: 0.2rem 0.65rem; display: inline-flex; align-items: center; border-radius: 999px; color: var(--text-muted); font-size: 0.82rem; font-weight: 650; text-decoration: none; touch-action: manipulation; }
+  .live-tabs a[aria-current='page'] { background: var(--accent); color: var(--accent-contrast); }
+  .live-exit { flex: none; margin-left: auto; min-height: 2.2rem; padding: 0.2rem 0.75rem; font-size: 0.88rem; }
+  .live-tabs + .live-exit { margin-left: 0; }
+  .live-pager, .live-page { display: contents; }
   .live-main { width: min(100% - 1.5rem, 46rem); margin: 0 auto; padding: 0.75rem 0 40vh; display: grid; gap: 1rem; }
+  .live-top { display: grid; gap: 1rem; }
+  .live-schedule { display: grid; gap: 0.5rem; }
+  .live-schedule-scroll { display: grid; gap: 0.6rem; }
   .live-meta { margin: 0; color: var(--text-muted); font-size: 0.95rem; }
   .live-state { font-size: 0.8rem; }
   .live-empty { padding: 2rem 0; color: var(--text-muted); font-size: 1.1rem; text-align: center; }
   .live-session { display: grid; gap: 0.5rem; }
-  .live-session h2 { margin: 0.5rem 0 0; display: flex; align-items: baseline; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; font-size: 1.1rem; }
-  .live-session h2 small { color: var(--text-muted); font-family: system-ui, sans-serif; font-size: 0.85rem; font-weight: 500; }
+  .live-session h2, .live-session h3 { margin: 0.5rem 0 0; display: flex; align-items: baseline; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; font-size: 1.1rem; }
+  .live-session h2 small, .live-session h3 small { color: var(--text-muted); font-family: system-ui, sans-serif; font-size: 0.85rem; font-weight: 500; }
   .seat-list { margin: 0; padding: 0; display: grid; gap: 0.6rem; list-style: none; }
   .seat { display: grid; gap: 0.65rem; padding: 0.85rem; border: 2px solid var(--border); border-left-width: 0.45rem; border-radius: 0.6rem; background: var(--surface); scroll-margin: 5rem 0 2rem; }
   .seat.free { background: color-mix(in srgb, var(--text-muted) 8%, var(--surface)); }
   .seat[data-status='prezent'], .seat.done { border-left-color: var(--success); }
   .seat[data-status='absent'] { border-left-color: var(--danger); }
-  .seat.current { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent); }
+  [data-mode='preot'] .seat.current { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent); }
   .seat-info { display: grid; grid-template-columns: auto 1fr auto; align-items: baseline; gap: 0.2rem 0.75rem; }
   .seat-time { font-size: 1.15rem; font-weight: 750; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .seat-name { min-width: 0; overflow-wrap: anywhere; font-size: 1.15rem; font-weight: 650; }
+  /* Preot: numele este elementul principal (mare, accentuat); ora trece în plan secundar, fără a mări locul. */
+  .seat:not(.public-seat) .seat-time { font-size: 0.9rem; font-weight: 650; color: var(--text-muted); }
+  .seat:not(.public-seat) .seat-name { padding: 0.05rem 0.55rem; border-radius: 0.4rem; background: color-mix(in srgb, var(--accent) 16%, transparent); box-shadow: inset 3px 0 0 var(--accent); color: var(--text); font-size: 1.25rem; font-weight: 800; line-height: 1.2; letter-spacing: 0.01em; justify-self: start; }
+  .seat:not(.public-seat) { padding-block: 0.7rem; }
   .seat.free .seat-name { color: var(--text-muted); font-weight: 500; }
+  .seat:not(.public-seat).free .seat-name { padding: 0; background: none; box-shadow: none; font-size: 1rem; font-style: italic; font-weight: 500; }
   .seat-note { grid-column: 2 / -1; color: var(--text-muted); font-size: 0.85rem; }
   .seat-status { grid-column: 3; grid-row: 1; font-size: 0.85rem; font-weight: 700; text-transform: uppercase; }
   .seat[data-status='prezent'] .seat-status { color: var(--success); }
   .seat[data-status='absent'] .seat-status { color: var(--danger); }
-  .public-seat { grid-template-columns: auto 1fr; align-items: center; padding: 0.6rem 0.85rem; }
-  .public-seat .seat-state { justify-self: end; color: var(--text-muted); font-weight: 650; }
+  .public-seat { grid-template-columns: auto 1fr auto; align-items: center; gap: 0.5rem; padding: 0.6rem 0.85rem; }
+  .public-seat .seat-state { grid-column: 3; justify-self: end; color: var(--text-muted); font-weight: 650; text-align: right; }
   .public-seat.done .seat-state { color: var(--success); }
-  .public-seat.mine { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
+  .public-seat.mine { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, var(--surface)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent); }
   .public-seat.mine .seat-state { color: var(--accent-strong); }
+  .public-seat.in-progress { border-color: var(--success); border-left-color: var(--success); background: color-mix(in srgb, var(--success) 16%, var(--surface)); }
+  .public-seat.mine.in-progress { box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 35%, transparent); }
+  .seat-badge { grid-column: 2; justify-self: start; padding: 0.1rem 0.55rem; border-radius: 999px; background: var(--success); color: var(--surface); font-size: 0.72rem; font-weight: 800; letter-spacing: 0.03em; text-transform: uppercase; white-space: nowrap; }
+  .seat-badge[hidden] { display: none; }
   .seat-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
   .attendance-form { display: contents; }
   .mark { min-height: 2.75rem; padding: 0.45rem 0.9rem; display: inline-flex; align-items: center; justify-content: center; gap: 0.35rem; border: 1px solid var(--border); border-radius: 0.5rem; background: var(--surface-2); color: var(--text); font: inherit; font-size: 0.95rem; font-weight: 650; cursor: pointer; list-style: none; }
@@ -487,6 +622,28 @@ const notice = NOTICES[Astro.url.searchParams.get('stare') ?? ''];
   .replace[open] > summary { justify-self: start; border-color: var(--accent); }
   .replace > form { display: grid; gap: 0.5rem; margin: 0; }
   .replace > form .btn { width: 100%; }
+  .combo { position: relative; display: grid; gap: 0.35rem; }
+  .combo label { font-weight: 650; }
+  .combo-input { width: 100%; }
+  .combo-hint { margin: 0; color: var(--text-muted); font-size: 0.8rem; }
+  .combo-field { position: relative; }
+  .live-clock { flex: none; padding: 0.05rem 0.4rem; border: 1px solid color-mix(in srgb, var(--success) 55%, transparent); border-radius: 999px; background: color-mix(in srgb, var(--success) 14%, transparent); color: var(--success); font-family: system-ui, sans-serif; font-size: 0.82rem; font-weight: 750; line-height: 1.3; font-variant-numeric: tabular-nums; letter-spacing: 0.02em; }
+  .public-seat.member { border-color: color-mix(in srgb, var(--accent) 60%, var(--border)); border-style: dashed; }
+  .public-seat.member .seat-state { color: var(--accent-strong); }
+  .member-call { scroll-margin-top: 5rem; }
+  .member-call-list { display: grid; gap: 0.25rem; min-width: 0; }
+  .member-call-list p { overflow-wrap: anywhere; }
+  .combo-list { position: absolute; top: calc(100% + 0.25rem); left: 0; right: 0; z-index: 30; max-height: min(16rem, 45vh); margin: 0; padding: 0.3rem; overflow-y: auto; list-style: none; border: 1px solid var(--accent); border-radius: 0.6rem; background: var(--surface); box-shadow: var(--shadow), 0 0.75rem 1.5rem rgb(0 0 0 / 0.25); }
+  .combo-list[hidden] { display: none; }
+  .combo-option { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0.1rem 0.6rem; padding: 0.55rem 0.65rem; border-radius: 0.45rem; cursor: pointer; }
+  .combo-option[aria-selected='true'], .combo-option:hover { background: var(--surface-2); box-shadow: inset 3px 0 0 var(--accent); }
+  .combo-name { min-width: 0; overflow-wrap: anywhere; font-weight: 650; }
+  .combo-meta { color: var(--text-muted); font-size: 0.8rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .combo-tag { grid-column: 1 / -1; justify-self: start; padding: 0 0.45rem; border-radius: 999px; background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--accent-strong); font-size: 0.7rem; font-weight: 700; }
+  .combo-option.external .combo-name { font-style: italic; font-weight: 500; }
+  .live-idle { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 1.5rem; background: color-mix(in srgb, var(--bg) 70%, transparent); backdrop-filter: grayscale(1); -webkit-backdrop-filter: grayscale(1); }
+  .live-idle[hidden] { display: none; }
+  .live-idle p { max-width: 22rem; margin: 0; padding: 1rem 1.25rem; border: 1px solid var(--border); border-radius: 0.75rem; background: var(--surface); box-shadow: var(--shadow); font-weight: 650; text-align: center; }
   .notice-form { margin: 0; }
   .notice-badge { position: relative; min-height: 2.25rem; padding: 0.3rem 0.75rem; display: inline-flex; align-items: center; gap: 0.45rem; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-2); color: var(--text); font: inherit; font-size: 0.9rem; font-weight: 650; cursor: pointer; }
   .notice-badge:disabled { cursor: default; color: var(--text-muted); }
@@ -496,19 +653,96 @@ const notice = NOTICES[Astro.url.searchParams.get('stare') ?? ''];
   .notice-sosire .notice-dot { background: var(--success); box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 25%, transparent); }
   .live-error { flex-basis: 100%; margin: 0; color: var(--danger); font-size: 0.85rem; }
   .my-card { display: grid; gap: 0.6rem; padding: 1rem; border: 2px solid var(--accent); border-radius: 0.7rem; background: var(--surface); scroll-margin-top: 5rem; }
-  .my-card h2 { margin: 0; font-size: 1.15rem; }
-  .my-progress { margin: 0; display: grid; gap: 0.15rem; font-size: 1.1rem; font-weight: 650; }
-  .my-estimate { color: var(--text-muted); font-size: 0.95rem; font-weight: 500; }
-  .my-notice, .my-hint { margin: 0; color: var(--text-muted); font-size: 0.88rem; }
-  .my-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
-  .my-actions form { margin: 0; }
-  .delay-form { display: flex; gap: 0.35rem; }
-  .delay-form .input { width: auto; }
-  .my-hint { flex-basis: 100%; }
+  .my-head { display: flex; align-items: baseline; justify-content: space-between; gap: 0.25rem 0.75rem; flex-wrap: wrap; }
+  .my-card h2 { margin: 0; color: var(--text-muted); font-family: system-ui, sans-serif; font-size: 0.8rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
+  .my-interval { font-size: 1.35rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .my-progress { margin: 0; font-size: 1.05rem; font-weight: 650; }
+  .my-stats { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 0.4rem; }
+  .my-stat { margin: 0; min-width: 0; display: grid; gap: 0.05rem; padding: 0.4rem 0.6rem; border-radius: 0.5rem; background: var(--surface-2); }
+  .my-stat span { color: var(--text-muted); font-size: 0.75rem; }
+  .my-stat strong { font-size: 1.05rem; line-height: 1.2; font-variant-numeric: tabular-nums; }
+  .my-notice, .my-hint { margin: 0; color: var(--text-muted); font-size: 0.85rem; }
+  .my-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.4rem; }
+  .my-actions form { margin: 0; min-width: 0; }
+  .my-actions .btn { width: 100%; min-height: 2.6rem; padding-inline: 0.5rem; }
+  .delay-form { order: 2; grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0.4rem; }
+  .delay-form .input { width: 100%; min-height: 2.6rem; }
+  .my-hint { order: 3; grid-column: 1 / -1; }
   .call-banner { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 0.5rem 0.75rem; padding: 0.8rem; border-radius: 0.55rem; background: var(--accent); color: var(--accent-contrast); }
   .call-banner p { margin: 0; font-size: 1.05rem; }
   .call-banner form { grid-column: 1 / -1; margin: 0; }
   .call-banner .btn { width: 100%; background: var(--accent-contrast); border-color: var(--accent-contrast); color: var(--accent); }
+  /* Ecran fix (fără derularea paginii): pager orizontal Live → rugăciuni și/sau jumătățile programare/program. */
+  :global(body:has(.live-main.split)), :global(body:has(.live-pager.paged)) { height: 100vh; height: 100dvh; height: var(--app-height, 100dvh); display: flex; flex-direction: column; overflow: hidden; }
+  :global(body:has(.live-main.split) .site-footer), :global(body:has(.live-pager.paged) .site-footer) { display: none; }
+  :global(body:has(.live-main.split) .live-header), :global(body:has(.live-pager.paged) .live-header) { flex: none; }
+  .live-pager.paged { position: relative; flex: 1 1 auto; min-height: 0; display: flex; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  .live-pager.paged::-webkit-scrollbar { display: none; }
+  /* Glisarea între pagini o tratează scriptul (oriunde pe ecran); derularea verticală rămâne nativă. */
+  .live-pager.paged.swipe-js { overflow-x: hidden; }
+  .swipe-js > .live-page, .swipe-js > .book-page { touch-action: pan-y; }
+  .paged > .live-page { display: block; flex: 0 0 100%; min-width: 0; height: 100%; overflow-y: auto; overscroll-behavior-y: contain; scroll-snap-align: start; scroll-snap-stop: always; }
+  .live-main.split {
+    flex: 1 1 auto;
+    min-height: 0;
+    width: min(100% - 1rem, 46rem);
+    padding: 0.5rem 0 max(0.5rem, env(safe-area-inset-bottom));
+    grid-template-rows: minmax(0, 1fr) calc(50vh - 0.5rem - env(safe-area-inset-bottom, 0px));
+    grid-template-rows: minmax(0, 1fr) calc(50dvh - 0.5rem - env(safe-area-inset-bottom, 0px));
+    gap: 0.5rem;
+    overflow: hidden;
+  }
+  .paged .live-main.split { height: 100%; }
+  .split .live-top { container: live-top / size; min-height: 0; display: flex; flex-direction: column; gap: 0.4rem; overflow-y: auto; overscroll-behavior: contain; }
+  .split .live-top > * { flex: none; }
+  .split .live-top .my-card { flex: 1 0 auto; align-content: start; gap: 0.5rem; padding: 0.7rem; }
+  .split .live-meta { overflow: hidden; font-size: 0.8rem; text-overflow: ellipsis; white-space: nowrap; }
+  .split .live-schedule { min-height: 0; display: block; border: 2px solid var(--border); border-radius: 0.7rem; background: var(--surface); overflow: hidden; }
+  .split .live-schedule-scroll { container: live-schedule / inline-size; height: 100%; align-content: start; gap: 0.3rem; padding: 0.4rem; overflow-y: auto; overscroll-behavior: contain; }
+  .split .live-session { gap: 0.3rem; }
+  .split .live-session + .live-session { padding-top: 0.3rem; border-top: 1px dashed var(--border); }
+  .split .seat-list { gap: 0.3rem; }
+  .split .public-seat { gap: 0.4rem; padding: 0.35rem 0.6rem; border-width: 1px; border-left-width: 0.35rem; border-radius: 0.45rem; scroll-margin: 0.4rem; }
+  .split .public-seat .seat-time { font-size: 1rem; }
+  .split .public-seat .seat-state { font-size: 0.85rem; }
+  /* Cu puțină înălțime, cardul se compactează în loc să fie tăiat. */
+  @container live-top (max-height: 300px) {
+    .live-meta { display: none; }
+    .my-card { gap: 0.35rem; padding: 0.5rem 0.6rem; }
+    .my-interval { font-size: 1.15rem; }
+    .my-stat { padding: 0.25rem 0.5rem; }
+    .my-stat strong { font-size: 0.95rem; }
+    .my-actions .btn, .delay-form .input { min-height: 2.3rem; font-size: 0.88rem; }
+    .my-hint { display: none; }
+  }
+  /* Pe lățime, acțiunile stau pe un singur rând; pe înălțime mică totul se compactează ca să nu fie nevoie de derulare. */
+  @container live-top (min-width: 30rem) {
+    .my-actions { grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1fr); }
+    .delay-form { order: 0; grid-column: auto; }
+  }
+  @container live-top (max-height: 240px) {
+    .my-head h2, .my-notice { display: none; }
+    .my-card { gap: 0.25rem; padding: 0.4rem 0.5rem; }
+    .my-stats { gap: 0.25rem; }
+    .my-stat span { font-size: 0.68rem; }
+    .my-progress { font-size: 0.92rem; }
+    .my-actions { gap: 0.25rem; }
+    .my-actions .btn, .delay-form .input { min-height: 2rem; padding: 0.2rem 0.4rem; font-size: 0.8rem; }
+    .call-banner { gap: 0.25rem 0.5rem; padding: 0.45rem 0.6rem; }
+    .call-banner p { font-size: 0.88rem; }
+    .call-banner .btn { min-height: 2rem; }
+  }
+  @container live-schedule (min-width: 34rem) {
+    .seat-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  /* Telefon în landscape sau ecran scund: chenarele stau unul lângă altul. */
+  @media (orientation: landscape) and (max-height: 600px) {
+    .live-main.split { width: min(100% - 1rem, 70rem); grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+  }
+  @media (max-width: 480px) {
+    .public-seat .seat-state { font-size: 0.85rem; }
+    .live-header:has(.live-tabs) .live-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  }
   @media (min-width: 720px) {
     .live-header { padding-inline: max(1.5rem, calc((100% - 46rem) / 2)); }
     .seat:not(.public-seat) { grid-template-columns: 1fr auto; align-items: center; }
@@ -518,14 +752,56 @@ const notice = NOTICES[Astro.url.searchParams.get('stare') ?? ''];
 </style>
 
 <script>
+  import { connectConfessionLive } from '../../lib/client/realtime';
+
   const main = document.querySelector<HTMLElement>('[data-live-session]');
   const pulse = document.querySelector<HTMLElement>('[data-live-pulse]');
   const refreshUrl = main?.dataset.refreshUrl ?? '';
   const baseTitle = document.title;
-  const POLL_MS = 10_000;
+  const isPriest = main?.dataset.mode === 'preot';
+  // Fără conexiune live (Supabase indisponibil sau limita de conexiuni atinsă), pagina se recitește la 2 s din Worker.
+  const POLL_MS = 2_000;
+  // Cu conexiunea live activă, citirea periodică rămâne doar ca plasă de siguranță.
+  const REALTIME_POLL_MS = 120_000;
+  // În modul de rezervă, inactivitatea oprește citirea (protecția Workerului); preoții au un răgaz mai lung.
+  const IDLE_MS = isPriest ? 30 * 60_000 : 60_000;
+  const idleNotice = document.querySelector<HTMLElement>('[data-live-idle]');
+  let lastActivity = Date.now();
+  let idlePaused = false;
+  let realtimeConnected = false;
   let pollTimer: number | undefined;
   let refreshing = false;
-  let knownCall = main?.querySelector<HTMLElement>('#programarea-mea')?.dataset.callAt ?? '';
+  let knownCall = (() => {
+    const own = main?.querySelector<HTMLElement>('#programarea-mea')?.dataset.callAt ?? '';
+    const member = main?.querySelector<HTMLElement>('#chemare-membru')?.dataset.memberCallAt ?? '';
+    return own || member ? `${own}|${member}` : '';
+  })();
+
+  // Înălțimea reală a ecranului: la prima încărcare în portret unele telefoane raportează greșit `dvh` (bara de navigare).
+  function syncAppHeight() {
+    const height = Math.round(window.visualViewport?.height ?? window.innerHeight);
+    if (height > 0) document.documentElement.style.setProperty('--app-height', `${height}px`);
+  }
+  syncAppHeight();
+  requestAnimationFrame(syncAppHeight);
+  window.setTimeout(syncAppHeight, 300);
+  window.setTimeout(syncAppHeight, 1000);
+  window.addEventListener('resize', syncAppHeight);
+  window.addEventListener('orientationchange', () => window.setTimeout(syncAppHeight, 250));
+  window.addEventListener('pageshow', syncAppHeight);
+  window.visualViewport?.addEventListener('resize', syncAppHeight);
+
+  // Ceasul din antet (ora Bucureștiului, 24 h), sincronizat la schimbarea minutului.
+  const liveClock = document.querySelector<HTMLElement>('[data-live-clock]');
+  const clockFormat = new Intl.DateTimeFormat('ro-RO', { timeZone: 'Europe/Bucharest', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  function tickClock() {
+    if (liveClock) liveClock.textContent = clockFormat.format(new Date());
+    window.setTimeout(tickClock, 60_000 - (Date.now() % 60_000) + 50);
+  }
+  tickClock();
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && liveClock) liveClock.textContent = clockFormat.format(new Date());
+  });
 
   try {
     sessionStorage.removeItem(`scroll-position:${location.pathname}${location.search}`);
@@ -544,32 +820,190 @@ const notice = NOTICES[Astro.url.searchParams.get('stare') ?? ''];
   function highlightCurrent(): HTMLElement | undefined {
     const now = bucharestTime();
     const all = seats();
-    const current = all.find((seat) => (seat.dataset.start ?? '') <= now && now < (seat.dataset.end ?? ''))
+    const running = all.find((seat) => (seat.dataset.start ?? '') <= now && now < (seat.dataset.end ?? ''));
+    const current = running
       ?? all.find((seat) => (seat.dataset.start ?? '') > now)
       ?? all.at(-1);
     for (const seat of all) {
       seat.classList.toggle('current', seat === current);
+      seat.classList.toggle('in-progress', seat === running);
+      const badge = seat.querySelector<HTMLElement>('[data-live-badge]');
+      if (badge) badge.hidden = seat !== running;
       if (seat === current) seat.setAttribute('aria-current', 'time');
       else seat.removeAttribute('aria-current');
     }
     return current;
   }
 
+  function scheduleBox(): HTMLElement | null {
+    return main?.classList.contains('split') ? main.querySelector<HTMLElement>('[data-schedule-scroll]') : null;
+  }
+
+  /** Centrează locul în panoul programului (vederea împărțită) sau în pagină. */
+  function centerSeat(seat: HTMLElement | null | undefined, smooth = false) {
+    if (!seat) return;
+    const behavior: ScrollBehavior = smooth && !window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'auto';
+    const box = scheduleBox();
+    if (!box || !box.contains(seat)) {
+      seat.scrollIntoView({ block: 'center', behavior });
+      return;
+    }
+    const boxRect = box.getBoundingClientRect();
+    const rect = seat.getBoundingClientRect();
+    box.scrollTo({ top: box.scrollTop + rect.top - boxRect.top - (box.clientHeight - rect.height) / 2, behavior });
+  }
+
+  function mySeat(): HTMLElement | null {
+    return main?.querySelector<HTMLElement>('.public-seat.mine') ?? null;
+  }
+
   function centerOnLoad() {
     const target = location.hash ? document.getElementById(decodeURIComponent(location.hash.slice(1))) : null;
     const current = highlightCurrent();
-    if (!target && main?.dataset.hasBooking === 'true') return;
     requestAnimationFrame(() => requestAnimationFrame(() => {
-      (target ?? current)?.scrollIntoView({ block: 'center' });
+      if (scheduleBox()) {
+        centerSeat(target?.matches('[data-seat]') ? target : mySeat() ?? current);
+        return;
+      }
+      if (!target && main?.dataset.hasBooking === 'true') return;
+      centerSeat(target ?? current);
     }));
   }
 
+  const pager = document.querySelector<HTMLElement>('.live-pager.paged');
+  const pagerTabs = [...document.querySelectorAll<HTMLAnchorElement>('[data-pager-tab]')];
+  const smoothScroll = (): ScrollBehavior => (window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
+  const POSITION_KEY = 'rugaciuni-pozitie:';
+
+  const pagerPages = (): HTMLElement[] => [...(pager?.children ?? [])] as HTMLElement[];
+  const pageIndex = () => (pager ? Math.round(pager.scrollLeft / Math.max(1, pager.clientWidth)) : 0);
+
+  function goTo(page: HTMLElement | undefined, behavior: ScrollBehavior = smoothScroll()) {
+    if (pager && page) pager.scrollTo({ left: page.offsetLeft, behavior });
+  }
+
+  function savedPosition(anchor: string): { page: number; scroll: number } | null {
+    try {
+      const value = JSON.parse(localStorage.getItem(`${POSITION_KEY}${anchor}`) ?? 'null') as { page?: unknown; scroll?: unknown } | null;
+      return value && Number.isInteger(value.page) && Number.isFinite(value.scroll) ? { page: Number(value.page), scroll: Number(value.scroll) } : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Rugăciunile țin minte pagina și locul din pagină unde s-a rămas (pe dispozitiv). */
+  function rememberPosition(page: HTMLElement | undefined) {
+    const anchor = page?.dataset.pagerPage;
+    if (!page || !anchor || page.dataset.bookIndex === undefined) return;
+    const scroll = Math.round(page.querySelector<HTMLElement>('.book-text')?.scrollTop ?? 0);
+    try {
+      localStorage.setItem(`${POSITION_KEY}${anchor}`, JSON.stringify({ page: Number(page.dataset.bookIndex), scroll }));
+    } catch {}
+  }
+
+  function showPage(name: string, behavior: ScrollBehavior = smoothScroll()) {
+    const section = pagerPages().filter((page) => page.dataset.pagerPage === name);
+    const saved = name === 'live' ? null : savedPosition(name);
+    const target = section.find((page) => Number(page.dataset.bookIndex) === saved?.page) ?? section[0];
+    goTo(target, behavior);
+    const text = target?.querySelector<HTMLElement>('.book-text');
+    if (text && saved && Number(target?.dataset.bookIndex) === saved.page) text.scrollTop = saved.scroll;
+  }
+
+  function step(delta: number) {
+    const pages = pagerPages();
+    goTo(pages[Math.min(pages.length - 1, Math.max(0, pageIndex() + delta))]);
+  }
+
+  function syncPagerTabs() {
+    if (!pager) return;
+    const page = pagerPages()[pageIndex()];
+    const current = page?.dataset.pagerPage ?? 'live';
+    for (const tab of pagerTabs) {
+      if (tab.dataset.pagerTab === current) tab.setAttribute('aria-current', 'page');
+      else tab.removeAttribute('aria-current');
+    }
+  }
+
+  for (const tab of pagerTabs) {
+    tab.addEventListener('click', (event) => {
+      event.preventDefault();
+      showPage(tab.dataset.pagerTab ?? 'live');
+    });
+  }
+  let pagerFrame = 0;
+  let settleTimer: number | undefined;
+  pager?.addEventListener('scroll', () => {
+    // Pagina în care s-a oprit derularea (nu cele trecute în drum) se reține.
+    if (settleTimer !== undefined) window.clearTimeout(settleTimer);
+    settleTimer = window.setTimeout(() => rememberPosition(pagerPages()[pageIndex()]), 200);
+    if (pagerFrame) return;
+    pagerFrame = requestAnimationFrame(() => {
+      pagerFrame = 0;
+      syncPagerTabs();
+    });
+  }, { passive: true });
+  for (const text of document.querySelectorAll<HTMLElement>('.book-page .book-text')) {
+    let frame = 0;
+    text.addEventListener('scroll', () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        rememberPosition(text.closest<HTMLElement>('.book-page') ?? undefined);
+      });
+    }, { passive: true });
+  }
+
+  // Glisarea orizontală oriunde pe ecran schimbă pagina; derularea verticală rămâne a conținutului.
+  if (pager) {
+    pager.classList.add('swipe-js');
+    let startX = 0;
+    let startY = 0;
+    let axis: 'x' | 'y' | null = null;
+    let tracking = false;
+    pager.addEventListener('touchstart', (event) => {
+      const target = event.target as Element | null;
+      tracking = event.touches.length === 1 && !target?.closest('input, select, textarea, .combo-list');
+      if (!tracking) return;
+      startX = event.touches[0].clientX;
+      startY = event.touches[0].clientY;
+      axis = null;
+    }, { passive: true });
+    pager.addEventListener('touchmove', (event) => {
+      if (!tracking || axis) return;
+      const dx = event.touches[0].clientX - startX;
+      const dy = event.touches[0].clientY - startY;
+      if (Math.abs(dx) > 10 || Math.abs(dy) > 10) axis = Math.abs(dx) > Math.abs(dy) * 1.2 ? 'x' : 'y';
+    }, { passive: true });
+    pager.addEventListener('touchend', (event) => {
+      if (!tracking) return;
+      tracking = false;
+      const dx = event.changedTouches[0].clientX - startX;
+      if (axis === 'x' && Math.abs(dx) >= 40) step(dx < 0 ? 1 : -1);
+    }, { passive: true });
+    let wheelLock = 0;
+    pager.addEventListener('wheel', (event) => {
+      if (Math.abs(event.deltaX) <= Math.abs(event.deltaY) || Math.abs(event.deltaX) < 25 || Date.now() < wheelLock) return;
+      wheelLock = Date.now() + 600;
+      step(event.deltaX > 0 ? 1 : -1);
+    }, { passive: true });
+    document.addEventListener('keydown', (event) => {
+      if (event.defaultPrevented || (event.target as Element | null)?.closest('input, select, textarea, [contenteditable]')) return;
+      if (event.key === 'ArrowRight') step(1);
+      else if (event.key === 'ArrowLeft') step(-1);
+    });
+    window.addEventListener('resize', () => goTo(pagerPages()[pageIndex()], 'auto'));
+  }
+
   function announceCall() {
-    const callAt = main?.querySelector<HTMLElement>('#programarea-mea')?.dataset.callAt ?? '';
+    const own = main?.querySelector<HTMLElement>('#programarea-mea')?.dataset.callAt ?? '';
+    const member = main?.querySelector<HTMLElement>('#chemare-membru')?.dataset.memberCallAt ?? '';
+    const callAt = own || member ? `${own}|${member}` : '';
     if (callAt && callAt !== knownCall) {
       navigator.vibrate?.([300, 150, 300, 150, 300]);
       document.title = `🔔 ${baseTitle}`;
-      main?.querySelector('#programarea-mea')?.scrollIntoView({ block: 'start' });
+      showPage('live', 'auto');
+      main?.querySelector(own ? '#programarea-mea' : '#chemare-membru')?.scrollIntoView({ block: 'start' });
     }
     if (!callAt) document.title = baseTitle;
     knownCall = callAt;
@@ -596,8 +1030,14 @@ const notice = NOTICES[Astro.url.searchParams.get('stare') ?? ''];
       const ids = (root: Element) => [...root.querySelectorAll('[data-live-patch]')].map((element) => element.id).join('|');
       if (ids(main) !== ids(next)) {
         if (!isBusy(main)) {
+          const scrollTop = scheduleBox()?.scrollTop;
+          const wasSplit = main.classList.contains('split');
           main.replaceChildren(...[...next.childNodes].map((node) => document.importNode(node, true)));
+          main.className = next.className;
           main.dataset.hasBooking = next.dataset.hasBooking;
+          const box = scheduleBox();
+          if (box && wasSplit && scrollTop !== undefined) box.scrollTop = scrollTop;
+          else if (box) requestAnimationFrame(() => centerSeat(mySeat() ?? highlightCurrent()));
         }
       } else {
         for (const fresh of next.querySelectorAll<HTMLElement>('[data-live-patch]')) {
@@ -618,11 +1058,31 @@ const notice = NOTICES[Astro.url.searchParams.get('stare') ?? ''];
 
   function schedulePoll() {
     if (pollTimer !== undefined) window.clearTimeout(pollTimer);
-    if (document.hidden) return;
+    pollTimer = undefined;
+    if (document.hidden || idlePaused) return;
     pollTimer = window.setTimeout(async () => {
+      if (!realtimeConnected && Date.now() - lastActivity >= IDLE_MS) {
+        idlePaused = true;
+        if (idleNotice) idleNotice.hidden = false;
+        return;
+      }
       await refresh();
       schedulePoll();
-    }, POLL_MS);
+    }, realtimeConnected ? REALTIME_POLL_MS : POLL_MS);
+  }
+
+  function resumeFromIdle() {
+    if (!idlePaused) return;
+    idlePaused = false;
+    if (idleNotice) idleNotice.hidden = true;
+    void refresh().then(schedulePoll);
+  }
+
+  for (const eventName of ['pointerdown', 'keydown', 'touchstart', 'wheel']) {
+    document.addEventListener(eventName, () => {
+      lastActivity = Date.now();
+      resumeFromIdle();
+    }, { passive: true });
   }
 
   main?.addEventListener('submit', (event) => {
@@ -656,7 +1116,165 @@ const notice = NOTICES[Astro.url.searchParams.get('stare') ?? ''];
   window.setInterval(highlightCurrent, 30_000);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) return;
-    void refresh().then(schedulePoll);
+    lastActivity = Date.now();
+    if (idlePaused) resumeFromIdle();
+    else void refresh().then(schedulePoll);
   });
   schedulePoll();
+  connectConfessionLive({
+    onChange: () => void refresh(),
+    onStatus: (connected) => {
+      if (connected === realtimeConnected) return;
+      realtimeConnected = connected;
+      if (connected) resumeFromIdle();
+      schedulePoll();
+    },
+    backgroundMs: isPriest ? 30 * 60_000 : 60_000,
+  });
+
+  // Alegerea enoriașului (preot): sugestii în timp ce se tastează; formularele se reîmprospătează, deci evenimentele sunt delegate.
+  interface ComboOption { id: number; label: string; assigned: boolean; key: string }
+  const searchKey = (value: string) => value.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().trim();
+  const comboOptions: ComboOption[] = (() => {
+    try {
+      const raw = JSON.parse(document.querySelector<HTMLElement>('[data-combo-options]')?.dataset.comboOptions ?? '[]') as
+        { accountId: number; label: string; assigned?: boolean }[];
+      return raw.map((option) => ({
+        id: option.accountId,
+        label: option.label,
+        assigned: Boolean(option.assigned),
+        key: searchKey(`${option.label} ${option.accountId}`),
+      }));
+    } catch {
+      return [];
+    }
+  })();
+  const optionValue = (option: ComboOption) => `${option.label} · ID ${option.id}`;
+  let comboIndex = -1;
+
+  function comboParts(input: HTMLInputElement) {
+    const list = input.closest('[data-combo]')?.querySelector<HTMLUListElement>('[data-combo-list]') ?? null;
+    return { list, items: list ? [...list.querySelectorAll<HTMLLIElement>('[role="option"]')] : [] };
+  }
+
+  function closeCombo(input: HTMLInputElement) {
+    const { list } = comboParts(input);
+    if (list) list.hidden = true;
+    input.setAttribute('aria-expanded', 'false');
+    input.removeAttribute('aria-activedescendant');
+    comboIndex = -1;
+  }
+
+  function renderCombo(input: HTMLInputElement) {
+    const { list } = comboParts(input);
+    if (!list) return;
+    const text = input.value.trim();
+    const terms = searchKey(text).split(/\s+/).filter(Boolean);
+    const matches = comboOptions
+      .filter((option) => terms.every((term) => option.key.includes(term)))
+      .sort((left, right) => Number(right.assigned) - Number(left.assigned))
+      .slice(0, 8);
+    const items = matches.map((option, index) => {
+      const item = document.createElement('li');
+      item.className = 'combo-option';
+      item.id = `${list.id}-${index}`;
+      item.setAttribute('role', 'option');
+      item.setAttribute('aria-selected', 'false');
+      item.dataset.value = optionValue(option);
+      const name = document.createElement('span');
+      name.className = 'combo-name';
+      name.textContent = option.label;
+      const meta = document.createElement('span');
+      meta.className = 'combo-meta';
+      meta.textContent = `ID ${option.id}`;
+      item.append(name, meta);
+      if (option.assigned) {
+        const tag = document.createElement('span');
+        tag.className = 'combo-tag';
+        tag.textContent = 'duhovnic: acest preot';
+        item.append(tag);
+      }
+      return item;
+    });
+    if (text.length >= 2 && !matches.some((option) => optionValue(option) === text)) {
+      const item = document.createElement('li');
+      item.className = 'combo-option external';
+      item.id = `${list.id}-extern`;
+      item.setAttribute('role', 'option');
+      item.setAttribute('aria-selected', 'false');
+      item.dataset.value = text;
+      const name = document.createElement('span');
+      name.className = 'combo-name';
+      name.textContent = `Persoană fără cont: „${text}”`;
+      item.append(name);
+      items.push(item);
+    }
+    list.replaceChildren(...items);
+    list.hidden = items.length === 0;
+    input.setAttribute('aria-expanded', String(items.length > 0));
+    comboIndex = -1;
+  }
+
+  function highlight(input: HTMLInputElement, index: number) {
+    const { items } = comboParts(input);
+    if (items.length === 0) return;
+    comboIndex = (index + items.length) % items.length;
+    items.forEach((item, position) => item.setAttribute('aria-selected', String(position === comboIndex)));
+    input.setAttribute('aria-activedescendant', items[comboIndex].id);
+    items[comboIndex].scrollIntoView({ block: 'nearest' });
+  }
+
+  function choose(input: HTMLInputElement, item: HTMLLIElement | undefined) {
+    if (!item) return;
+    input.value = item.dataset.value ?? input.value;
+    closeCombo(input);
+  }
+
+  const comboInput = (target: EventTarget | null) =>
+    target instanceof HTMLInputElement && target.matches('[data-combo-input]') ? target : null;
+
+  document.addEventListener('focusin', (event) => {
+    const input = comboInput(event.target);
+    if (input) renderCombo(input);
+  });
+  document.addEventListener('input', (event) => {
+    const input = comboInput(event.target);
+    if (input) renderCombo(input);
+  });
+  document.addEventListener('focusout', (event) => {
+    const input = comboInput(event.target);
+    if (input) window.setTimeout(() => closeCombo(input), 150);
+  });
+  document.addEventListener('keydown', (event) => {
+    const input = comboInput(event.target);
+    if (!input) return;
+    const { list, items } = comboParts(input);
+    const open = Boolean(list && !list.hidden);
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      if (!open) renderCombo(input);
+      highlight(input, comboIndex + 1);
+    } else if (event.key === 'ArrowUp' && open) {
+      event.preventDefault();
+      highlight(input, comboIndex - 1);
+    } else if (event.key === 'Enter' && open && comboIndex >= 0) {
+      event.preventDefault();
+      choose(input, items[comboIndex]);
+    } else if (event.key === 'Escape' && open) {
+      closeCombo(input);
+    }
+  });
+  document.addEventListener('pointerdown', (event) => {
+    const item = (event.target as Element | null)?.closest<HTMLLIElement>('.combo-option');
+    const input = item?.closest('[data-combo]')?.querySelector<HTMLInputElement>('[data-combo-input]');
+    if (!item || !input) return;
+    event.preventDefault();
+    choose(input, item);
+  });
+  document.addEventListener('toggle', (event) => {
+    const details = event.target;
+    if (details instanceof HTMLDetailsElement && details.open) {
+      details.querySelector<HTMLInputElement>('[data-combo-input]')?.focus();
+    }
+  }, true);
 </script>

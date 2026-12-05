@@ -25,9 +25,10 @@ Toate funcțiile de [preot](preot.md), plus implicit toate funcțiile de moderar
 
 ## Note
 
-- Vede lista tuturor utilizatorilor și toate invitațiile.
-- Pagina `/utilizatori`: invitații și conturi noi, administratori de familie, aprobări pentru grupuri, cereri de ștergere.
+- Vede lista tuturor utilizatorilor, toate invitațiile și jurnalul administrării utilizatorilor (cine a creat, invitat, suspendat sau șters pe cine).
+- Pagina `/utilizatori`: conturi noi și invitații, lista utilizatorilor (suspendarea și ștergerea enoriașilor), administratori de familie, aprobări pentru grupuri, cereri de ștergere.
 - Pagina `/abonamente/gestionare` (legătura „Gestionare servicii cu abonare” din `/abonamente`): servicii, cereri, abonați, plăți și reamintiri.
 - Poate acorda și retrage funcții de **moderare** doar enoriașilor (nu preoților și nu sieși).
 - Nu are acces la funcțiile de dezvoltare și nu poate schimba roluri sau titluri.
 - Dacă developerul dezactivează global o funcție, administratorul nu o mai are.
+- Funcțiile „doar explicit” nu sunt implicite: `cateheza_copii.gestionare` o primește doar dacă i-o acordă developerul.

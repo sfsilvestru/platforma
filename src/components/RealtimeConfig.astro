@@ -1,0 +1,12 @@
+---
+interface Props {
+  /** Programul preotului ascultat; fără el nu se deschide conexiunea live. */
+  priest?: string | null;
+}
+
+// Directiva CSP pentru websocket o adaugă pagina în frontmatter (realtimeConnectSrc), înainte de randare.
+const { priest } = Astro.props;
+const realtime = Astro.locals.readOnly ? null : Astro.locals.realtime;
+---
+
+{realtime && priest && <span hidden data-realtime data-url={realtime.url} data-key={realtime.apiKey} data-priest={priest}></span>}

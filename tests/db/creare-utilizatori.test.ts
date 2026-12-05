@@ -18,19 +18,37 @@ beforeEach(async () => {
 });
 
 const sealed = (value: string | null) => (value === null ? [null, null] : [seal(value), lookup(value)]);
+const sealOptional = (value: string | null) => (value === null ? null : seal(value));
 
-const createProfile = (actor: string, name: string, role = 'enorias', email: string | null = null, phone: string | null = null) =>
+const createProfile = (
+  actor: string,
+  name: string,
+  role = 'enorias',
+  email: string | null = null,
+  phone: string | null = null,
+  [lastName, firstName]: [string | null, string | null] = [null, null],
+) =>
   asUser(db, actor, async (tx) =>
     (await tx.query<{ profile_id: string; account_id: string }>(
-      'select * from public.create_profile($1, $2, $3, $4, $5, $6, $7)',
-      [...sealed(name), ...sealed(email), ...sealed(phone), role],
+      'select * from public.create_profile($1, $2, $3, $4, $5, $6, $7, $8, $9)',
+      [...sealed(name), sealOptional(lastName), sealOptional(firstName), ...sealed(email), ...sealed(phone), role],
     )).rows[0],
   );
 
-const enroll = (actor: string, email: string, name: string | null = null, role = 'enorias') =>
+const enroll = (
+  actor: string,
+  email: string,
+  name: string | null = null,
+  role = 'enorias',
+  extra: { lastName?: string; firstName?: string; phone?: string } = {},
+) =>
   asUser(db, actor, async (tx) =>
     (await tx.query<{ profile_id: string; account_id: string }>(
-      'select * from public.create_enrollment($1, $2, $3, $4, $5)', [seal(email), lookup(email), ...sealed(name), role],
+      'select * from public.create_enrollment($1, $2, $3, $4, $5, $6, $7, $8, $9)',
+      [
+        seal(email), lookup(email), ...sealed(name), sealOptional(extra.lastName ?? null), sealOptional(extra.firstName ?? null),
+        ...sealed(extra.phone ?? null), role,
+      ],
     )).rows[0],
   );
 
@@ -46,20 +64,40 @@ const invite = async (actor: string, email: string, hash = HASH, role = 'enorias
   return { ...enrollment, ...(await send(actor, enrollment.profile_id, hash)) };
 };
 
-const list = (actor: string) =>
+interface ListRow { profile_id: string | null; email: string | null; pending: boolean; suspended: boolean; expires_at: Date | null }
+
+/** Lista de administrare, restrânsă la rândurile cu e-mail (utilizatorii din `beforeEach` nu au). */
+const list = async (actor: string) =>
+  (await listAll(actor)).filter((row) => row.email !== null).map(({ profile_id, email, pending, suspended, expires_at }) =>
+    ({ profile_id, email, pending, suspended, expires_at }));
+
+const listAll = (actor: string) =>
   asUser(db, actor, async (tx) =>
-    (await tx.query<{ profile_id: string | null; email: string; pending: boolean; suspended: boolean; expires_at: Date | null }>(
-      'select profile_id, email, pending, suspended, expires_at from public.enrollments_list()',
+    (await tx.query<ListRow & { can_manage: boolean; account_id: string | null }>(
+      'select * from public.managed_users_list()',
     )).rows,
   );
 
 const suspend = (actor: string, profileId: string, value = true) =>
   asUser(db, actor, (tx) => tx.query('select public.set_account_suspended($1, $2)', [profileId, value]));
 
-const accept = (hash: string, name: string, phone: string | null = null) =>
-  asServer(db, async (tx) =>
-    (await tx.query<{ id: string }>('select public.accept_invitation($1, $2, $3, $4, $5) as id', [hash, ...sealed(name), ...sealed(phone)])).rows[0].id,
+const remove = (actor: string, profileId: string) =>
+  asUser(db, actor, async (tx) =>
+    (await tx.query<{ id: string | null }>('select public.delete_managed_account($1) as id', [profileId])).rows[0].id,
   );
+
+const accept = (hash: string, name: string, phone: string | null = null, names: [string, string] = ['Popescu', 'Maria']) =>
+  asServer(db, async (tx) =>
+    (await tx.query<{ id: string }>(
+      'select public.accept_invitation($1, $2, $3, $4, $5, $6, $7) as id',
+      [hash, ...sealed(name), seal(names[0]), seal(names[1]), ...sealed(phone)],
+    )).rows[0].id,
+  );
+
+const logActions = async () =>
+  (await db.query<{ action: string; actor_id: string | null; target_id: string }>(
+    'select action, actor_id, target_id from public.user_admin_log order by id',
+  )).rows;
 
 describe('creare manuală', () => {
   it('developerul creează profiluri cu orice rol, cu ID de cont nou și date criptate', async () => {
@@ -78,13 +116,16 @@ describe('creare manuală', () => {
 
   it('refuză datele personale necriptate sau fără index', async () => {
     await expect(asUser(db, developer, (tx) =>
-      tx.query(`select * from public.create_profile('Ion Clar', $1, null, null, null, null, 'enorias')`, [lookup('Ion Clar')]),
+      tx.query(`select * from public.create_profile('Ion Clar', $1, null, null, null, null, null, null, 'enorias')`, [lookup('Ion Clar')]),
     )).rejects.toThrow(/necriptate/);
     await expect(asUser(db, developer, (tx) =>
-      tx.query(`select * from public.create_profile($1, null, null, null, null, null, 'enorias')`, [seal('Ion')]),
+      tx.query(`select * from public.create_profile($1, null, null, null, null, null, null, null, 'enorias')`, [seal('Ion')]),
     )).rejects.toThrow(/necriptate/);
     await expect(asUser(db, developer, (tx) =>
-      tx.query(`select * from public.create_profile($1, $2, $3, null, null, null, 'enorias')`, [seal('Ion'), lookup('Ion'), seal('ion@example.test')]),
+      tx.query(`select * from public.create_profile($1, $2, null, null, $3, null, null, null, 'enorias')`, [seal('Ion'), lookup('Ion'), seal('ion@example.test')]),
+    )).rejects.toThrow(/necriptate/);
+    await expect(asUser(db, developer, (tx) =>
+      tx.query(`select * from public.create_profile($1, $2, 'Popescu', null, null, null, null, null, 'enorias')`, [seal('Ion'), lookup('Ion')]),
     )).rejects.toThrow(/necriptate/);
   });
 
@@ -100,7 +141,7 @@ describe('creare manuală', () => {
 
   it('fără funcție nu se pot crea profiluri', async () => {
     await expect(createProfile(enorias, 'Cineva Nou')).rejects.toThrow(/Neautorizat/);
-    await expect(asUser(db, null, (tx) => tx.query(`select * from public.create_profile('X', 'y', null, null, null, null, 'enorias')`))).rejects.toThrow();
+    await expect(asUser(db, null, (tx) => tx.query(`select * from public.create_profile('X', 'y', null, null, null, null, null, null, 'enorias')`))).rejects.toThrow();
   });
 
   it('respinge duplicate de nume, e-mail sau telefon (după indexul HMAC)', async () => {
@@ -158,7 +199,7 @@ describe('înrolare', () => {
   it('respinge e-mailuri existente, e-mail lipsă și actori fără drept; doar developerul înrolează preoți', async () => {
     await db.query('update public.profiles set email = $2, email_lookup = $3 where id = $1', [enorias, seal('existent@example.test'), lookup('existent@example.test')]);
     await expect(enroll(developer, 'existent@example.test')).rejects.toThrow();
-    await expect(asUser(db, developer, (tx) => tx.query(`select * from public.create_enrollment(null, null, null, null, 'enorias')`))).rejects.toThrow(/necriptate/);
+    await expect(asUser(db, developer, (tx) => tx.query(`select * from public.create_enrollment(null, null, null, null, null, null, null, null, 'enorias')`))).rejects.toThrow(/necriptate/);
     await expect(enroll(moderator, 'oricine@example.test')).rejects.toThrow(/Neautorizat/);
     await db.query(`insert into public.user_functions (user_id, function_key) values ($1, 'utilizatori.invitare')`, [enorias]);
     await expect(enroll(enorias, 'preot@example.test', null, 'preot')).rejects.toThrow(/Neautorizat/);
@@ -184,19 +225,23 @@ describe('înrolare', () => {
     expect(await myProfile()).toEqual([{ id: enorias }]);
   });
 
-  it('înrolarea neacceptată se poate șterge, iar ID-ul nu se refolosește', async () => {
+  it('înrolarea neacceptată și contul activat se pot șterge, iar ID-ul nu se refolosește', async () => {
     const first = await invite(developer, 'sters@example.test');
-    await asUser(db, developer, (tx) => tx.query('select public.delete_enrollment($1)', [first.profile_id]));
+    expect(await remove(developer, first.profile_id)).toBeNull();
     expect((await db.query('select id from public.invitations where profile_id = $1', [first.profile_id])).rows).toEqual([]);
     const second = await enroll(developer, 'sters@example.test');
     expect(Number(second.account_id)).toBeGreaterThan(Number(first.account_id));
 
     await send(developer, second.profile_id, '5'.repeat(64));
     await accept('5'.repeat(64), 'Activat Deja');
-    await expect(asUser(db, developer, (tx) => tx.query('select public.delete_enrollment($1)', [second.profile_id]))).rejects.toThrow(/activat/);
+    await db.query('with u as (insert into auth.users default values returning id) update public.profiles set auth_user_id = (select id from u) where id = $1', [second.profile_id]);
+    expect(await remove(developer, second.profile_id)).toEqual(expect.any(String));
+    expect((await db.query('select id from public.profiles where id = $1', [second.profile_id])).rows).toEqual([]);
+    expect((await logActions()).filter((row) => row.target_id === second.profile_id).map((row) => row.action))
+      .toEqual(['inrolare', 'invitatie', 'acceptare', 'stergere']);
   });
 
-  it('cine invită gestionează doar înrolările proprii; administratorul pe toate', async () => {
+  it('cine are drept de creare vede toți utilizatorii (fără developeri) și gestionează enoriașii', async () => {
     const priest = await createUser(db, 'Pr. Invitator');
     const admin = await createUser(db, 'Pr. Administrator');
     await db.query(`update public.profiles set role = 'preot' where id = any($1::uuid[])`, [[priest, admin]]);
@@ -205,16 +250,22 @@ describe('înrolare', () => {
     const fromDeveloper = await invite(developer, 'dev@example.test', 'f'.repeat(64));
     const fromPriest = await invite(priest, 'preot@example.test', '1'.repeat(64));
 
-    expect((await list(priest)).map((row) => row.profile_id)).toEqual([fromPriest.profile_id]);
-    expect(await list(admin)).toHaveLength(2);
-    await expect(suspend(priest, fromDeveloper.profile_id)).rejects.toThrow(/Neautorizat/);
-    await expect(send(priest, fromDeveloper.profile_id, '6'.repeat(64))).rejects.toThrow(/Neautorizat/);
-    await expect(suspend(priest, enorias)).rejects.toThrow(/Neautorizat/);
-    await asUser(db, priest, (tx) => tx.query('select public.revoke_invitation($1)', [fromDeveloper.invitation_id]));
-    expect(await asServer(db, async (tx) => (await tx.query('select email from public.invitation_status($1)', ['f'.repeat(64)])).rows)).toHaveLength(1);
+    const visible = await listAll(priest);
+    expect(visible.map((row) => row.profile_id)).toEqual(expect.arrayContaining([fromDeveloper.profile_id, fromPriest.profile_id, enorias, moderator, admin]));
+    expect(visible.map((row) => row.profile_id)).not.toContain(developer);
+    expect(visible.find((row) => row.profile_id === admin)?.can_manage).toBe(false);
+    expect(visible.find((row) => row.profile_id === fromDeveloper.profile_id)?.can_manage).toBe(true);
 
-    await suspend(admin, fromDeveloper.profile_id);
-    await expect(asUser(db, enorias, (tx) => tx.query('select * from public.enrollments_list()'))).rejects.toThrow(/Neautorizat/);
+    await suspend(priest, fromDeveloper.profile_id);
+    await send(developer, fromPriest.profile_id, '6'.repeat(64));
+    await expect(suspend(priest, admin)).rejects.toThrow(/Neautorizat/);
+    await expect(remove(priest, admin)).rejects.toThrow(/Neautorizat/);
+    await expect(remove(priest, developer)).rejects.toThrow(/Neautorizat/);
+    await expect(asUser(db, enorias, (tx) => tx.query('select * from public.managed_users_list()'))).rejects.toThrow(/Neautorizat/);
+    expect(await remove(moderator, enorias)).toEqual(expect.any(String));
+    await db.query(`delete from public.user_functions where user_id = $1`, [moderator]);
+    await expect(listAll(moderator)).rejects.toThrow(/Neautorizat/);
+    await expect(remove(moderator, fromPriest.profile_id)).rejects.toThrow(/Neautorizat/);
   });
 
   it('invitațiile vechi (fără profil rezervat) apar în listă și se pot accepta sau anula', async () => {
@@ -231,6 +282,24 @@ describe('înrolare', () => {
 });
 
 describe('invitații', () => {
+  it('invitația precompletează numele și telefonul; acceptarea cere numele de familie și prenumele', async () => {
+    const { profile_id } = await enroll(developer, 'precompletat@example.test', 'Ana P.', 'enorias', {
+      lastName: 'Popescu', firstName: 'Ana', phone: '+40700000011',
+    });
+    await send(developer, profile_id);
+    const [status] = await asServer(db, async (tx) =>
+      (await tx.query('select display_name, last_name, first_name, phone from public.invitation_status($1)', [HASH])).rows);
+    expect(status).toEqual({ display_name: seal('Ana P.'), last_name: seal('Popescu'), first_name: seal('Ana'), phone: seal('+40700000011') });
+
+    await expect(asServer(db, (tx) =>
+      tx.query('select public.accept_invitation($1, $2, $3, null, $4, null, null)', [HASH, ...sealed('Ana P.'), seal('Ana')]),
+    )).rejects.toThrow(/necriptate/);
+    await accept(HASH, 'Ana Pop', '+40700000011', ['Popescu-Ionescu', 'Ana Maria']);
+    const { rows } = await db.query<{ invitation_accepted_at: Date | null }>('select display_name, last_name, first_name, invitation_accepted_at from public.profiles where id = $1', [profile_id]);
+    expect(rows[0]).toMatchObject({ display_name: seal('Ana Pop'), last_name: seal('Popescu-Ionescu'), first_name: seal('Ana Maria') });
+    expect(rows[0].invitation_accepted_at).toBeInstanceOf(Date);
+  });
+
   it('invitațiile expirate sau revocate nu mai pot fi acceptate', async () => {
     const { invitation_id } = await invite(developer, 'expira@example.test');
     await db.query(`update public.invitations set expires_at = now() - interval '1 minute' where id = $1`, [invitation_id]);
@@ -264,9 +333,97 @@ describe('invitații', () => {
     for (const actor of [null, enorias, developer]) {
       await expect(asUser(db, actor, (tx) => tx.query('select * from public.invitation_status($1)', [HASH]))).rejects.toThrow();
       await expect(asUser(db, actor, (tx) =>
-        tx.query('select public.accept_invitation($1, $2, $3, null, null)', [HASH, seal('Hacker'), lookup('Hacker')]),
+        tx.query('select public.accept_invitation($1, $2, $3, $4, $5, null, null)', [HASH, seal('Hacker'), lookup('Hacker'), seal('H'), seal('H')]),
       )).rejects.toThrow();
     }
+  });
+});
+
+describe('invitația pentru conturile create cu parolă', () => {
+  const linkAuth = (profileId: string) =>
+    db.query('with u as (insert into auth.users default values returning id) update public.profiles set auth_user_id = (select id from u) where id = $1', [profileId]);
+  const target = (actor: string, profileId: string) =>
+    asUser(db, actor, async (tx) => (await tx.query('select * from public.account_notice_target($1)', [profileId])).rows);
+
+  it('se trimite doar pentru conturi active cu e-mail și acces propriu și se consemnează', async () => {
+    const created = await createProfile(developer, 'Cu Parola', 'enorias', 'cu-parola@example.test');
+    await expect(target(developer, created.profile_id)).rejects.toThrow(/invalidă/);
+    await linkAuth(created.profile_id);
+    expect(await target(developer, created.profile_id)).toEqual([
+      { email: seal('cu-parola@example.test'), display_name: seal('Cu Parola'), account_id: created.account_id },
+    ]);
+    await asUser(db, developer, (tx) => tx.query('select public.record_account_notice($1)', [created.profile_id]));
+    expect((await listAll(developer)).find((row) => row.profile_id === created.profile_id)).toMatchObject({ pending: false });
+    expect((await db.query<{ account_notice_sent_at: Date | null }>('select account_notice_sent_at from public.profiles where id = $1', [created.profile_id])).rows[0].account_notice_sent_at)
+      .toBeInstanceOf(Date);
+
+    const withoutEmail = await createProfile(developer, 'Fara Email');
+    await linkAuth(withoutEmail.profile_id);
+    await expect(target(developer, withoutEmail.profile_id)).rejects.toThrow(/invalidă/);
+    const pending = await enroll(developer, 'in-asteptare@example.test');
+    await expect(target(developer, pending.profile_id)).rejects.toThrow(/invalidă/);
+    // Moderatorul are doar crearea manuală, nu și invitarea.
+    await expect(target(moderator, created.profile_id)).rejects.toThrow(/Neautorizat/);
+    expect((await logActions()).map((row) => row.action)).toEqual(['creare', 'anunt', 'creare', 'inrolare']);
+  });
+});
+
+describe('jurnalul administrării utilizatorilor', () => {
+  it('consemnează cine a creat, suspendat și șters; este vizibil developerului și administratorilor', async () => {
+    const created = await createProfile(moderator, 'Jurnal Test');
+    await suspend(moderator, created.profile_id);
+    await suspend(moderator, created.profile_id, false);
+    await remove(moderator, created.profile_id);
+
+    const entries = await asUser(db, developer, async (tx) => (await tx.query<{
+      action: string; actor_account_id: string; target_account_id: string; target_display_name: string | null;
+    }>('select action, actor_account_id, target_account_id, target_display_name from public.user_admin_log_list(10)')).rows);
+    const [{ account_id: moderatorAccount }] = (await db.query<{ account_id: string }>('select account_id from public.profiles where id = $1', [moderator])).rows;
+    expect(entries.map((row) => row.action)).toEqual(['stergere', 'reactivare', 'suspendare', 'creare']);
+    expect(entries.every((row) => row.actor_account_id === moderatorAccount && row.target_account_id === created.account_id)).toBe(true);
+    expect(entries[0].target_display_name).toBeNull();
+
+    await expect(asUser(db, moderator, (tx) => tx.query('select * from public.user_admin_log_list(10)'))).rejects.toThrow(/Neautorizat/);
+    await expect(asUser(db, enorias, (tx) => tx.query('select * from public.user_admin_log'))).rejects.toThrow();
+  });
+
+  it('profilul eliminat după eșecul creării contului tehnic nu rămâne în jurnal', async () => {
+    const created = await createProfile(developer, 'Esuat');
+    await asServer(db, (tx) => tx.query('select public.discard_unlinked_profile($1)', [created.profile_id]));
+    expect(await logActions()).toEqual([]);
+  });
+});
+
+describe('datele personale din profil', () => {
+  const params = (name: string, last: string, first: string, email: string | null = null, phone: string | null = null) =>
+    [...sealed(name), seal(last), seal(first), ...sealed(email), ...sealed(phone)];
+  const updateOwn = (actor: string, values: unknown[]) =>
+    asUser(db, actor, (tx) => tx.query('select public.update_my_personal_data($1, $2, $3, $4, $5, $6, $7, $8)', values));
+  const updateIdentity = (profileId: string, values: unknown[]) =>
+    asServer(db, (tx) => tx.query('select public.update_profile_identity($1, $2, $3, $4, $5, $6, $7, $8, $9)', [profileId, ...values]));
+
+  it('titularul își modifică numele, dar identificatorii doar prin server', async () => {
+    await updateOwn(enorias, params('enoriaș test', 'Ionescu', 'Ion'));
+    const { rows } = await db.query('select display_name, last_name, first_name from public.profiles where id = $1', [enorias]);
+    expect(rows[0]).toEqual({ display_name: seal('enoriaș test'), last_name: seal('Ionescu'), first_name: seal('Ion') });
+
+    await expect(updateOwn(enorias, params('Alt Nume', 'Ionescu', 'Ion'))).rejects.toThrow(/parola/);
+    await expect(updateOwn(enorias, params('Enoriaș Test', 'Ionescu', 'Ion', 'nou@example.test'))).rejects.toThrow(/parola/);
+    await expect(updateOwn(enorias, ['x', null, 'y', 'z', null, null, null, null])).rejects.toThrow();
+    await expect(asUser(db, enorias, (tx) =>
+      tx.query('select public.update_profile_identity($1, $2, $3, $4, $5, null, null, null, null)', [enorias, ...sealed('Alt Nume'), seal('A'), seal('B')]),
+    )).rejects.toThrow();
+
+    await updateIdentity(enorias, params('Alt Nume', 'Ionescu', 'Ion', 'nou@example.test', '+40700000021'));
+    const { rows: updated } = await db.query('select display_name_lookup, email_lookup, phone from public.profiles where id = $1', [enorias]);
+    expect(updated[0]).toEqual({ display_name_lookup: lookup('Alt Nume'), email_lookup: lookup('nou@example.test'), phone: seal('+40700000021') });
+  });
+
+  it('server: refuză duplicatele și schimbarea numelui developerului principal', async () => {
+    await expect(updateIdentity(enorias, params('Moderator Test', 'A', 'B'))).rejects.toThrow();
+    await db.query('update public.profiles set is_env_developer = true where id = $1', [developer]);
+    await expect(updateIdentity(developer, params('Alt Developer', 'A', 'B'))).rejects.toThrow(/developerului/);
+    await updateIdentity(developer, params('Dezvoltator', 'Dev', 'Principal', 'dev@example.test'));
   });
 });
 

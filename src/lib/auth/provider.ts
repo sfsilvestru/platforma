@@ -25,6 +25,8 @@ export interface AuthProvider {
   ensureAccount(profileId: string, password: string, authUserId: string | null): Promise<void>;
   /** Revalidează parola curentă și schimbă parola contului autentificat prin sesiunea utilizatorului. */
   changePassword(currentPassword: string, newPassword: string): Promise<PasswordChangeResult>;
+  /** Revalidează parola contului autentificat prin sesiune (confirmarea operațiilor sensibile). */
+  verifyPassword(password: string): Promise<SignInResult>;
   /** Șterge contul tehnic al unui profil deja șters (dreptul la ștergere); nu are efect dacă nu mai există. */
   deleteAccount(authUserId: string): Promise<void>;
   signOut(): Promise<void>;

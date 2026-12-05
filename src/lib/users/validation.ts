@@ -41,6 +41,22 @@ export function parseRequiredEmail(raw: unknown): Validation<string> {
   return result.value ? { ok: true, value: result.value } : { ok: false, error: 'Adresa de e-mail este obligatorie.' };
 }
 
+/** Numele de familie sau prenumele: 1–80 de caractere, cu cel puțin o literă; gol înseamnă necompletat. */
+export function parsePersonName(raw: unknown, label: 'Numele de familie' | 'Prenumele'): Validation<string | null> {
+  const value = typeof raw === 'string' ? raw.trim().replace(/\s+/g, ' ') : '';
+  if (!value) return { ok: true, value: null };
+  if (value.length > 80 || !/\p{L}/u.test(value) || value.includes('@')) {
+    return { ok: false, error: `${label} trebuie să aibă cel mult 80 de caractere și să conțină litere.` };
+  }
+  return { ok: true, value };
+}
+
+export function parseRequiredPersonName(raw: unknown, label: 'Numele de familie' | 'Prenumele'): Validation<string> {
+  const result = parsePersonName(raw, label);
+  if (!result.ok) return result;
+  return result.value ? { ok: true, value: result.value } : { ok: false, error: `${label} este obligatoriu.` };
+}
+
 export function parseOptionalPhone(raw: unknown): Validation<string | null> {
   const value = typeof raw === 'string' ? raw.trim() : '';
   if (!value) return { ok: true, value: null };
@@ -74,6 +90,8 @@ export function parseQuota(raw: unknown, min: number, max: number): Validation<n
 
 export interface NewUserInput {
   displayName: string;
+  lastName: string | null;
+  firstName: string | null;
   email: string | null;
   phone: string | null;
   role: UserRole;
@@ -83,6 +101,10 @@ export interface NewUserInput {
 export function parseNewUser(body: Record<string, unknown>): Validation<NewUserInput> {
   const displayName = parseDisplayName(body.displayName);
   if (!displayName.ok) return displayName;
+  const lastName = parsePersonName(body.lastName, 'Numele de familie');
+  if (!lastName.ok) return lastName;
+  const firstName = parsePersonName(body.firstName, 'Prenumele');
+  if (!firstName.ok) return firstName;
   const email = parseOptionalEmail(body.email);
   if (!email.ok) return email;
   const phone = parseOptionalPhone(body.phone);
@@ -93,6 +115,14 @@ export function parseNewUser(body: Record<string, unknown>): Validation<NewUserI
   if (problem) return { ok: false, error: problem };
   return {
     ok: true,
-    value: { displayName: displayName.value, email: email.value, phone: phone.value, role: role.value, password: body.password as string },
+    value: {
+      displayName: displayName.value,
+      lastName: lastName.value,
+      firstName: firstName.value,
+      email: email.value,
+      phone: phone.value,
+      role: role.value,
+      password: body.password as string,
+    },
   };
 }

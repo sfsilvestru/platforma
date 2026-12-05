@@ -1,0 +1,233 @@
+---
+import AppLayout from '../layouts/AppLayout.astro';
+import ChurchLogo from '../components/ChurchLogo.astro';
+import PushNotifications from '../components/PushNotifications.astro';
+import { Download } from '@lucide/astro';
+---
+
+<AppLayout title="Bun venit">
+  <article class="card intro">
+    <ChurchLogo size="md" />
+    <h1 class="serif">Parohia Sfântul Silvestru</h1>
+    <p class="lead">
+      Aceasta este platforma web a Parohiei Sfântul Silvestru, un proiect menit să faciliteze organizarea și
+      comunicarea în comunitatea noastră. Nu este un proiect finalizat, ci unul care sperăm să crească în timp.
+      Orice sugestii de îmbunătățire sau noi funcționalități sunt binevenite.
+    </p>
+
+    <section class="install" aria-labelledby="titlu-instalare" data-install-section>
+      <h2 id="titlu-instalare" class="sr-only">Instalare ca aplicație</h2>
+      <p>
+        Pentru instalarea ca aplicație pe dispozitivul dumneavoastră, mai ales în scopul accesului la notificări live,
+        cât și pentru operare mai facilă, dați click pe următorul buton, urmând cu atenție instrucțiunile:
+      </p>
+      <button type="button" class="btn btn-primary" data-install>
+        <Download size={18} aria-hidden="true" />
+        Instalează aplicația
+      </button>
+      <p class="status" role="status" data-install-status></p>
+
+      <div class="steps" data-steps="ios" hidden>
+        <h3>iPhone sau iPad</h3>
+        <ol>
+          <li>Deschideți această pagină în <strong>Safari</strong> (pe iOS 16.4 sau mai nou merge și din Chrome).</li>
+          <li>Atingeți butonul <strong>Partajare</strong> (pătratul cu săgeată în sus) din bara browserului.</li>
+          <li>Derulați și alegeți <strong>„Adăugați pe ecranul principal”</strong> („Add to Home Screen”).</li>
+          <li>Verificați numele <strong>„Sf. Silvestru”</strong> și atingeți <strong>„Adăugați”</strong>.</li>
+          <li>Deschideți aplicația de pe ecranul principal și autentificați-vă din nou, o singură dată.</li>
+        </ol>
+      </div>
+
+      <div class="steps" data-steps="android" hidden>
+        <h3>Android</h3>
+        <ol>
+          <li>Deschideți meniul browserului (cele trei puncte <strong>⋮</strong>, de obicei sus în dreapta).</li>
+          <li>Alegeți <strong>„Instalați aplicația”</strong> sau <strong>„Adăugați pe ecranul de pornire”</strong>.</li>
+          <li>Confirmați cu <strong>„Instalați”</strong>.</li>
+          <li>Deschideți aplicația <strong>„Sf. Silvestru”</strong> de pe ecranul de pornire și activați notificările de acolo.</li>
+        </ol>
+        <p class="muted">Dacă aplicația este deja instalată, o găsiți pe ecranul de pornire.</p>
+      </div>
+
+      <div class="steps" data-steps="android-alt" hidden>
+        <h3>Android în Firefox sau alt browser</h3>
+        <p>
+          Acest browser nu poate instala aplicația printr-un buton, iar notificările lui apar ca notificări ale
+          browserului și deschid browserul. Pentru o aplicație propriu-zisă, cu notificări care o deschid, folosiți
+          <strong>Chrome</strong>:
+        </p>
+        <a class="btn btn-primary" href="https://www.google.com/chrome/" data-open-chrome>Deschide în Chrome</a>
+        <p class="muted">
+          Dacă rămâneți în acest browser: meniul <strong>⋮</strong> → <strong>„Instalați”</strong> sau
+          <strong>„Adăugați pe ecranul de pornire”</strong>.
+        </p>
+      </div>
+
+      <div class="steps" data-steps="desktop" hidden>
+        <h3>Calculator</h3>
+        <ol>
+          <li>
+            În <strong>Chrome</strong> sau <strong>Edge</strong>, apăsați pictograma de instalare din bara de adrese
+            ori meniul <strong>⋮</strong> → <strong>„Instalați Sf. Silvestru”</strong>.
+          </li>
+          <li>În <strong>Safari</strong> pe Mac, alegeți meniul <strong>Fișier</strong> → <strong>„Adăugați în Dock”</strong>.</li>
+          <li>Alte browsere (de exemplu Firefox) nu permit instalarea; puteți folosi platforma în continuare din browser.</li>
+        </ol>
+      </div>
+    </section>
+
+    <PushNotifications variant="aplicatie" />
+  </article>
+</AppLayout>
+
+<style>
+  .intro {
+    width: min(100%, 44rem);
+    margin: 0 auto;
+    padding: clamp(1.25rem, 4vw, 2.5rem);
+    display: grid;
+    justify-items: center;
+    gap: 1rem;
+    text-align: center;
+    border-top: 3px solid var(--liturgic);
+  }
+
+  h1 {
+    margin: 0;
+    font-size: clamp(1.5rem, 5vw, 2.1rem);
+  }
+
+  .lead {
+    margin: 0;
+    font-size: 1.05rem;
+    line-height: 1.65;
+  }
+
+  .install {
+    width: 100%;
+    display: grid;
+    justify-items: center;
+    gap: 0.9rem;
+    padding-top: 1.25rem;
+    border-top: 1px solid var(--border);
+  }
+
+  .install > p {
+    margin: 0;
+    line-height: 1.6;
+  }
+
+  .install[hidden] {
+    display: none;
+  }
+
+  /* În aplicația instalată nu mai are rost butonul de instalare. */
+  @media (display-mode: standalone) {
+    .install {
+      display: none;
+    }
+  }
+
+  .status {
+    min-height: 1.5em;
+    color: var(--text-muted);
+  }
+
+  .status:empty {
+    display: none;
+  }
+
+  .steps {
+    width: 100%;
+    padding: 1rem 1.25rem;
+    border: 1px solid var(--border);
+    border-radius: 0.75rem;
+    background: var(--surface-2);
+    text-align: left;
+  }
+
+  .steps h3 {
+    margin: 0 0 0.5rem;
+    font-size: 1rem;
+  }
+
+  .steps ol {
+    margin: 0;
+    padding-left: 1.25rem;
+    display: grid;
+    gap: 0.4rem;
+  }
+
+  .steps > p {
+    margin: 0 0 0.75rem;
+    line-height: 1.6;
+  }
+
+  .steps > p.muted {
+    margin: 0.75rem 0 0;
+  }
+</style>
+
+<script>
+  import { isIos, isStandalone } from '../lib/client/push';
+
+  interface InstallPromptEvent extends Event {
+    prompt(): Promise<void>;
+    userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+  }
+
+  // Evenimentul poate sosi înaintea acestui script; îl reține scriptul din BaseLayout.
+  const installWindow = window as Window & { sfInstallPrompt?: InstallPromptEvent | null };
+  const section = document.querySelector<HTMLElement>('[data-install-section]');
+  const button = document.querySelector<HTMLButtonElement>('[data-install]');
+  const status = document.querySelector<HTMLElement>('[data-install-status]');
+
+  const isAndroid = /Android/.test(navigator.userAgent);
+  const canPrompt = 'onbeforeinstallprompt' in window;
+  const platform = isIos() ? 'ios' : isAndroid ? (canPrompt ? 'android' : 'android-alt') : 'desktop';
+
+  if (isStandalone() && section) section.hidden = true;
+
+  const chrome = document.querySelector<HTMLAnchorElement>('[data-open-chrome]');
+  if (chrome && platform === 'android-alt') {
+    const fallback = encodeURIComponent('https://play.google.com/store/apps/details?id=com.android.chrome');
+    chrome.href = `intent://${location.host}/bun-venit#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=${fallback};end`;
+  }
+
+  function say(text: string) {
+    if (status) status.textContent = text;
+  }
+
+  function showSteps() {
+    for (const block of document.querySelectorAll<HTMLElement>('[data-steps]')) {
+      block.hidden = block.dataset.steps !== platform;
+    }
+  }
+
+  window.addEventListener('beforeinstallprompt', (event) => {
+    event.preventDefault();
+    installWindow.sfInstallPrompt = event as InstallPromptEvent;
+  });
+
+  window.addEventListener('appinstalled', () => {
+    installWindow.sfInstallPrompt = null;
+    if (button) button.disabled = true;
+    say('Aplicația a fost instalată. Deschideți „Sf. Silvestru” de pe ecranul principal și activați notificările de acolo.');
+  });
+
+  button?.addEventListener('click', async () => {
+    const prompt = installWindow.sfInstallPrompt ?? null;
+    if (!prompt) {
+      showSteps();
+      say(platform === 'android-alt' ? '' : 'Urmați pașii de mai jos.');
+      return;
+    }
+    installWindow.sfInstallPrompt = null;
+    await prompt.prompt();
+    const { outcome } = await prompt.userChoice;
+    if (outcome === 'dismissed') {
+      showSteps();
+      say('Instalarea a fost anulată. O puteți relua oricând urmând pașii de mai jos.');
+    }
+  });
+</script>

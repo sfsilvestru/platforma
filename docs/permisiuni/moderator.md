@@ -15,11 +15,17 @@ Toate funcțiile de [enoriaș](enorias.md), plus funcțiile acordate individual 
 | `spovedanie.gestionare` | Gestionare intervale de spovedanie | developer, administrator | activ |
 | `cateheza.gestionare` | Gestionare conținut cateheze | developer, administrator | planificat |
 | `pomelnic.gestionare` | Vizualizare și procesare pomelnice | developer, administrator | planificat |
-| `utilizatori.creare_manuala` | Creare manuală de conturi (doar enoriași) | developer, administrator | activ |
+| `utilizatori.creare_manuala` | Creare manuală de conturi (doar enoriași); lista utilizatorilor, suspendarea și ștergerea enoriașilor | developer, administrator | activ |
 | `familie.administrare` | Administrare familie (membri existenți și conturi noi) | developer, preot cu `familie.acordare` | activ |
 | `abonamente.gestionare` | Gestionare servicii cu abonare, abonați și plăți | developer, administrator | activ |
 
 Funcțiile de administrare (`utilizatori.invitare`, `privilegii.delegare_moderare`, `grupuri.aprobare`, `utilizatori.stergere`, `corespondenta.anunturi`) pot fi acordate unui enoriaș doar de developer.
+
+Gestionarea catehezei pentru copii se acordă tot doar de developer (și nu este implicită pentru administratori):
+
+| Cheie | Funcție | Acordată de | Stare |
+| --- | --- | --- | --- |
+| `cateheza_copii.gestionare` | Gestionare cateheză copii: programe, întâlniri, înscrieri (`/cateheza-copii/gestionare`) | developer | activ |
 
 ## Note
 

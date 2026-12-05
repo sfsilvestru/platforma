@@ -224,18 +224,66 @@ describe('recepție, redirecționare și anunțuri', () => {
     const personal = await createMailbox(developer, 'preot', 'pr.test', priest);
     await expect(as(secondPriest, 'select public.mail_set_forwarding($1, true, $2, $3)', [personal, seal('x@gmail.test'), lookup('x@gmail.test')])).rejects.toThrow(/Neautorizat/);
     await as(priest, 'select public.mail_set_forwarding($1, true, $2, $3)', [personal, seal('pr@gmail.test'), lookup('pr@gmail.test')]);
-    const unverified = await server<{ forward_address: string | null }>('select forward_address from public.mail_inbound_route($1, null)', [lookup('pr.test')]);
-    expect(unverified[0].forward_address).toBeNull();
+    const unverified = await server<{ forward_addresses: string[] }>('select forward_addresses from public.mail_inbound_route($1, null)', [lookup('pr.test')]);
+    expect(unverified[0].forward_addresses).toEqual([]);
     expect(await server('select * from public.mail_relay_sender($1)', [lookup('pr@gmail.test')])).toEqual([]);
 
     await as(developer, 'select public.mail_admin_update_mailbox($1, null, true)', [personal]);
-    const verified = await server<{ forward_address: string | null }>('select forward_address from public.mail_inbound_route($1, null)', [lookup('pr.test')]);
-    expect(verified[0].forward_address).toBe(seal('pr@gmail.test'));
-    const relay = await server<{ mailbox_id: string; owner_profile_id: string }>('select mailbox_id, owner_profile_id from public.mail_relay_sender($1)', [lookup('pr@gmail.test')]);
-    expect(relay).toEqual([{ mailbox_id: personal, owner_profile_id: priest }]);
+    const verified = await server<{ forward_addresses: string[] }>('select forward_addresses from public.mail_inbound_route($1, null)', [lookup('pr.test')]);
+    expect(verified[0].forward_addresses).toEqual([seal('pr@gmail.test')]);
+    const relay = await server<{ mailbox_id: string; kind: string; owner_profile_id: string }>('select mailbox_id, kind::text, owner_profile_id from public.mail_relay_sender($1)', [lookup('pr@gmail.test')]);
+    expect(relay).toEqual([{ mailbox_id: personal, kind: 'preot', owner_profile_id: priest }]);
 
     await as(priest, 'select public.mail_set_forwarding($1, true, $2, $3)', [personal, seal('alt@gmail.test'), lookup('alt@gmail.test')]);
     expect(await server('select * from public.mail_relay_sender($1)', [lookup('alt@gmail.test')])).toEqual([]);
+  });
+
+  it('căsuța comună are mai multe adrese de redirecționare, distincte de ale preoților; din ele se trimite în numele ei', async () => {
+    const parish = await createMailbox(developer, 'parohie', 'parohia', null, 'Parohia Test');
+    const personal = await createMailbox(developer, 'preot', 'pr.test', priest);
+    await as(developer, 'select public.mail_admin_set_member($1, $2, true)', [parish, await accountId(secondPriest)]);
+    await as(priest, 'select public.mail_set_forwarding($1, true, $2, $3)', [personal, seal('pr@gmail.test'), lookup('pr@gmail.test')]);
+    await db.query('update public.profiles set email = $1, email_lookup = $2 where id = $3', [seal('doi@example.test'), lookup('doi@example.test'), secondPriest]);
+    const add = (actor: string, address: string) =>
+      as<{ id: string }>(actor, 'select public.mail_add_forward($1, $2, $3) as id', [parish, seal(address), lookup(address)]);
+
+    await expect(add(parishioner, 'x@example.test')).rejects.toThrow(/Neautorizat/);
+    await expect(add(developer, 'pr@gmail.test')).rejects.toThrow(/folosită/);
+    await expect(add(developer, 'doi@example.test')).rejects.toThrow(/folosită/);
+    await add(developer, 'secretariat@example.test');
+    await add(secondPriest, 'birou@example.test');
+    await expect(add(secondPriest, 'birou@example.test')).rejects.toThrow(/folosită/);
+    await expect(as(priest, 'select public.mail_set_forwarding($1, true, $2, $3)', [personal, seal('birou@example.test'), lookup('birou@example.test')])).rejects.toThrow(/căsuța parohiei/);
+
+    const listed = await as<{ forward_id: string; address: string; verified: boolean }>(secondPriest, 'select forward_id, address, verified from public.mail_forwards_list($1)', [parish]);
+    expect(listed.map((row) => [row.address, row.verified])).toEqual([[seal('secretariat@example.test'), true], [seal('birou@example.test'), false]]);
+    await expect(as(priest, 'select * from public.mail_forwards_list($1)', [parish])).rejects.toThrow(/Neautorizat/);
+
+    const route = await server<{ forward_addresses: string[] }>('select forward_addresses from public.mail_inbound_route($1, null)', [lookup('parohia')]);
+    expect(route[0].forward_addresses).toEqual([seal('secretariat@example.test')]);
+    expect(await server('select * from public.mail_relay_sender($1)', [lookup('birou@example.test')])).toEqual([]);
+    await as(developer, 'select public.mail_admin_mark_verified($1)', [[lookup('birou@example.test')]]);
+    const relay = await server<{ mailbox_id: string; kind: string; owner_profile_id: string | null; mailbox_name: string }>(
+      'select mailbox_id, kind::text, owner_profile_id, mailbox_name from public.mail_relay_sender($1)', [lookup('birou@example.test')],
+    );
+    expect(relay).toEqual([{ mailbox_id: parish, kind: 'parohie', owner_profile_id: null, mailbox_name: 'Parohia Test' }]);
+
+    const sendAs = (mailbox: string) => {
+      const id = randomUUID();
+      return server<{ delivery: string }>(
+        `select delivery::text from public.mail_record_send_as(null, $1, $2, $3, 10, false, $4, $5, null, $6, $7, null, null, true, $8, null, null)`,
+        [mailbox, id, `mail/${id}`, seal('Răspuns'), seal('Parohia Test'), seal('cineva@example.test'), lookup('cineva@example.test'), `<${id}@example.test>`],
+      );
+    };
+    expect(await sendAs(parish)).toEqual([{ delivery: 'in_asteptare' }]);
+    await expect(sendAs(personal)).rejects.toThrow(/Neautorizat/);
+    await expect(as(parishioner, 'select * from public.mail_record_send_as(null, $1, $2, $3, 10, false, $4, $5, null, null, null, null, null, false, null, null, null)', [
+      parish, randomUUID(), 'mail/x', seal('x'), seal('x'),
+    ])).rejects.toThrow(/permission denied/);
+
+    const [{ forward_id: removed }] = listed.slice(-1);
+    await as(secondPriest, 'select public.mail_remove_forward($1)', [removed]);
+    expect(await as(developer, 'select * from public.mail_admin_forwards()')).toHaveLength(1);
   });
 
   it('anunțul cere `corespondenta.anunturi`, ajunge în căsuța fiecăruia și pune în coadă trimiterile externe', async () => {

@@ -6,9 +6,11 @@ interface Props {
   group: OwnedGroup;
   members: GroupMember[];
   readOnly: boolean;
+  /** Administratorul primește notificările push ale membrilor (inclusiv chemarea la spovedanie). */
+  forwardNotifications: boolean;
 }
 
-const { group, members, readOnly } = Astro.props;
+const { group, members, readOnly, forwardNotifications } = Astro.props;
 const isFamily = group.kind === 'familie';
 const canManage = group.is_active && !readOnly;
 const remaining = Math.max(0, group.quota_approved - Number(group.created_members));
@@ -36,6 +38,15 @@ function memberState(member: GroupMember): string {
     {quotaPending && ` · cerere în așteptare pentru ${group.quota_requested}`}.
   </p>
   <p class="alert dev-feedback" role="status" aria-live="polite" hidden data-feedback></p>
+
+  {group.is_active && (
+    <label class="check forward-check">
+      <input type="checkbox" checked={forwardNotifications} disabled={readOnly} data-forward-notifications={group.group_id} />
+      <span>
+        Primesc și notificările membrilor (de exemplu chemarea la spovedanie), pe dispozitivele mele cu notificări activate.
+      </span>
+    </label>
+  )}
 
   <div class="dev-table-wrap">
     <table class="dev-table">
@@ -139,4 +150,26 @@ function memberState(member: GroupMember): string {
   .hint { font-size: 0.8rem; }
   .member-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; }
   .small-btn { min-height: 2.25rem; padding: 0.3rem 0.75rem; font-weight: 500; }
+  .forward-check { padding: 0.6rem 0.75rem; border: 1px solid var(--border); border-radius: 0.5rem; background: var(--surface-2); }
 </style>
+
+<script>
+  import { postJson } from '../../lib/client/post-json';
+
+  for (const box of document.querySelectorAll<HTMLInputElement>('[data-forward-notifications]')) {
+    box.addEventListener('change', async () => {
+      box.disabled = true;
+      const feedback = box.closest('[data-group]')?.querySelector<HTMLElement>('[data-feedback]');
+      const result = await postJson('/api/grupuri', { action: 'notificari', groupId: box.dataset.forwardNotifications, enabled: box.checked });
+      if (!result.ok) box.checked = !box.checked;
+      if (feedback) {
+        feedback.textContent = result.ok
+          ? (box.checked ? 'Veți primi și notificările membrilor.' : 'Nu mai primiți notificările membrilor.')
+          : result.error;
+        feedback.classList.toggle('alert-error', !result.ok);
+        feedback.hidden = false;
+      }
+      box.disabled = false;
+    });
+  }
+</script>

@@ -48,7 +48,7 @@ const priests = (optionsResult.data ?? []) as { priest_key: string; display_name
 const assignment = ((assignmentResult.data ?? []) as {
   assigned_priest_key: string | null;
   assigned_priest_name: string | null;
-  minimum_booking_interval_days: number;
+  minimum_booking_interval_days: number | null;
   upcoming_other_bookings: number;
 }[])[0];
 const sessions = (sessionsResult.data ?? []) as Session[];
@@ -108,7 +108,7 @@ const notice = NOTICES[Astro.url.searchParams.get('stare') ?? ''];
           <h2 id="titlu-duhovnic">Duhovnic</h2>
           <p class="muted">
             {assignment?.assigned_priest_name
-              ? `Duhovnicul membrului: ${assignment.assigned_priest_name}. Interval minim între programări: ${assignment.minimum_booking_interval_days} zile.`
+              ? `Duhovnicul membrului: ${assignment.assigned_priest_name}. ${assignment.minimum_booking_interval_days === null ? 'Fără interval minim între programări.' : `Interval minim între programări: ${assignment.minimum_booking_interval_days} zile.`}`
               : 'Membrul nu are încă un duhovnic ales.'}
           </p>
           {assignment && assignment.upcoming_other_bookings > 0 && (

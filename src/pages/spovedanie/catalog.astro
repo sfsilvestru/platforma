@@ -1,0 +1,232 @@
+---
+import AppLayout from '../../layouts/AppLayout.astro';
+import SectionHeading from '../../components/SectionHeading.astro';
+import { revealRows } from '../../lib/personal-data/cipher';
+
+interface PriestOption {
+  priest_key: string;
+  display_name: string;
+  can_manage: boolean;
+}
+
+interface CatalogRow {
+  profile_id: string;
+  display_name: string | null;
+  last_name: string | null;
+  first_name: string | null;
+  account_id: number;
+  assigned: boolean;
+  present_count: number;
+  absent_count: number;
+  unmarked_count: number;
+  last_present: string | null;
+  entries: { la: string; stare: 'prezent' | 'absent' | null }[];
+}
+
+const SORTS = {
+  nume: 'Nume',
+  putine: 'Cele mai puține spovedanii',
+  multe: 'Cele mai multe spovedanii',
+  ultima: 'Ultima spovedanie (cea mai veche întâi)',
+} as const;
+type Sort = keyof typeof SORTS;
+
+function localDate(): string {
+  const parts = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Bucharest', year: 'numeric', month: '2-digit', day: '2-digit' })
+    .formatToParts(new Date());
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+function plusDays(value: string, days: number): string {
+  const date = new Date(`${value}T12:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+function validDate(value: string | null): value is string {
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T12:00:00Z`);
+  return !Number.isNaN(parsed.valueOf()) && parsed.toISOString().slice(0, 10) === value;
+}
+
+const dateFormat = new Intl.DateTimeFormat('ro-RO', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' });
+const formatDay = (value: string) => dateFormat.format(new Date(`${value.slice(0, 10)}T12:00:00Z`));
+
+const { supabase, personalData } = Astro.locals;
+const params = Astro.url.searchParams;
+const optionsResult = await supabase.rpc('confession_priest_options');
+const priests = ((optionsResult.data ?? []) as PriestOption[]).filter((priest) => priest.can_manage);
+const selected = priests.find((priest) => priest.priest_key === params.get('preot')) ?? priests[0];
+if (!selected) return Astro.redirect('/spovedanie', 303);
+
+const today = localDate();
+const until = validDate(params.get('pana')) ? params.get('pana')! : today;
+const requestedFrom = params.get('de_la');
+const from = validDate(requestedFrom) && requestedFrom <= until ? requestedFrom : plusDays(until, -365);
+const sort: Sort = (params.get('ordine') ?? '') in SORTS ? params.get('ordine') as Sort : 'nume';
+
+const catalogResult = await supabase.rpc('confession_catalog', { p_priest_key: selected.priest_key, p_from: from, p_until: until });
+let rows = (catalogResult.data ?? []) as CatalogRow[];
+rows = await revealRows(personalData, rows, 'display_name', 'display_name');
+rows = await revealRows(personalData, rows, 'last_name', 'last_name');
+rows = await revealRows(personalData, rows, 'first_name', 'first_name');
+const people = rows.map((row) => {
+  const fullName = [row.last_name, row.first_name].filter(Boolean).join(' ');
+  const visible = row.display_name ?? `ID ${row.account_id}`;
+  return { ...row, label: fullName && fullName !== visible ? `${visible} (${fullName})` : visible };
+});
+const byName = (left: (typeof people)[number], right: (typeof people)[number]) => left.label.localeCompare(right.label, 'ro-RO');
+people.sort((left, right) => {
+  if (sort === 'putine') return left.present_count - right.present_count || byName(left, right);
+  if (sort === 'multe') return right.present_count - left.present_count || byName(left, right);
+  if (sort === 'ultima') return (left.last_present ?? '').localeCompare(right.last_present ?? '') || byName(left, right);
+  return byName(left, right);
+});
+const totals = people.reduce(
+  (sum, row) => ({ present: sum.present + row.present_count, absent: sum.absent + row.absent_count, unmarked: sum.unmarked + row.unmarked_count }),
+  { present: 0, absent: 0, unmarked: 0 },
+);
+const STATES = { prezent: 'Prezent', absent: 'Absent' } as const;
+---
+
+<AppLayout title={`Catalog spovedanii · ${selected.display_name}`}>
+  <section class="catalog-page" aria-labelledby="catalog-title">
+    <header class="catalog-heading">
+      <p class="eyebrow">Catalog spovedanii</p>
+      <SectionHeading id="catalog-title" title={selected.display_name} icon="calendar" />
+      <a class="btn" href={`/spovedanie?preot=${selected.priest_key}`}>Înapoi la programator</a>
+    </header>
+
+    <form class="catalog-filters card" method="get">
+      {priests.length > 1 ? (
+        <label class="field">
+          <span>Preot</span>
+          <select class="input" name="preot">
+            {priests.map((priest) => <option value={priest.priest_key} selected={priest.priest_key === selected.priest_key}>{priest.display_name}</option>)}
+          </select>
+        </label>
+      ) : (
+        <input type="hidden" name="preot" value={selected.priest_key} />
+      )}
+      <label class="field"><span>De la</span><input class="input" type="date" name="de_la" value={from} max={until} /></label>
+      <label class="field"><span>Până la</span><input class="input" type="date" name="pana" value={until} /></label>
+      <label class="field">
+        <span>Ordonare</span>
+        <select class="input" name="ordine">
+          {Object.entries(SORTS).map(([key, label]) => <option value={key} selected={key === sort}>{label}</option>)}
+        </select>
+      </label>
+      <button class="btn btn-primary" type="submit">Afișează</button>
+    </form>
+
+    {catalogResult.error ? (
+      <p class="alert alert-error" role="alert">Catalogul nu a putut fi încărcat. Verificați perioada (cel mult 5 ani) și încercați din nou.</p>
+    ) : (
+      <>
+        <p class="catalog-summary">
+          {people.length} enoriași · {totals.present} spovedanii (prezent) · {totals.absent} absențe · {totals.unmarked} programări nemarcate,
+          între {formatDay(from)} și {formatDay(until)}.
+        </p>
+        <label class="field catalog-search">
+          <span>Caută în listă</span>
+          <input class="input" type="search" placeholder="Nume, prenume sau ID" autocomplete="off" data-catalog-search />
+        </label>
+        <div class="catalog-table-wrap">
+          <table class="catalog-table">
+            <thead>
+              <tr>
+                <th scope="col">Enoriaș</th>
+                <th scope="col" class="num">Prezent</th>
+                <th scope="col" class="num">Absent</th>
+                <th scope="col" class="num">Nemarcate</th>
+                <th scope="col">Ultima spovedanie</th>
+                <th scope="col">Date</th>
+              </tr>
+            </thead>
+            <tbody>
+              {people.map((row) => (
+                <tr id={`enorias-${row.account_id}`} data-catalog-row data-search={`${row.label} ${row.account_id}`.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase()}>
+                  <th scope="row">
+                    <span class="person">{row.label}</span>
+                    <small>ID {row.account_id}{row.assigned ? ' · duhovnic: acest preot' : ''}</small>
+                  </th>
+                  <td class="num" data-label="Prezent">{row.present_count}</td>
+                  <td class="num" data-label="Absent">{row.absent_count}</td>
+                  <td class="num" data-label="Nemarcate">{row.unmarked_count}</td>
+                  <td data-label="Ultima">{row.last_present ? formatDay(row.last_present) : <span class="muted">niciodată</span>}</td>
+                  <td data-label="Date">
+                    {row.entries.length === 0 ? <span class="muted">—</span> : (
+                      <details>
+                        <summary>{row.entries.length} {row.entries.length === 1 ? 'programare' : 'programări'}</summary>
+                        <ul class="entries">
+                          {row.entries.map((entry) => (
+                            <li class:list={['entry', entry.stare ?? 'nemarcat']}>
+                              <time datetime={entry.la.replace(' ', 'T')}>{formatDay(entry.la)}, {entry.la.slice(11, 16)}</time>
+                              <span>{entry.stare ? STATES[entry.stare] : 'Nemarcat'}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </>
+    )}
+  </section>
+</AppLayout>
+
+<style>
+  .catalog-page { display: grid; gap: 1.25rem; }
+  .catalog-heading { display: grid; justify-items: center; gap: 0.5rem; text-align: center; }
+  .eyebrow { margin: 0; color: var(--liturgic); font-size: 0.75rem; font-weight: 700; text-transform: uppercase; }
+  .catalog-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 0.75rem; padding: 1rem; }
+  .catalog-filters .field { flex: 1 1 10rem; }
+  .catalog-summary { margin: 0; color: var(--text-muted); text-align: center; }
+  .catalog-search { max-width: 24rem; }
+  .catalog-table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 0.6rem; background: var(--surface); }
+  .catalog-table { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
+  .catalog-table th, .catalog-table td { padding: 0.6rem 0.75rem; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+  .catalog-table thead th { position: sticky; top: 0; background: var(--surface-2); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.03em; }
+  .catalog-table tbody th { font-weight: 600; }
+  .catalog-table tbody th small { display: block; color: var(--text-muted); font-size: 0.78rem; font-weight: 500; }
+  .catalog-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .catalog-table tr:target, .catalog-table tr.highlight { background: color-mix(in srgb, var(--accent) 16%, var(--surface)); box-shadow: inset 4px 0 0 var(--accent); }
+  .catalog-table tr[hidden] { display: none; }
+  .entries { margin: 0.4rem 0 0; padding: 0; display: grid; gap: 0.2rem; list-style: none; }
+  .entry { display: flex; justify-content: space-between; gap: 0.75rem; font-size: 0.82rem; }
+  .entry.prezent span { color: var(--success); font-weight: 700; }
+  .entry.absent span { color: var(--danger); font-weight: 700; }
+  .entry.nemarcat span { color: var(--text-muted); }
+  details summary { cursor: pointer; color: var(--accent-strong); }
+  @media (max-width: 700px) {
+    .catalog-table thead { display: none; }
+    .catalog-table, .catalog-table tbody, .catalog-table tr, .catalog-table th, .catalog-table td { display: block; }
+    .catalog-table tr { padding: 0.5rem 0; border-bottom: 1px solid var(--border); }
+    .catalog-table th, .catalog-table td { border: 0; padding: 0.2rem 0.75rem; }
+    .catalog-table td.num, .catalog-table td[data-label] { display: flex; justify-content: space-between; gap: 1rem; text-align: right; }
+    .catalog-table td[data-label]::before { content: attr(data-label); color: var(--text-muted); font-size: 0.8rem; }
+    .catalog-table td[data-label='Date'] { display: block; text-align: left; }
+    .catalog-table td[data-label='Date']::before { display: none; }
+  }
+</style>
+
+<script>
+  const searchKey = (value: string) => value.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().trim();
+  const rows = [...document.querySelectorAll<HTMLTableRowElement>('[data-catalog-row]')];
+  document.querySelector<HTMLInputElement>('[data-catalog-search]')?.addEventListener('input', (event) => {
+    const terms = searchKey((event.target as HTMLInputElement).value).split(/\s+/).filter(Boolean);
+    for (const row of rows) row.hidden = !terms.every((term) => row.dataset.search?.includes(term));
+  });
+  // Din solicitări se ajunge direct la rândul enoriașului.
+  const target = location.hash ? document.getElementById(decodeURIComponent(location.hash.slice(1))) : null;
+  if (target?.matches('[data-catalog-row]')) {
+    target.classList.add('highlight');
+    target.querySelector('details')?.setAttribute('open', '');
+    requestAnimationFrame(() => target.scrollIntoView({ block: 'center' }));
+  }
+</script>

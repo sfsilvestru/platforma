@@ -3,7 +3,14 @@ import { isUuid, jsonResponse } from '../../../lib/http';
 import { reveal } from '../../../lib/personal-data/cipher';
 
 interface ExportData {
-  profil: { id_cont: number; nume_vizual: string | null; email: string | null; telefon: string | null } | null;
+  profil: {
+    id_cont: number;
+    nume_vizual: string | null;
+    nume_familie?: string | null;
+    prenume?: string | null;
+    email: string | null;
+    telefon: string | null;
+  } | null;
   grupuri: { nume: string | null }[];
   abonamente?: { adresa_livrare: string | null }[];
   [section: string]: unknown;
@@ -26,6 +33,8 @@ export const GET: APIRoute = async ({ url, locals }) => {
   const cipher = locals.personalData;
   if (exported.profil) {
     exported.profil.nume_vizual = await reveal(cipher, 'display_name', exported.profil.nume_vizual);
+    exported.profil.nume_familie = await reveal(cipher, 'last_name', exported.profil.nume_familie);
+    exported.profil.prenume = await reveal(cipher, 'first_name', exported.profil.prenume);
     exported.profil.email = await reveal(cipher, 'email', exported.profil.email);
     exported.profil.telefon = await reveal(cipher, 'phone', exported.profil.telefon);
   }

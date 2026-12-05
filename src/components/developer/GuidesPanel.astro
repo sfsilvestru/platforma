@@ -17,7 +17,7 @@
       <li>Secretele Workerului (capitolul 3): Supabase, <code>APP_CONFIG_ENCRYPTION_KEY</code>, <code>PERSONAL_DATA_ENCRYPTION_KEY</code>, contul developer.</li>
       <li>Migrările: <code>npm run db:preview:&lt;mediu&gt;</code>, apoi <code>npm run db:push:&lt;mediu&gt;</code>; deploy.</li>
       <li>Autentificare ca developer → tabul <strong>Date personale</strong> → criptarea datelor existente (dacă există).</li>
-      <li>Brevo (capitolul 2) → tabul <strong>Integrări</strong> → configurare, activare, e-mail de test.</li>
+      <li>Brevo (capitolul 2) → tabul <strong>Corespondență</strong> → „Trimitere – furnizorul de e-mail”: configurare, test de conexiune, activare, e-mail de test.</li>
       <li>Tabul <strong>Utilizatori și privilegii</strong> → asocierea calendarelor de spovedanie cu profilurile preoților.</li>
       <li>Corespondența (capitolul 6): bucket R2, <code>MAIL_ENCRYPTION_KEY</code>, Email Routing, apoi tabul <strong>Corespondență</strong>.</li>
     </ol>
@@ -40,21 +40,23 @@
     </ol>
     <h3>2.3 Cheia API</h3>
     <ol>
-      <li>„SMTP &amp; API” → <strong>API Keys</strong> → generați o cheie nouă, cu un nume după mediu (ex. <code>platforma-staging</code>). Cheia se afișează o singură dată.</li>
+      <li>„SMTP &amp; API” → <strong>API Keys</strong> → generați o cheie nouă, cu un nume după mediu (ex. <code>platforma-staging</code>). Cheia se afișează o singură dată și începe cu <code>xkeysib-</code>; cheia SMTP (<code>xsmtpsib-</code>, din tabul SMTP) nu funcționează cu API-ul și este refuzată la salvare.</li>
       <li>Folosiți chei diferite pentru staging și producție, ca să le puteți revoca separat.</li>
       <li>Dacă în Brevo este activă restricția pe adrese IP autorizate („Authorised IPs”), dezactivați-o pentru cheia API: Workerele Cloudflare nu au adrese IP fixe, iar Brevo ar răspunde cu HTTP 401.</li>
     </ol>
     <h3>2.4 Configurarea în platformă</h3>
     <ol>
-      <li>Tabul <strong>Integrări</strong> → „E-mail prin Brevo”: cheia API, adresa expeditorului validată la pasul 2.2 și numele expeditorului (implicit „Parohia Sfântul Silvestru”).</li>
-      <li>Salvați, bifați <strong>Activată</strong> și trimiteți un e-mail de test. Rezultatul îl vedeți și în Brevo → Transactional → Logs.</li>
+      <li>Tabul <strong>Corespondență</strong> → „E-mail prin Brevo”: cheia API, adresa expeditorului validată la pasul 2.2 și numele expeditorului (implicit „Parohia Sfântul Silvestru”).</li>
+      <li>Apăsați <strong>Testează</strong>: verifică cheia fără a trimite (Brevo <code>GET /v3/account</code>) și afișează răspunsul Brevo cu indicații (HTTP 401 → cheie greșită sau IP neautorizat; 403 → cont neactivat pentru trimitere tranzacțională).</li>
+      <li>Salvați, bifați <strong>Activată</strong> (furnizorul activ anterior se oprește) și trimiteți un e-mail de test. Rezultatul îl vedeți și în Brevo → Transactional → Logs.</li>
+      <li>Platforma trimite și de la adresele căsuțelor (<code>numepreot@…</code>, <code>contact@…</code>) și de la adresa de redirecționare (<code>platforma@…</code>): autentificați întregul domeniu în Brevo, nu doar un expeditor.</li>
       <li>Valorile se criptează cu <code>APP_CONFIG_ENCRYPTION_KEY</code>; fără această cheie, configurarea nu se poate salva.</li>
     </ol>
     <h3>2.5 Bune practici</h3>
     <ul>
       <li>Platforma trimite doar mesaje tranzacționale (invitații, notificări legate de cont). Buletine informative sau campanii cer consimțământul separat al destinatarilor și opțiune de dezabonare.</li>
       <li>Nu puneți în e-mailuri date sensibile (de exemplu detalii despre spovedanie); trimiteți doar un link către platformă.</li>
-      <li>La compromiterea cheii: revocați-o în Brevo, generați alta și salvați-o în Integrări.</li>
+      <li>La compromiterea cheii: revocați-o în Brevo, generați alta și salvați-o în tabul Corespondență.</li>
     </ul>
   </details>
 
@@ -83,20 +85,20 @@
     <p>
       Aplicația trimite e-mailuri doar prin <code>Astro.locals.email</code> (<code>src/lib/email/service.ts</code>); furnizorii sunt
       adaptoare ale interfeței <code>EmailProvider</code>: Brevo (<code>src/lib/email/brevo.ts</code>) și Cloudflare Email Service
-      (<code>src/lib/email/cloudflare.ts</code>). Se folosește integrarea de e-mail activă salvată cel mai recent.
+      (<code>src/lib/email/cloudflare.ts</code>). Un singur furnizor este activ; activarea altuia îl oprește pe cel curent, iar setările rămân salvate.
     </p>
     <h3>5.1 Trecerea pe Cloudflare Email Service</h3>
     <ol>
       <li>Activați trimiterea de e-mail pentru domeniu în Cloudflare (Email → Email Service / Email Sending) și adăugați înregistrările DNS cerute (SPF, DKIM).</li>
       <li>Adăugați în <code>wrangler.jsonc</code>, la fiecare mediu, bindingul <code>{'"send_email": [{ "name": "MAIL_SEND" }]'}</code> și faceți deploy.</li>
-      <li>Tabul <strong>Integrări</strong> → „E-mail prin Cloudflare Email Service”: adresa și numele expeditorului; activați, trimiteți un test, apoi dezactivați Brevo.</li>
+      <li>Tabul <strong>Corespondență</strong> → „E-mail prin Cloudflare Email Service”: adresa și numele expeditorului; activați (Brevo se oprește) și trimiteți un test.</li>
       <li>Dacă contul nu are Email Service, bindingul trimite doar către destinații verificate în Email Routing; folosiți Brevo.</li>
     </ol>
     <h3>5.2 Alt furnizor</h3>
     <ol>
       <li>adaptor nou în <code>src/lib/email/</code>, cu teste (expeditorul căsuței, atașamente, antete de conversație);</li>
       <li>integrare nouă (<code>email.&lt;furnizor&gt;</code>) în <code>INTEGRATIONS</code> și o migrare care o adaugă în <code>integration_configs</code>;</li>
-      <li>intrare în <code>EMAIL_PROVIDERS</code>; configurați-o, activați-o și trimiteți un test, apoi dezactivați furnizorul vechi.</li>
+      <li>intrare în <code>EMAIL_PROVIDERS</code>; configurați-o și activați-o (furnizorul vechi se oprește), apoi trimiteți un test.</li>
     </ol>
     <p>Actualizați și nota de informare (lista furnizorilor).</p>
   </details>
@@ -105,23 +107,27 @@
     <summary>6. Corespondența – căsuțe, recepție și stocare</summary>
     <h3>6.1 Stocarea criptată</h3>
     <ol>
-      <li>Cloudflare → R2 → creați bucketurile private <code>platforma-corespondenta-staging</code> și <code>platforma-corespondenta-production</code> (fără acces public, fără domeniu public). Deploy-ul eșuează dacă bucketul lipsește.</li>
+      <li>Implicit: Cloudflare → R2 → creați bucketurile private <code>platforma-corespondenta-staging</code> și <code>platforma-corespondenta-production</code> (fără acces public, fără domeniu public), legate prin bindingul <code>MAIL_STORAGE</code>. Deploy-ul eșuează dacă bucketul lipsește.</li>
+      <li>Alternativ, tabul <strong>Corespondență</strong> → „Stocarea originalelor .eml”: R2 cu cheie de acces (R2 → Manage API tokens, drept „Object Read &amp; Write” doar pe bucket) sau orice stocare compatibilă S3 (endpoint, regiune, bucket, chei). „Testează” scrie, citește și șterge un obiect de probă.</li>
+      <li>Adaptorul principal primește mesajele noi; celelalte adaptoare active rămân pentru citirea și ștergerea mesajelor vechi. La mutarea pe altă stocare activați-o, faceți-o principală și păstrați-o activă pe cea veche cât timp are mesaje (copierea obiectelor între stocări nu este automată).</li>
       <li>Generați <code>MAIL_ENCRYPTION_KEY</code> cu <code>openssl rand -base64 32</code> (diferită pe fiecare mediu și de celelalte chei) și adăugați-o ca Secret al Workerului. Păstrați o copie în managerul de parole: fără ea, mesajele arhivate nu mai pot fi citite.</li>
-      <li>Fișierele .eml se criptează în Worker înainte de a ajunge în R2; subiectele și adresele din baza de date se criptează cu <code>PERSONAL_DATA_ENCRYPTION_KEY</code>.</li>
+      <li>Fișierele .eml se criptează în Worker înainte de a ajunge la stocare; subiectele și adresele din baza de date se criptează cu <code>PERSONAL_DATA_ENCRYPTION_KEY</code>.</li>
     </ol>
     <h3>6.2 Recepția (Cloudflare Email Routing)</h3>
     <ol>
       <li>Domeniul parohiei trebuie să fie în Cloudflare; Email → <strong>Email Routing</strong> → activați (Cloudflare adaugă MX și SPF). Dacă domeniul are deja altă căsuță de e-mail, MX-urile se schimbă: planificați mutarea.</li>
-      <li>Routing rules: pentru fiecare adresă (ex. <code>parohia@…</code>, <code>ioan.popescu@…</code>, adresa de redirecționare <code>platforma@…</code>) sau pentru „Catch-all”, acțiunea <strong>Send to a Worker</strong> → Workerul mediului.</li>
+      <li>Routing rules: pentru fiecare adresă (ex. <code>contact@…</code>, <code>ioan.popescu@…</code>, adresa de redirecționare <code>platforma@…</code>) sau pentru „Catch-all”, acțiunea <strong>Send to a Worker</strong> → Workerul mediului.</li>
+      <li>Opțional, adaptorul „Cloudflare (DNS și Email Routing)” din tabul Corespondență face asta din platformă: creați un API token (My Profile → API Tokens) cu permisiunile Zone → Email Routing Rules: Edit și Account → Email Routing Addresses: Edit, limitat la domeniul parohiei; completați Account ID, Zone ID și numele Workerului, activați, apăsați „Testează” și apoi „Catch-all către Worker”.</li>
       <li>Settings: activați subadresarea (<code>nume+eticheta@</code>), dacă doriți să fie acceptată.</li>
       <li>Tabul <strong>Corespondență</strong>: domeniul, adresa de redirecționare și bifa „Primește e-mailuri externe”.</li>
     </ol>
     <h3>6.3 Căsuțe și redirecționări</h3>
     <ol>
-      <li>Tabul <strong>Corespondență</strong> → căsuța comună a parohiei (nume și adresă) și membrii ei (ID-urile conturilor preoților).</li>
-      <li>Căsuța personală a unui preot: adresa și ID-ul contului lui (rolul trebuie să fie preot).</li>
-      <li>Redirecționarea către o adresă privată o alege preotul în <code>/corespondenta</code> → Setări. Adăugați adresa în Email Routing → <strong>Destination addresses</strong>; preotul primește un e-mail de verificare de la Cloudflare. După „Verified”, bifați „Verificată în Cloudflare” în tab.</li>
-      <li>Adresa privată verificată poate scrie la adresa de redirecționare cu destinatarul în subiect (<code>[100023]</code>, <code>[100023 intern]</code>, <code>[adresa@exemplu.ro]</code>); se acceptă doar cu DMARC trecut.</li>
+      <li>Tabul <strong>Corespondență</strong> → căsuța comună a parohiei (nume și adresă), membrii ei (ID-urile conturilor) și adresele ei de redirecționare (cel mult 10, diferite de adresele personale ale preoților; le pot adăuga și membrii, din <code>/corespondenta</code> → Setări).</li>
+      <li>Căsuța personală a unui preot: adresa și ID-ul contului lui (rolul trebuie să fie preot). Adresa privată de redirecționare (una singură) o alege preotul în <code>/corespondenta</code> → Setări.</li>
+      <li>Modul <strong>prin platformă</strong> (implicit): copiile pleacă prin furnizorul de trimitere de la adresa de redirecționare, cu adresa expeditorului în subiect. Confirmați adresele noi bifând „Confirmată” (după ce vă asigurați că aparțin titularului).</li>
+      <li>Modul <strong>direct</strong>: Cloudflare redirecționează mesajul original doar către destinații verificate. Cu adaptorul Cloudflare activ: „Înregistrează adresele de redirecționare” (titularii primesc un e-mail de verificare de la Cloudflare), apoi „Preia verificările din Cloudflare”. Fără adaptor: Email Routing → <strong>Destination addresses</strong> și bifa „Confirmată”.</li>
+      <li>Adresele confirmate pot scrie la adresa de redirecționare cu destinatarul în subiect (<code>[100023]</code>, <code>[100023 intern]</code>, <code>[adresa@exemplu.ro]</code>; „Reply” la o copie păstrează marcajul): mesajul pleacă în numele căsuței preotului, respectiv al căsuței comune. Se acceptă doar cu DMARC trecut; alte adrese sunt ignorate.</li>
     </ol>
     <h3>6.4 Sarcina programată</h3>
     <p>
@@ -135,7 +141,7 @@
     <p>
       Configurările se pot salva în Integrări, dar fluxurile (autentificare OAuth, încărcarea fotografiilor) nu sunt încă
       implementate. Ghidurile se completează odată cu implementarea lor. Integrarea „Stocare obiecte Cloudflare R2” din Integrări
-      nu este folosită de corespondență (aceasta folosește bindingul <code>MAIL_STORAGE</code>).
+      este pentru fotografii; corespondența are adaptoarele proprii de stocare (tabul Corespondență).
     </p>
   </details>
 </section>

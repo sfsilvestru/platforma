@@ -75,6 +75,14 @@ export function createSupabaseAuthProvider(session: SupabaseClient, admin: () =>
       return 'ok';
     },
 
+    async verifyPassword(password) {
+      const authUserId = await this.getSessionAuthUserId();
+      if (!authUserId) return 'unavailable';
+      const { error } = await session.auth.signInWithPassword({ email: technicalEmail(authUserId), password });
+      if (!error) return 'ok';
+      return isAuthRetryableFetchError(error) || error.status === 429 || (error.status ?? 0) >= 500 ? 'unavailable' : 'invalid';
+    },
+
     async deleteAccount(authUserId) {
       const { error } = await admin().auth.admin.deleteUser(authUserId);
       if (error && error.status !== 404) {
