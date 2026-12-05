@@ -54,6 +54,14 @@ describe('rute', () => {
     expect(sectionFor('/api/abonamente')?.requires).toBe('abonamente.vizualizare');
     expect(sectionFor('/api/abonamente/gestionare')?.requires).toBe('abonamente.gestionare');
   });
+
+  it('cateheza copii: pagina e în meniu, gestionarea cere funcția acordată de developer', () => {
+    expect(sectionFor('/cateheza-copii')).toMatchObject({ requires: 'cateheza_copii.vizualizare' });
+    expect(sectionFor('/cateheza-copii')?.hidden).toBeUndefined();
+    expect(sectionFor('/cateheza-copii/gestionare')).toMatchObject({ requires: 'cateheza_copii.gestionare', hidden: true });
+    expect(sectionFor('/api/cateheza-copii')?.requires).toBe('cateheza_copii.vizualizare');
+    expect(sectionFor('/api/cateheza-copii/gestionare')?.requires).toBe('cateheza_copii.gestionare');
+  });
 });
 
 describe('titulatură', () => {

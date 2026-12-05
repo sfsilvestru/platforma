@@ -21,6 +21,12 @@ Toate funcțiile de [enoriaș](enorias.md), plus funcțiile acordate individual 
 
 Funcțiile de administrare (`utilizatori.invitare`, `privilegii.delegare_moderare`, `grupuri.aprobare`, `utilizatori.stergere`, `corespondenta.anunturi`) pot fi acordate unui enoriaș doar de developer.
 
+Gestionarea catehezei pentru copii se acordă tot doar de developer (și nu este implicită pentru administratori):
+
+| Cheie | Funcție | Acordată de | Stare |
+| --- | --- | --- | --- |
+| `cateheza_copii.gestionare` | Gestionare cateheză copii: programe, întâlniri, înscrieri (`/cateheza-copii/gestionare`) | developer | activ |
+
 ## Note
 
 - Un moderator nu poate delega funcții altor utilizatori.

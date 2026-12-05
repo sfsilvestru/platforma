@@ -10,7 +10,7 @@ Implicit, aceleași funcții de bază ca un [enoriaș](enorias.md):
 | --- | --- | --- |
 | `avizier.vizualizare` | Vizualizare avizier și program liturgic | planificat |
 | `spovedanie.programare` | Programare la spovedanie | activ |
-| `cateheza_copii.vizualizare` | Acces la Cateheza copii | planificat |
+| `cateheza_copii.vizualizare` | Acces la Cateheza copii | activ |
 | `cateheza_adulti.vizualizare` | Acces la Cateheza adulți | planificat |
 | `pomelnic.trimitere` | Trimitere formular pomelnic | planificat |
 | `grupuri_sociale.solicitare` | Solicitare grupuri sociale (doar conturile de enoriaș pot crea grupuri) | activ |
@@ -35,6 +35,12 @@ Pentru anunțurile către toată parohia:
 | Cheie | Funcție | Stare |
 | --- | --- | --- |
 | `corespondenta.anunturi` | Anunțuri către toți enoriașii (intern și prin e-mail) | activ |
+
+Pentru cateheza copiilor (doar de la developer, nici administratorii nu o au implicit):
+
+| Cheie | Funcție | Stare |
+| --- | --- | --- |
+| `cateheza_copii.gestionare` | Gestionare cateheză copii: programe, întâlniri, înscrieri (`/cateheza-copii/gestionare`) | activ |
 
 ## Note
 

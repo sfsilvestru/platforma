@@ -8,7 +8,7 @@ Rol de bază pentru membrii comunității. Contul se creează doar prin invitaț
 | --- | --- | --- |
 | `avizier.vizualizare` | Vizualizare avizier și program liturgic | planificat |
 | `spovedanie.programare` | Programare la spovedanie | activ |
-| `cateheza_copii.vizualizare` | Acces la Cateheza copii | planificat |
+| `cateheza_copii.vizualizare` | Acces la Cateheza copii | activ |
 | `cateheza_adulti.vizualizare` | Acces la Cateheza adulți | planificat |
 | `pomelnic.trimitere` | Trimitere formular pomelnic | planificat |
 | `grupuri_sociale.solicitare` | Solicitare și administrare grupuri sociale | activ |
@@ -28,6 +28,7 @@ Poate primi de la un preot cu `familie.acordare` (sau de la developer):
 - Din profil își poate descărca datele (JSON) și poate cere ștergerea contului.
 - Din profil își modifică datele personale (nume vizual, nume de familie, prenume, telefon, e-mail); schimbarea numelui vizual, a e-mailului sau a telefonului (identificatori de autentificare) cere parola curentă.
 - În `/abonamente` cere abonarea la serviciile parohiei (de exemplu ziarul „Lumina”) și vede, pentru abonamentele proprii, până când sunt plătite, restanța și istoricul plăților. Plățile se înregistrează de parohie.
+- În `/cateheza-copii` se înscrie pe sine sau, dacă administrează o familie ori un grup social, înscrie membrii reprezentați la o grupă de cateheză; vede apoi, pentru fiecare copil, următoarea întâlnire a fiecărei grupe. Ca membru al grupului din care a fost ales un copil, vede înscrierea și primește notificarea la publicarea întâlnirilor; poate renunța la aceste notificări, de la toți membrii sau doar de la cei aleși.
 - Duhovnicul se fixează la prima programare sau se alege din profil. Schimbarea lui anulează programările viitoare la ceilalți preoți.
 - În `/spovedanie` vede „Programările mele”; o programare dintr-o sesiune ștearsă sau anulată de preot apare ca inactivă, nu mai contează la intervalul minim și poate fi ștearsă sau păstrată ca referință. Când preotul îi anulează, îi mută sau îi pune o programare, primește un singur e-mail (fără detalii, cu link către platformă) după ce preotul confirmă modificările; poate primi și anunțul de locuri noi de la duhovnicul său. Sesiunile aflate încă în editare nu sunt vizibile.
 - În programul duhovnicului își vede numele vizual pe locul rezervat. Dacă administrează o familie sau un grup social, fereastra de rezervare are butoanele „PERSONAL” (preselectat) și câte unul pentru fiecare membru pe care îl poate programa la acest preot; pe locurile proprii sau ale membrilor vede numele titularului, poate schimba titularul (pe sine sau alt membru) și poate anula programarea.

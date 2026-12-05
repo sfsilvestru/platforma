@@ -16,7 +16,8 @@ export type PersonalField =
   | 'mail_label'
   | 'mail_meta'
   | 'push_subscription'
-  | 'confession_request';
+  | 'confession_request'
+  | 'catechesis_coordinator';
 export type LookupField = 'display_name' | 'email' | 'phone' | 'push_endpoint';
 
 export interface PersonalDataCipher {

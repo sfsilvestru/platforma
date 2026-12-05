@@ -31,3 +31,4 @@ Toate funcțiile de [preot](preot.md), plus implicit toate funcțiile de moderar
 - Poate acorda și retrage funcții de **moderare** doar enoriașilor (nu preoților și nu sieși).
 - Nu are acces la funcțiile de dezvoltare și nu poate schimba roluri sau titluri.
 - Dacă developerul dezactivează global o funcție, administratorul nu o mai are.
+- Funcțiile „doar explicit” nu sunt implicite: `cateheza_copii.gestionare` o primește doar dacă i-o acordă developerul.

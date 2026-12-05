@@ -7,9 +7,11 @@ interface Props {
    * (doar în browser); `comutator`: butonul permanent Activează/Dezactivează, arătat după ce întrebarea a primit răspuns.
    */
   variant: 'aplicatie' | 'browser' | 'comutator';
+  /** Textul întrebării din varianta `browser` (implicit cel al programărilor la spovedanie). */
+  question?: string;
 }
 
-const { variant } = Astro.props;
+const { variant, question } = Astro.props;
 const pushKey = Astro.locals.readOnly ? undefined : Astro.locals.push?.publicKey;
 ---
 
@@ -19,14 +21,14 @@ const pushKey = Astro.locals.readOnly ? undefined : Astro.locals.push?.publicKey
       <>
         <h2>Notificări</h2>
         <p>
-          Primiți o notificare când sunteți chemat(ă) la spovedanie, când se publică locuri noi sau când o programare a
-          dumneavoastră se modifică. Pe ecranul blocat apare doar „Aveți o notificare nouă.”, fără detalii.
+          Primiți o notificare când sunteți chemat(ă) la spovedanie, când se publică locuri noi, când o programare a
+          dumneavoastră se modifică sau când se publică întâlnirile de cateheză. Pe ecranul blocat apare doar „Aveți o
+          notificare nouă.”, fără detalii.
         </p>
       </>
     ) : variant === 'browser' ? (
       <p>
-        Doriți să primiți în acest browser o notificare când sunteți chemat(ă) la spovedanie, când apar locuri noi sau
-        când o programare se modifică?
+        {question ?? 'Doriți să primiți în acest browser o notificare când sunteți chemat(ă) la spovedanie, când apar locuri noi sau când o programare se modifică?'}
       </p>
     ) : null}
     <div class="push-actions">
