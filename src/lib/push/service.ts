@@ -10,7 +10,7 @@ export const NEUTRAL_NOTIFICATION = { title: 'Sf. Silvestru', body: 'Aveți o no
 const TOPICS: Record<PushTopic, PushOptions & { url: string }> = {
   chemare: { url: '/spovedanie/live', ttlSeconds: 600, urgency: 'high', topic: 'chemare' },
   spovedanie: { url: '/spovedanie', ttlSeconds: 2 * 86400, urgency: 'normal', topic: 'spovedanie' },
-  solicitare: { url: '/spovedanie/solicitari', ttlSeconds: 2 * 86400, urgency: 'normal', topic: 'solicitare' },
+  solicitare: { url: '/spovedanie?solicitari=1', ttlSeconds: 2 * 86400, urgency: 'normal', topic: 'solicitare' },
 };
 
 export function pushPayload(topic: PushTopic): string {

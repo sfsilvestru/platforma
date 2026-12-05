@@ -2,8 +2,11 @@
 import { Bell } from '@lucide/astro';
 
 interface Props {
-  /** `aplicatie`: pagina de start a aplicației instalate; `browser`: paginile care trimit notificări, doar în browser. */
-  variant: 'aplicatie' | 'browser';
+  /**
+   * `aplicatie`: pagina de start a aplicației instalate; `browser`: întrebarea din paginile care trimit notificări
+   * (doar în browser); `comutator`: butonul permanent Activează/Dezactivează, arătat după ce întrebarea a primit răspuns.
+   */
+  variant: 'aplicatie' | 'browser' | 'comutator';
 }
 
 const { variant } = Astro.props;
@@ -20,14 +23,14 @@ const pushKey = Astro.locals.readOnly ? undefined : Astro.locals.push?.publicKey
           dumneavoastră se modifică. Pe ecranul blocat apare doar „Aveți o notificare nouă.”, fără detalii.
         </p>
       </>
-    ) : (
+    ) : variant === 'browser' ? (
       <p>
         Doriți să primiți în acest browser o notificare când sunteți chemat(ă) la spovedanie, când apar locuri noi sau
         când o programare se modifică?
       </p>
-    )}
+    ) : null}
     <div class="push-actions">
-      <button type="button" class="btn btn-primary" data-push-toggle>
+      <button type="button" class:list={['btn', { 'btn-primary': variant !== 'comutator' }]} data-push-toggle>
         <Bell size={18} aria-hidden="true" />
         <span data-push-label>Activează notificările</span>
       </button>
@@ -86,6 +89,15 @@ const pushKey = Astro.locals.readOnly ? undefined : Astro.locals.push?.publicKey
     display: none;
   }
 
+  .comutator {
+    gap: 0.4rem;
+    padding-top: 0.5rem;
+  }
+
+  .comutator .push-actions {
+    justify-content: center;
+  }
+
   .push-status {
     color: var(--text-muted);
   }
@@ -96,10 +108,12 @@ const pushKey = Astro.locals.readOnly ? undefined : Astro.locals.push?.publicKey
 </style>
 
 <script>
-  import { currentSubscription, isStandalone, pushSupported, subscribePush, unsubscribePush } from '../lib/client/push';
+  import { currentSubscription, isIos, isStandalone, pushSupported, subscribePush, unsubscribePush } from '../lib/client/push';
 
   const POSTPONE_KEY = 'notificari-amanate-pana-la';
   const POSTPONE_MS = 14 * 86_400_000;
+  // Întrebarea și butonul permanent de pe aceeași pagină se anunță reciproc când starea se schimbă.
+  const CHANGE_EVENT = 'notificari:schimbare';
 
   function postponed(): boolean {
     try {
@@ -109,6 +123,47 @@ const pushKey = Astro.locals.readOnly ? undefined : Astro.locals.push?.publicKey
     }
   }
 
+  async function isSubscribed(): Promise<boolean> {
+    return Notification.permission === 'granted' && (await currentSubscription()) !== null;
+  }
+
+  function announce() {
+    document.dispatchEvent(new CustomEvent(CHANGE_EVENT));
+  }
+
+  /** Butonul permanent: apare când întrebarea nu (mai) este afișată – abonat, refuzat, amânat sau în aplicație. */
+  async function setupSwitch(root: HTMLElement, key: string) {
+    const toggle = root.querySelector<HTMLButtonElement>('[data-push-toggle]');
+    const label = root.querySelector<HTMLElement>('[data-push-label]');
+    const status = root.querySelector<HTMLElement>('[data-push-status]');
+    if (!toggle || !pushSupported() || (isIos() && !isStandalone())) return;
+    let subscribed = false;
+
+    async function evaluate() {
+      subscribed = await isSubscribed();
+      const denied = Notification.permission === 'denied';
+      const questionPending = !isStandalone() && !subscribed && !denied && !postponed();
+      root.hidden = questionPending;
+      if (label) label.textContent = subscribed ? 'Dezactivează notificările' : 'Activează notificările';
+      toggle!.disabled = denied;
+      if (status) status.textContent = denied ? 'Notificările sunt blocate din setările browserului sau ale telefonului.' : '';
+    }
+
+    toggle.addEventListener('click', async () => {
+      toggle.disabled = true;
+      if (subscribed) {
+        await unsubscribePush().catch(() => undefined);
+      } else {
+        const result = await subscribePush(key);
+        if (!result.ok && status) status.textContent = result.error;
+      }
+      await evaluate();
+      announce();
+    });
+    document.addEventListener(CHANGE_EVENT, () => void evaluate());
+    await evaluate();
+  }
+
   async function setup(root: HTMLElement) {
     const key = root.dataset.key;
     const inApp = root.dataset.variant === 'aplicatie';
@@ -116,6 +171,10 @@ const pushKey = Astro.locals.readOnly ? undefined : Astro.locals.push?.publicKey
     const label = root.querySelector<HTMLElement>('[data-push-label]');
     const status = root.querySelector<HTMLElement>('[data-push-status]');
     if (!key || !toggle) return;
+    if (root.dataset.variant === 'comutator') {
+      await setupSwitch(root, key);
+      return;
+    }
     // În aplicația instalată notificările se activează din pagina de start; în browser, din paginile care le trimit.
     if (inApp !== isStandalone()) return;
 
@@ -131,7 +190,7 @@ const pushKey = Astro.locals.readOnly ? undefined : Astro.locals.push?.publicKey
       return;
     }
 
-    let subscribed = Notification.permission === 'granted' && (await currentSubscription()) !== null;
+    let subscribed = await isSubscribed();
     if (!inApp && (subscribed || Notification.permission === 'denied' || postponed())) return;
 
     const render = () => {
@@ -154,7 +213,13 @@ const pushKey = Astro.locals.readOnly ? undefined : Astro.locals.push?.publicKey
       }
       render();
       toggle.disabled = false;
-      if (!inApp && subscribed) root.querySelector<HTMLElement>('.push-actions')?.setAttribute('hidden', '');
+      if (!inApp && subscribed) {
+        root.querySelector<HTMLElement>('.push-actions')?.setAttribute('hidden', '');
+        window.setTimeout(() => {
+          root.hidden = true;
+        }, 4000);
+      }
+      announce();
     });
 
     root.querySelector<HTMLButtonElement>('[data-push-dismiss]')?.addEventListener('click', () => {
@@ -164,6 +229,7 @@ const pushKey = Astro.locals.readOnly ? undefined : Astro.locals.push?.publicKey
         // Fără stocare locală, întrebarea reapare la următoarea vizită.
       }
       root.hidden = true;
+      announce();
     });
   }
 

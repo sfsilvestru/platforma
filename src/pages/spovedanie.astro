@@ -301,6 +301,15 @@ const notices: Record<string, string> = {
         <div class="heading-actions">
           <a class="btn btn-primary live-link" href={`/spovedanie/live?preot=${selected.priest_key}`}><span class="live-link-dot" aria-hidden="true"></span>Spovedanie Live</a>
           {selected.can_manage && <a class="btn" href={`/spovedanie/gestionare?preot=${selected.priest_key}&de_la=${startDate}`}>Gestionează programul</a>}
+          {selected.can_manage && !Astro.locals.readOnly && (
+            <>
+              <button class="btn requests-toggle" type="button" aria-expanded="false" aria-controls="panou-solicitari" data-requests-toggle>
+                Solicitări enoriași
+                <span class:list={['count-badge', { pulse: requestCounts.open_count > 0 }]} data-requests-count hidden={requestCounts.open_count === 0}>{requestCounts.open_count}</span>
+              </button>
+              <a class="btn" href={`/spovedanie/catalog?preot=${selected.priest_key}`}>Catalog spovedanii</a>
+            </>
+          )}
         </div>
       )}
     </header>
@@ -376,6 +385,18 @@ const notices: Record<string, string> = {
         {calendarResult.error && <p class="alert alert-error" role="alert">Calendarul nu a putut fi încărcat.</p>}
         {visibleWeekDays.length === 0 && !calendarResult.error && <p class="empty-state">Nu sunt intervale publicate pentru această săptămână.</p>}
 
+        <div class="calendar-layout" data-calendar-layout>
+        {selected.can_manage && !Astro.locals.readOnly && (
+          <aside id="panou-solicitari" class="requests-panel" aria-labelledby="titlu-solicitari" data-requests-panel hidden>
+            <header class="requests-panel-head">
+              <h2 id="titlu-solicitari">Solicitări enoriași</h2>
+              <button class="btn requests-close" type="button" aria-label="Închide solicitările" data-requests-close>✕</button>
+            </header>
+            <label class="requests-filter"><input type="checkbox" data-requests-resolved /> Arată și rezolvatele</label>
+            <p class="requests-empty" data-requests-status>Se încarcă…</p>
+            <ul class="requests-list" data-requests-list></ul>
+          </aside>
+        )}
         <div class="week-table" data-scroll-restoration="schedule-week" role="table" aria-label="Program săptămânal de spovedanie">
           <div class="week-header" role="row">
             {visibleWeekDays.map((day) => (
@@ -446,17 +467,9 @@ const notices: Record<string, string> = {
             ))}
           </div>
         </div>
+        </div>
 
         <div class="schedule-tools">
-          {selected.can_manage && !Astro.locals.readOnly && (
-            <>
-              <a class="btn" href={`/spovedanie/catalog?preot=${selected.priest_key}`}>Catalog spovedanii</a>
-              <a class="btn" href={`/spovedanie/solicitari?preot=${selected.priest_key}`}>
-                Solicitări enoriași
-                {requestCounts.open_count > 0 && <span class:list={['count-badge', { unseen: requestCounts.unseen_count > 0 }]}>{requestCounts.open_count}</span>}
-              </a>
-            </>
-          )}
           {!selected.can_manage && !Astro.locals.readOnly && (
             <button class="btn" type="button" data-open-request>Nu găsiți un loc potrivit? Scrieți preotului</button>
           )}
@@ -478,6 +491,8 @@ const notices: Record<string, string> = {
             </ul>
           </section>
         )}
+
+        <PushNotifications variant="comutator" />
 
         {!selected.can_manage && !Astro.locals.readOnly && (
           <dialog class="slot-dialog" data-request-dialog aria-labelledby="request-dialog-title">
@@ -726,6 +741,44 @@ const notices: Record<string, string> = {
   .slot-attendance.prezent { color: var(--success); }
   .slot-attendance.absent { color: var(--danger); }
   .schedule-tools { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.6rem; }
+  .schedule-tools:empty { display: none; }
+  .requests-toggle { gap: 0.45rem; }
+  .count-badge.pulse { border-color: var(--danger); background: var(--danger); color: #fff; animation: badge-pulse 1.6s ease-out infinite; }
+  .count-badge[hidden] { display: none; }
+  @keyframes badge-pulse {
+    0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--danger) 60%, transparent); }
+    70% { box-shadow: 0 0 0 0.55rem transparent; }
+    100% { box-shadow: 0 0 0 0 transparent; }
+  }
+  @media (prefers-reduced-motion: reduce) { .count-badge.pulse { animation: none; } }
+  /* Panoul solicitărilor: în dreapta calendarului (care se îngustează la 4 zile, derulabil) sau, pe mobil, deasupra lui. */
+  .calendar-layout { min-width: 0; display: grid; gap: 1rem; align-items: start; }
+  .calendar-layout.panel-open { grid-template-columns: minmax(0, 1fr) minmax(17rem, 22rem); }
+  .calendar-layout > .week-table { min-width: 0; }
+  .panel-open > .week-table { container-type: inline-size; }
+  .panel-open .week-header, .panel-open .week-columns { width: max-content; min-width: 100%; grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: calc(100cqw / 4); }
+  .requests-panel { order: 2; position: sticky; top: 1rem; max-height: min(75vh, 40rem); display: grid; grid-template-rows: auto auto auto 1fr; gap: 0.5rem; padding: 0.75rem; overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--accent); border-radius: 0.45rem; background: var(--surface); }
+  .requests-panel[hidden] { display: none; }
+  .requests-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+  .requests-panel-head h2 { margin: 0; font-size: 1.05rem; }
+  .requests-close { min-height: 2.2rem; min-width: 2.2rem; padding: 0; }
+  .requests-filter { display: flex; align-items: center; gap: 0.4rem; color: var(--text-muted); font-size: 0.82rem; }
+  .requests-empty { margin: 0; color: var(--text-muted); font-size: 0.85rem; }
+  .requests-empty:empty { display: none; }
+  .requests-list { margin: 0; padding: 0; display: grid; gap: 0.5rem; list-style: none; }
+  .requests-list li { display: grid; gap: 0.35rem; padding: 0.6rem 0.7rem; border: 1px solid var(--border); border-left: 4px solid var(--danger); border-radius: 0.4rem; background: var(--surface-2); font-size: 0.88rem; }
+  .requests-list li.resolved { border-left-color: var(--success); opacity: 0.75; }
+  .requests-list .request-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.2rem 0.6rem; }
+  .requests-list .request-name { font-weight: 700; }
+  .requests-list .request-meta { color: var(--text-muted); font-size: 0.78rem; }
+  .requests-list .request-text { margin: 0; overflow-wrap: anywhere; white-space: pre-line; }
+  .requests-list .request-actions { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+  .requests-list .request-actions .btn { min-height: 2.1rem; padding: 0.25rem 0.6rem; font-size: 0.82rem; }
+  @media (max-width: 760px) {
+    .calendar-layout.panel-open { grid-template-columns: minmax(0, 1fr); }
+    .requests-panel { order: 0; position: static; max-height: 33vh; max-height: 33dvh; }
+    .panel-open .week-header, .panel-open .week-columns { grid-auto-columns: calc((100vw - 3.3rem) / 3); }
+  }
   .count-badge { min-width: 1.5rem; padding: 0 0.4rem; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); font-size: 0.8rem; text-align: center; }
   .count-badge.unseen { border-color: var(--danger); background: var(--danger); color: var(--surface); }
   .my-requests { display: grid; gap: 0.5rem; padding: 0.75rem 0.9rem; border: 1px solid var(--border); border-radius: 0.45rem; background: var(--surface); }
@@ -776,6 +829,7 @@ const notices: Record<string, string> = {
 
 <script>
   import { connectConfessionLive } from '../lib/client/realtime';
+  import { postJson } from '../lib/client/post-json';
 
   interface LiveSlot {
     id: string;
@@ -1318,6 +1372,118 @@ const notices: Record<string, string> = {
         stare: button.dataset.devStatus ?? '',
       });
     });
+  }
+
+  // Panoul solicitărilor (gestionar): se încarcă la deschidere; deschiderea le marchează văzute.
+  interface PanelRequest { id: string; label: string; accountId: number; message: string; createdAt: string; seen: boolean; resolved: boolean }
+  const requestsPanel = document.querySelector<HTMLElement>('[data-requests-panel]');
+  const requestsToggle = document.querySelector<HTMLButtonElement>('[data-requests-toggle]');
+  const calendarLayout = document.querySelector<HTMLElement>('[data-calendar-layout]');
+  const requestsList = requestsPanel?.querySelector<HTMLUListElement>('[data-requests-list]');
+  const requestsStatus = requestsPanel?.querySelector<HTMLElement>('[data-requests-status]');
+  const requestsCount = requestsToggle?.querySelector<HTMLElement>('[data-requests-count]');
+  const showResolved = requestsPanel?.querySelector<HTMLInputElement>('[data-requests-resolved]');
+  const PANEL_KEY = 'panou-solicitari-deschis';
+  const requestWhen = new Intl.DateTimeFormat('ro-RO', { timeZone: 'Europe/Bucharest', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  let panelRequests: PanelRequest[] = [];
+
+  function updateRequestCount() {
+    if (!requestsCount) return;
+    const open = panelRequests.filter((request) => !request.resolved).length;
+    requestsCount.textContent = String(open);
+    requestsCount.hidden = open === 0;
+    requestsCount.classList.toggle('pulse', open > 0);
+  }
+
+  function renderRequests() {
+    if (!requestsList || !requestsStatus) return;
+    const visible = panelRequests.filter((request) => showResolved?.checked || !request.resolved);
+    requestsStatus.textContent = visible.length === 0 ? 'Nu există solicitări nerezolvate.' : '';
+    requestsList.replaceChildren(...visible.map((request) => {
+      const item = document.createElement('li');
+      item.classList.toggle('resolved', request.resolved);
+      const head = document.createElement('div');
+      head.className = 'request-head';
+      const name = document.createElement('a');
+      name.className = 'request-name';
+      name.href = `/spovedanie/catalog?preot=${encodeURIComponent(priest ?? '')}&ordine=putine#enorias-${request.accountId}`;
+      name.textContent = request.label;
+      const meta = document.createElement('span');
+      meta.className = 'request-meta';
+      meta.textContent = `ID ${request.accountId} · ${requestWhen.format(new Date(request.createdAt))}${request.seen ? '' : ' · nouă'}`;
+      head.append(name, meta);
+      const text = document.createElement('p');
+      text.className = 'request-text';
+      text.textContent = request.message;
+      const actions = document.createElement('div');
+      actions.className = 'request-actions';
+      const catalog = document.createElement('a');
+      catalog.className = 'btn';
+      catalog.href = name.href;
+      catalog.textContent = 'Vezi în catalog';
+      const resolve = document.createElement('button');
+      resolve.className = 'btn';
+      resolve.type = 'button';
+      resolve.dataset.resolveRequest = request.id;
+      resolve.textContent = request.resolved ? 'Redeschide' : 'Rezolvată';
+      actions.append(catalog, resolve);
+      item.append(head, text, actions);
+      return item;
+    }));
+  }
+
+  async function loadRequests() {
+    if (!priest || !requestsStatus) return;
+    requestsStatus.textContent = 'Se încarcă…';
+    const result = await postJson('/api/spovedanie/solicitare', { actiune: 'lista', preot: priest });
+    if (!result.ok) {
+      requestsStatus.textContent = result.error;
+      return;
+    }
+    panelRequests = (result.data.solicitari ?? []) as PanelRequest[];
+    renderRequests();
+    updateRequestCount();
+  }
+
+  function setRequestsPanel(open: boolean) {
+    if (!requestsPanel || !requestsToggle) return;
+    requestsPanel.hidden = !open;
+    calendarLayout?.classList.toggle('panel-open', open);
+    requestsToggle.setAttribute('aria-expanded', String(open));
+    try {
+      if (open) sessionStorage.setItem(PANEL_KEY, '1');
+      else sessionStorage.removeItem(PANEL_KEY);
+    } catch {}
+    if (open) void loadRequests();
+  }
+
+  requestsToggle?.addEventListener('click', () => setRequestsPanel(Boolean(requestsPanel?.hidden)));
+  requestsPanel?.querySelector('[data-requests-close]')?.addEventListener('click', () => {
+    setRequestsPanel(false);
+    requestsToggle?.focus();
+  });
+  showResolved?.addEventListener('change', renderRequests);
+  requestsList?.addEventListener('click', async (event) => {
+    const button = (event.target as Element | null)?.closest<HTMLButtonElement>('[data-resolve-request]');
+    const request = panelRequests.find((item) => item.id === button?.dataset.resolveRequest);
+    if (!button || !request) return;
+    button.disabled = true;
+    const result = await postJson('/api/spovedanie/solicitare', { actiune: 'rezolva', cerere: request.id, rezolvat: !request.resolved });
+    if (result.ok) {
+      request.resolved = !request.resolved;
+      renderRequests();
+      updateRequestCount();
+    } else {
+      button.disabled = false;
+      if (requestsStatus) requestsStatus.textContent = result.error;
+    }
+  });
+  {
+    let reopen = new URLSearchParams(location.search).has('solicitari');
+    try {
+      reopen ||= sessionStorage.getItem(PANEL_KEY) === '1';
+    } catch {}
+    if (reopen) setRequestsPanel(true);
   }
 
   // Solicitare către preot (enoriaș): textul se criptează pe server.

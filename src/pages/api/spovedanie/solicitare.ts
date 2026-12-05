@@ -1,6 +1,19 @@
 import type { APIRoute } from 'astro';
 import { isSameOrigin, isUuid, jsonResponse, personalDataUnavailableResponse, rpcErrorResponse } from '../../../lib/http';
 import { deliverPushQuietly } from '../../../lib/push/service';
+import { revealRows } from '../../../lib/personal-data/cipher';
+
+interface RequestRow {
+  id: string;
+  display_name: string | null;
+  last_name: string | null;
+  first_name: string | null;
+  account_id: number;
+  message: string | null;
+  created_at: string;
+  seen_at: string | null;
+  resolved_at: string | null;
+}
 
 const PRIEST_RE = /^[a-z0-9_]+$/;
 const MAX_REQUEST_LENGTH = 300;
@@ -31,6 +44,33 @@ export const POST: APIRoute = async ({ request, url, locals }) => {
     if (error) return rpcErrorResponse(error);
     await deliverPushQuietly(locals);
     return jsonResponse({ ok: true });
+  }
+
+  if (action === 'lista') {
+    const priest = typeof body?.preot === 'string' ? body.preot : '';
+    if (!PRIEST_RE.test(priest)) return jsonResponse({ error: 'Cerere invalidă.' }, 400);
+    const { data, error } = await locals.supabase.rpc('open_confession_requests', { p_priest_key: priest });
+    if (error) return rpcErrorResponse(error);
+    let rows = (data ?? []) as RequestRow[];
+    rows = await revealRows(locals.personalData, rows, 'display_name', 'display_name');
+    rows = await revealRows(locals.personalData, rows, 'last_name', 'last_name');
+    rows = await revealRows(locals.personalData, rows, 'first_name', 'first_name');
+    rows = await revealRows(locals.personalData, rows, 'message', 'confession_request');
+    return jsonResponse({
+      solicitari: rows.map((row) => {
+        const fullName = [row.last_name, row.first_name].filter(Boolean).join(' ');
+        const visible = row.display_name ?? `ID ${row.account_id}`;
+        return {
+          id: row.id,
+          label: fullName && fullName !== visible ? `${visible} (${fullName})` : visible,
+          accountId: row.account_id,
+          message: row.message ?? '',
+          createdAt: row.created_at,
+          seen: Boolean(row.seen_at),
+          resolved: Boolean(row.resolved_at),
+        };
+      }),
+    });
   }
 
   if (action === 'rezolva') {

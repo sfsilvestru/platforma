@@ -52,6 +52,9 @@ interface PublicSeat extends SessionBase {
   notice_kind: NoticeKind | null;
   notice_delay: number | null;
   notice_at: string | null;
+  represented: boolean;
+  represented_call_at: string | null;
+  represented_name: string | null;
 }
 
 interface Session<T> {
@@ -159,10 +162,22 @@ const priestSessions = manager
 const candidates = candidatesResult.error
   ? []
   : await candidateOptions(personalData, (candidatesResult.data ?? []) as CandidateRow[]);
-const publicSessions = manager ? [] : groupSessions((seatsResult.data ?? []) as PublicSeat[]);
+// Numele membrilor reprezentați (familie, grup social) vin doar pentru administratorul lor.
+const publicSessions = manager
+  ? []
+  : groupSessions(await revealRows(personalData, (seatsResult.data ?? []) as PublicSeat[], 'represented_name', 'display_name'));
 const sessionCount = manager ? priestSessions.length : publicSessions.length;
 
 const myPlace = publicSessions.flatMap((session) => session.seats.map((seat) => ({ session, seat }))).find(({ seat }) => seat.mine);
+// Chemările nevăzute ale persoanelor reprezentate, cele mai recente primele.
+const memberCalls = publicSessions.flatMap((session) => session.seats)
+  .filter((seat) => seat.represented_call_at)
+  .sort((left, right) => (right.represented_call_at ?? '').localeCompare(left.represented_call_at ?? ''))
+  .map((seat) => ({
+    name: seat.represented_name ?? 'un membru al familiei sau grupului',
+    at: clock(seat.represented_call_at ?? ''),
+    seat: time(seat.seat_starts_at),
+  }));
 const myCard = myPlace && (() => {
   const { session, seat } = myPlace;
   const pending = session.seats.filter((other) => other.seat_number < seat.seat_number && other.occupied && !other.done).length;
@@ -222,6 +237,7 @@ const prayerSections = PRAYERS
   <header class="live-header">
     <h1>
       <span class="live-pulse" aria-hidden="true" data-live-pulse><Activity size={16} stroke-width={2.4} /></span>
+      <time class="live-clock" data-live-clock aria-label="Ora curentă">{now.stamp.slice(11, 16)}</time>
       <span class="live-title">Spovedanie Live</span>
     </h1>
     {prayerSections.length > 0 && (
@@ -339,6 +355,16 @@ const prayerSections = PRAYERS
         <p class="live-error" role="alert" data-live-error hidden></p>
       </section>
     )}
+    {selected && !manager && memberCalls.length > 0 && (
+      <div id="chemare-membru" class="call-banner member-call" role="alert" data-live-patch data-fp={fingerprint(memberCalls)} data-member-call-at={memberCalls.map((call) => `${call.name}@${call.at}`).join(',')}>
+        <Bell size={22} aria-hidden="true" />
+        <div class="member-call-list">
+          {memberCalls.map((call) => (
+            <p>Preotul îl cheamă pe <strong>{call.name}</strong> ({call.at}) · locul de la {call.seat}</p>
+          ))}
+        </div>
+      </div>
+    )}
     {selected && !manager && !myCard && sessionCount > 0 && (
       <p class="live-meta">Nu aveți programare astăzi la acest preot; puteți urmări desfășurarea sesiunii.</p>
     )}
@@ -353,17 +379,17 @@ const prayerSections = PRAYERS
                 {session.seats.map((seat) => (
                   <li
                     id={`loc-${seat.slot_id}-${seat.seat_number}`}
-                    class:list={['seat', 'public-seat', { free: !seat.occupied, done: seat.done, mine: seat.mine }]}
+                    class:list={['seat', 'public-seat', { free: !seat.occupied, done: seat.done, mine: seat.mine, member: seat.represented }]}
                     data-seat
                     data-live-patch
-                    data-fp={fingerprint([seat.occupied, seat.done, seat.mine])}
+                    data-fp={fingerprint([seat.occupied, seat.done, seat.mine, seat.represented, seat.represented_name])}
                     data-start={time(seat.seat_starts_at)}
                     data-end={time(seat.seat_ends_at)}
                   >
                     <time class="seat-time" datetime={seat.seat_starts_at.replace(' ', 'T')}>{time(seat.seat_starts_at)}–{time(seat.seat_ends_at)}</time>
                     <span class="seat-badge" data-live-badge hidden>În curs</span>
                     <span class="seat-state">
-                      {seat.mine ? 'Programarea dumneavoastră' : seat.done ? '✓ Bifat' : seat.occupied ? 'Ocupat' : 'Liber'}
+                      {seat.mine ? 'Programarea dumneavoastră' : seat.represented ? `${seat.done ? '✓ ' : ''}${seat.represented_name ?? 'Membru familie/grup'}` : seat.done ? '✓ Bifat' : seat.occupied ? 'Ocupat' : 'Liber'}
                     </span>
                   </li>
                 ))}
@@ -563,7 +589,12 @@ const prayerSections = PRAYERS
   .seat-info { display: grid; grid-template-columns: auto 1fr auto; align-items: baseline; gap: 0.2rem 0.75rem; }
   .seat-time { font-size: 1.15rem; font-weight: 750; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .seat-name { min-width: 0; overflow-wrap: anywhere; font-size: 1.15rem; font-weight: 650; }
+  /* Preot: numele este elementul principal (mare, accentuat); ora trece în plan secundar, fără a mări locul. */
+  .seat:not(.public-seat) .seat-time { font-size: 0.9rem; font-weight: 650; color: var(--text-muted); }
+  .seat:not(.public-seat) .seat-name { padding: 0.05rem 0.55rem; border-radius: 0.4rem; background: color-mix(in srgb, var(--accent) 16%, transparent); box-shadow: inset 3px 0 0 var(--accent); color: var(--text); font-size: 1.25rem; font-weight: 800; line-height: 1.2; letter-spacing: 0.01em; justify-self: start; }
+  .seat:not(.public-seat) { padding-block: 0.7rem; }
   .seat.free .seat-name { color: var(--text-muted); font-weight: 500; }
+  .seat:not(.public-seat).free .seat-name { padding: 0; background: none; box-shadow: none; font-size: 1rem; font-style: italic; font-weight: 500; }
   .seat-note { grid-column: 2 / -1; color: var(--text-muted); font-size: 0.85rem; }
   .seat-status { grid-column: 3; grid-row: 1; font-size: 0.85rem; font-weight: 700; text-transform: uppercase; }
   .seat[data-status='prezent'] .seat-status { color: var(--success); }
@@ -596,6 +627,12 @@ const prayerSections = PRAYERS
   .combo-input { width: 100%; }
   .combo-hint { margin: 0; color: var(--text-muted); font-size: 0.8rem; }
   .combo-field { position: relative; }
+  .live-clock { flex: none; padding: 0.05rem 0.4rem; border: 1px solid color-mix(in srgb, var(--success) 55%, transparent); border-radius: 999px; background: color-mix(in srgb, var(--success) 14%, transparent); color: var(--success); font-family: system-ui, sans-serif; font-size: 0.82rem; font-weight: 750; line-height: 1.3; font-variant-numeric: tabular-nums; letter-spacing: 0.02em; }
+  .public-seat.member { border-color: color-mix(in srgb, var(--accent) 60%, var(--border)); border-style: dashed; }
+  .public-seat.member .seat-state { color: var(--accent-strong); }
+  .member-call { scroll-margin-top: 5rem; }
+  .member-call-list { display: grid; gap: 0.25rem; min-width: 0; }
+  .member-call-list p { overflow-wrap: anywhere; }
   .combo-list { position: absolute; top: calc(100% + 0.25rem); left: 0; right: 0; z-index: 30; max-height: min(16rem, 45vh); margin: 0; padding: 0.3rem; overflow-y: auto; list-style: none; border: 1px solid var(--accent); border-radius: 0.6rem; background: var(--surface); box-shadow: var(--shadow), 0 0.75rem 1.5rem rgb(0 0 0 / 0.25); }
   .combo-list[hidden] { display: none; }
   .combo-option { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0.1rem 0.6rem; padding: 0.55rem 0.65rem; border-radius: 0.45rem; cursor: pointer; }
@@ -636,7 +673,7 @@ const prayerSections = PRAYERS
   .call-banner form { grid-column: 1 / -1; margin: 0; }
   .call-banner .btn { width: 100%; background: var(--accent-contrast); border-color: var(--accent-contrast); color: var(--accent); }
   /* Ecran fix (fără derularea paginii): pager orizontal Live → rugăciuni și/sau jumătățile programare/program. */
-  :global(body:has(.live-main.split)), :global(body:has(.live-pager.paged)) { height: 100vh; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
+  :global(body:has(.live-main.split)), :global(body:has(.live-pager.paged)) { height: 100vh; height: 100dvh; height: var(--app-height, 100dvh); display: flex; flex-direction: column; overflow: hidden; }
   :global(body:has(.live-main.split) .site-footer), :global(body:has(.live-pager.paged) .site-footer) { display: none; }
   :global(body:has(.live-main.split) .live-header), :global(body:has(.live-pager.paged) .live-header) { flex: none; }
   .live-pager.paged { position: relative; flex: 1 1 auto; min-height: 0; display: flex; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
@@ -734,7 +771,37 @@ const prayerSections = PRAYERS
   let realtimeConnected = false;
   let pollTimer: number | undefined;
   let refreshing = false;
-  let knownCall = main?.querySelector<HTMLElement>('#programarea-mea')?.dataset.callAt ?? '';
+  let knownCall = (() => {
+    const own = main?.querySelector<HTMLElement>('#programarea-mea')?.dataset.callAt ?? '';
+    const member = main?.querySelector<HTMLElement>('#chemare-membru')?.dataset.memberCallAt ?? '';
+    return own || member ? `${own}|${member}` : '';
+  })();
+
+  // Înălțimea reală a ecranului: la prima încărcare în portret unele telefoane raportează greșit `dvh` (bara de navigare).
+  function syncAppHeight() {
+    const height = Math.round(window.visualViewport?.height ?? window.innerHeight);
+    if (height > 0) document.documentElement.style.setProperty('--app-height', `${height}px`);
+  }
+  syncAppHeight();
+  requestAnimationFrame(syncAppHeight);
+  window.setTimeout(syncAppHeight, 300);
+  window.setTimeout(syncAppHeight, 1000);
+  window.addEventListener('resize', syncAppHeight);
+  window.addEventListener('orientationchange', () => window.setTimeout(syncAppHeight, 250));
+  window.addEventListener('pageshow', syncAppHeight);
+  window.visualViewport?.addEventListener('resize', syncAppHeight);
+
+  // Ceasul din antet (ora Bucureștiului, 24 h), sincronizat la schimbarea minutului.
+  const liveClock = document.querySelector<HTMLElement>('[data-live-clock]');
+  const clockFormat = new Intl.DateTimeFormat('ro-RO', { timeZone: 'Europe/Bucharest', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  function tickClock() {
+    if (liveClock) liveClock.textContent = clockFormat.format(new Date());
+    window.setTimeout(tickClock, 60_000 - (Date.now() % 60_000) + 50);
+  }
+  tickClock();
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && liveClock) liveClock.textContent = clockFormat.format(new Date());
+  });
 
   try {
     sessionStorage.removeItem(`scroll-position:${location.pathname}${location.search}`);
@@ -929,12 +996,14 @@ const prayerSections = PRAYERS
   }
 
   function announceCall() {
-    const callAt = main?.querySelector<HTMLElement>('#programarea-mea')?.dataset.callAt ?? '';
+    const own = main?.querySelector<HTMLElement>('#programarea-mea')?.dataset.callAt ?? '';
+    const member = main?.querySelector<HTMLElement>('#chemare-membru')?.dataset.memberCallAt ?? '';
+    const callAt = own || member ? `${own}|${member}` : '';
     if (callAt && callAt !== knownCall) {
       navigator.vibrate?.([300, 150, 300, 150, 300]);
       document.title = `🔔 ${baseTitle}`;
       showPage('live', 'auto');
-      main?.querySelector('#programarea-mea')?.scrollIntoView({ block: 'start' });
+      main?.querySelector(own ? '#programarea-mea' : '#chemare-membru')?.scrollIntoView({ block: 'start' });
     }
     if (!callAt) document.title = baseTitle;
     knownCall = callAt;
