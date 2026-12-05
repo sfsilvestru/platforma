@@ -20,6 +20,21 @@ const rule = (id: string, address: string, action: { type: string; value?: strin
 });
 
 describe('reguli Email Routing pe adresă', () => {
+  it('identifică apelul Cloudflare care a refuzat verificarea, fără a expune tokenul', async () => {
+    for (const failedCall of [1, 2]) {
+      let calls = 0;
+      const fetchImpl = (async () => {
+        calls++;
+        return new Response(JSON.stringify(calls === failedCall
+          ? { success: false, errors: [{ code: 10000, message: 'Authentication error' }] }
+          : { success: true, result: { enabled: true } }), { status: calls === failedCall ? 403 : 200 });
+      }) as typeof fetch;
+      const routing = createCloudflareRouting(config, fetchImpl);
+      await expect(routing.status()).rejects.toThrow(failedCall === 1 ? /Citirea stării Email Routing.*403.*10000/ : /Citirea regulii catch-all.*403.*10000/);
+      expect(calls).toBe(failedCall);
+    }
+  });
+
   it('citește doar regulile pentru o singură adresă, cu Workerul țintă', async () => {
     const { routing } = fakeCloudflare([
       rule('r1', 'Contact@Parohie.test', { type: 'worker', value: ['platforma-test'] }),

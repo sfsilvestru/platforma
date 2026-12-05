@@ -146,8 +146,20 @@ export function createCloudflareRouting(config: CloudflareRoutingConfig, fetchIm
     name: 'Cloudflare',
     workerName: config.workerName,
     async status() {
-      const settings = (await call<{ enabled?: boolean; status?: string }>('GET', zone)).result ?? {};
-      const catchAll = (await call<{ enabled?: boolean; actions?: { type?: string; value?: string[] }[] }>('GET', `${zone}/rules/catch_all`)).result ?? {};
+      let settings: { enabled?: boolean; status?: string };
+      try {
+        settings = (await call<typeof settings>('GET', zone)).result ?? {};
+      } catch (error) {
+        if (error instanceof MailRoutingError) throw new MailRoutingError(`Citirea stării Email Routing pentru zona configurată: ${error.message}`);
+        throw error;
+      }
+      let catchAll: { enabled?: boolean; actions?: { type?: string; value?: string[] }[] };
+      try {
+        catchAll = (await call<typeof catchAll>('GET', `${zone}/rules/catch_all`)).result ?? {};
+      } catch (error) {
+        if (error instanceof MailRoutingError) throw new MailRoutingError(`Citirea regulii catch-all pentru zona configurată: ${error.message}`);
+        throw error;
+      }
       const worker = catchAll.actions?.find((action) => action.type === 'worker')?.value?.[0] ?? null;
       return { enabled: Boolean(settings.enabled), status: settings.status ?? 'necunoscut', catchAllEnabled: Boolean(catchAll.enabled), catchAllWorker: worker };
     },
