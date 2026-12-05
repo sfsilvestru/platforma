@@ -177,6 +177,8 @@ const memberCalls = publicSessions.flatMap((session) => session.seats)
     name: seat.represented_name ?? 'un membru al familiei sau grupului',
     at: clock(seat.represented_call_at ?? ''),
     seat: time(seat.seat_starts_at),
+    slotId: seat.slot_id,
+    seatNumber: seat.seat_number,
   }));
 const myCard = myPlace && (() => {
   const { session, seat } = myPlace;
@@ -275,6 +277,28 @@ const prayerSections = PRAYERS
       <p class="live-empty">Astăzi nu există sesiuni de spovedanie la {selected.display_name}.</p>
     )}
 
+    {selected && !manager && memberCalls.length > 0 && (
+      <section id="chemare-membru" class="member-call" role="alert" aria-label="Chemări pentru membrii familiei sau grupului" data-live-patch data-fp={fingerprint(memberCalls)} data-member-call-at={memberCalls.map((call) => `${call.name}@${call.at}`).join(',')}>
+        <ul class="member-call-list">
+          {memberCalls.map((call) => (
+            <li>
+              <Bell size={18} aria-hidden="true" />
+              <p><strong>{call.name}</strong> este chemat(ă) <span>· {call.at} · locul {call.seat}</span></p>
+              {!readOnly && (
+                <form method="post" action="/api/spovedanie/sesiune" data-live-form>
+                  <input type="hidden" name="actiune" value="vazut-membru" />
+                  <input type="hidden" name="preot" value={selected.priest_key} />
+                  <input type="hidden" name="interval" value={call.slotId} />
+                  <input type="hidden" name="loc" value={call.seatNumber} />
+                  <button class="btn" type="submit" aria-label={`Confirmă chemarea pentru ${call.name}`}>Confirmă</button>
+                </form>
+              )}
+            </li>
+          ))}
+        </ul>
+        <p class="live-error" role="alert" data-live-error hidden></p>
+      </section>
+    )}
     {selected && !manager && myCard && (
       <section id="programarea-mea" class="my-card" aria-labelledby="my-card-title" data-live-patch data-fp={fingerprint(myCard)} data-call-at={myCard.callAt ?? ''}>
         {myCard.callAt && (
@@ -354,16 +378,6 @@ const prayerSections = PRAYERS
         )}
         <p class="live-error" role="alert" data-live-error hidden></p>
       </section>
-    )}
-    {selected && !manager && memberCalls.length > 0 && (
-      <div id="chemare-membru" class="call-banner member-call" role="alert" data-live-patch data-fp={fingerprint(memberCalls)} data-member-call-at={memberCalls.map((call) => `${call.name}@${call.at}`).join(',')}>
-        <Bell size={22} aria-hidden="true" />
-        <div class="member-call-list">
-          {memberCalls.map((call) => (
-            <p>Preotul îl cheamă pe <strong>{call.name}</strong> ({call.at}) · locul de la {call.seat}</p>
-          ))}
-        </div>
-      </div>
     )}
     {selected && !manager && !myCard && sessionCount > 0 && (
       <p class="live-meta">Nu aveți programare astăzi la acest preot; puteți urmări desfășurarea sesiunii.</p>
@@ -591,7 +605,7 @@ const prayerSections = PRAYERS
   .seat-name { min-width: 0; overflow-wrap: anywhere; font-size: 1.15rem; font-weight: 650; }
   /* Preot: numele este elementul principal (mare, accentuat); ora trece în plan secundar, fără a mări locul. */
   .seat:not(.public-seat) .seat-time { font-size: 0.9rem; font-weight: 650; color: var(--text-muted); }
-  .seat:not(.public-seat) .seat-name { padding: 0.05rem 0.55rem; border-radius: 0.4rem; background: color-mix(in srgb, var(--accent) 16%, transparent); box-shadow: inset 3px 0 0 var(--accent); color: var(--text); font-size: 1.25rem; font-weight: 800; line-height: 1.2; letter-spacing: 0.01em; justify-self: start; }
+  .seat:not(.public-seat) .seat-name { padding: 0.05rem 0.55rem; border-radius: 0.4rem; background: color-mix(in srgb, var(--accent) 16%, transparent); box-shadow: inset 3px 0 0 var(--accent); color: var(--text); font-size: 1.25rem; font-weight: 800; line-height: 1.2; letter-spacing: 0.01em; justify-self: start; max-width: 100%; overflow-wrap: break-word; word-break: normal; }
   .seat:not(.public-seat) { padding-block: 0.7rem; }
   .seat.free .seat-name { color: var(--text-muted); font-weight: 500; }
   .seat:not(.public-seat).free .seat-name { padding: 0; background: none; box-shadow: none; font-size: 1rem; font-style: italic; font-weight: 500; }
@@ -631,8 +645,13 @@ const prayerSections = PRAYERS
   .public-seat.member { border-color: color-mix(in srgb, var(--accent) 60%, var(--border)); border-style: dashed; }
   .public-seat.member .seat-state { color: var(--accent-strong); }
   .member-call { scroll-margin-top: 5rem; }
-  .member-call-list { display: grid; gap: 0.25rem; min-width: 0; }
-  .member-call-list p { overflow-wrap: anywhere; }
+  .member-call-list { margin: 0; padding: 0; display: grid; gap: 0.3rem; list-style: none; }
+  .member-call-list li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0.5rem; padding: 0.4rem 0.4rem 0.4rem 0.65rem; border-radius: 0.55rem; background: var(--accent); color: var(--accent-contrast); }
+  .member-call-list p { margin: 0; overflow-wrap: break-word; font-size: 0.95rem; line-height: 1.25; }
+  .member-call-list p span { opacity: 0.85; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .member-call-list form { margin: 0; }
+  .member-call-list .btn { min-height: 2.2rem; padding: 0.25rem 0.7rem; background: var(--accent-contrast); border-color: var(--accent-contrast); color: var(--accent); font-size: 0.88rem; }
+  .member-call .live-error { margin-top: 0.25rem; }
   .combo-list { position: absolute; top: calc(100% + 0.25rem); left: 0; right: 0; z-index: 30; max-height: min(16rem, 45vh); margin: 0; padding: 0.3rem; overflow-y: auto; list-style: none; border: 1px solid var(--accent); border-radius: 0.6rem; background: var(--surface); box-shadow: var(--shadow), 0 0.75rem 1.5rem rgb(0 0 0 / 0.25); }
   .combo-list[hidden] { display: none; }
   .combo-option { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0.1rem 0.6rem; padding: 0.55rem 0.65rem; border-radius: 0.45rem; cursor: pointer; }
@@ -696,6 +715,19 @@ const prayerSections = PRAYERS
   .split .live-top { container: live-top / size; min-height: 0; display: flex; flex-direction: column; gap: 0.4rem; overflow-y: auto; overscroll-behavior: contain; }
   .split .live-top > * { flex: none; }
   .split .live-top .my-card { flex: 1 0 auto; align-content: start; gap: 0.5rem; padding: 0.7rem; }
+  /* Chemările membrilor și programarea proprie împărt jumătatea de sus: programarea se compactează; doar peste ~3 chemări apare derularea. */
+  .split .live-top .member-call { flex: none; }
+  .split .live-top:has(.member-call) .my-card { flex: 0 1 auto; gap: 0.3rem; padding: 0.45rem 0.6rem; }
+  .split .live-top:has(.member-call) :is(.my-head h2, .my-hint, .my-notice) { display: none; }
+  .split .live-top:has(.member-call) .my-interval { font-size: 1.1rem; }
+  .split .live-top:has(.member-call) .my-stats { gap: 0.25rem; }
+  .split .live-top:has(.member-call) .my-stat { padding: 0.2rem 0.45rem; }
+  .split .live-top:has(.member-call) .my-stat span { font-size: 0.68rem; }
+  .split .live-top:has(.member-call) .my-stat strong { font-size: 0.92rem; }
+  .split .live-top:has(.member-call) .my-actions { gap: 0.25rem; }
+  .split .live-top:has(.member-call) :is(.my-actions .btn, .delay-form .input) { min-height: 2.05rem; padding: 0.2rem 0.4rem; font-size: 0.82rem; }
+  .split .live-top:has(.member-call) .call-banner { gap: 0.25rem 0.5rem; padding: 0.45rem 0.6rem; }
+  .split .live-top:has(.member-call) .call-banner p { font-size: 0.9rem; }
   .split .live-meta { overflow: hidden; font-size: 0.8rem; text-overflow: ellipsis; white-space: nowrap; }
   .split .live-schedule { min-height: 0; display: block; border: 2px solid var(--border); border-radius: 0.7rem; background: var(--surface); overflow: hidden; }
   .split .live-schedule-scroll { container: live-schedule / inline-size; height: 100%; align-content: start; gap: 0.3rem; padding: 0.4rem; overflow-y: auto; overscroll-behavior: contain; }
@@ -745,7 +777,7 @@ const prayerSections = PRAYERS
   }
   @media (min-width: 720px) {
     .live-header { padding-inline: max(1.5rem, calc((100% - 46rem) / 2)); }
-    .seat:not(.public-seat) { grid-template-columns: 1fr auto; align-items: center; }
+    .seat:not(.public-seat) { grid-template-columns: minmax(15rem, 1fr) minmax(0, auto); align-items: center; }
     .seat-actions { justify-content: flex-end; }
     .seat:has(.replace[open]) .seat-actions, .seat .notice-form { grid-column: 1 / -1; }
   }
@@ -1092,7 +1124,7 @@ const prayerSections = PRAYERS
     if (form.dataset.confirm && !window.confirm(form.dataset.confirm)) return;
     const submitter = event.submitter instanceof HTMLButtonElement ? event.submitter : null;
     const buttons = [...form.querySelectorAll<HTMLButtonElement>('button')];
-    const error = form.closest('[data-seat], #programarea-mea')?.querySelector<HTMLElement>('[data-live-error]');
+    const error = form.closest('[data-seat], #programarea-mea, #chemare-membru')?.querySelector<HTMLElement>('[data-live-error]');
     const body = new FormData(form, submitter);
     for (const button of buttons) button.disabled = true;
     if (error) error.hidden = true;

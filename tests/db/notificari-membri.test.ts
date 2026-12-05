@@ -70,6 +70,12 @@ describe('notificările membrilor pentru administratorul grupului', () => {
     const own = await as<{ mine: boolean; represented: boolean; represented_name: string | null }>(member,
       `select mine, represented, represented_name from public.confession_live_seats('alexandru_gherasim', ${day}) where seat_number = 1`);
     expect(own).toEqual([{ mine: true, represented: false, represented_name: null }]);
+
+    await expect(as(priest, 'select public.mark_represented_call_seen($1, 1)', [slot])).rejects.toThrow(/Neautorizat/);
+    await as(owner, 'select public.mark_represented_call_seen($1, 1)', [slot]);
+    const after = await as<{ represented_call_at: string | null }>(owner,
+      `select represented_call_at from public.confession_live_seats('alexandru_gherasim', ${day}) where seat_number = 1`);
+    expect(after).toEqual([{ represented_call_at: null }]);
   });
 });
 
