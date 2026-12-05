@@ -3,6 +3,9 @@
  * către Worker și adresele de destinație verificate, necesare doar redirecționării directe (`message.forward`).
  * Folosește API-ul Cloudflare cu un token limitat la Email Routing; nu modifică înregistrările DNS.
  */
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { loadIntegrationConfig } from '../integrations/config';
+
 export interface CloudflareRoutingConfig {
   apiToken: string;
   accountId: string;
@@ -44,6 +47,15 @@ const TIMEOUT_MS = 15_000;
 export function cloudflareRoutingFromValues(values: Record<string, string> | null): CloudflareRoutingConfig | null {
   if (!values?.apiToken || !values.accountId || !values.zoneId) return null;
   return { apiToken: values.apiToken, accountId: values.accountId, zoneId: values.zoneId, workerName: values.workerName?.trim() || null };
+}
+
+/** Adaptorul de rutare activ (consola developer), cu setările decriptate; `null` dacă este oprit sau neconfigurat. */
+export async function loadRoutingAdapter(supabase: SupabaseClient, encryptionKey: string | undefined): Promise<MailRoutingAdapter | null> {
+  const { data } = await supabase.rpc('developer_integration_configs');
+  const status = ((data ?? []) as { key: string; enabled: boolean }[]).find((row) => row.key === 'mail_dns.cloudflare');
+  if (!status?.enabled) return null;
+  const config = cloudflareRoutingFromValues(await loadIntegrationConfig(supabase, 'mail_dns.cloudflare', encryptionKey));
+  return config ? createCloudflareRouting(config) : null;
 }
 
 interface CloudflareEnvelope<T> {

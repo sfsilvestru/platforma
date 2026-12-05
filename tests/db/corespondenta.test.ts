@@ -286,6 +286,73 @@ describe('recepție, redirecționare și anunțuri', () => {
     expect(await as(developer, 'select * from public.mail_admin_forwards()')).toHaveLength(1);
   });
 
+  it('registrul arată toate adresele; dezactivarea developerului are prioritate față de titular și Cloudflare', async () => {
+    const parish = await createMailbox(developer, 'parohie', 'parohia', null, 'Parohia Test');
+    const personal = await createMailbox(developer, 'preot', 'pr.test', priest);
+    await as(developer, 'select public.mail_admin_set_member($1, $2, true)', [parish, await accountId(secondPriest)]);
+    await as(priest, 'select public.mail_set_forwarding($1, true, $2, $3)', [personal, seal('pr@gmail.test'), lookup('pr@gmail.test')]);
+    const [{ id: forward }] = await as<{ id: string }>(developer, 'select public.mail_add_forward($1, $2, $3) as id', [parish, seal('birou@example.test'), lookup('birou@example.test')]);
+    await expect(as(priest, 'select * from public.mail_admin_forward_registry()')).rejects.toThrow(/Neautorizat/);
+
+    const registry = () => as<{ source: string; forward_id: string | null; address: string; added_by_developer: boolean; owner_enabled: boolean; verified: boolean; blocked: boolean }>(
+      developer, 'select source::text, forward_id, address, added_by_developer, owner_enabled, verified, blocked from public.mail_admin_forward_registry()',
+    );
+    expect(await registry()).toEqual([
+      { source: 'parohie', forward_id: forward, address: seal('birou@example.test'), added_by_developer: true, owner_enabled: true, verified: true, blocked: false },
+      { source: 'preot', forward_id: null, address: seal('pr@gmail.test'), added_by_developer: false, owner_enabled: true, verified: false, blocked: false },
+    ]);
+
+    const routeOf = async (local: string) => (await server<{ forward_addresses: string[] }>('select forward_addresses from public.mail_inbound_route($1, null)', [lookup(local)]))[0].forward_addresses;
+    await as(developer, 'select public.mail_admin_set_forward_state($1, null, true)', [personal]);
+    expect(await routeOf('pr.test')).toEqual([seal('pr@gmail.test')]);
+
+    await as(developer, 'select public.mail_admin_set_forward_state(null, $1, false)', [forward]);
+    await as(developer, 'select public.mail_admin_set_forward_state($1, null, false)', [personal]);
+    expect(await routeOf('parohia')).toEqual([]);
+    expect(await routeOf('pr.test')).toEqual([]);
+    expect(await server('select * from public.mail_relay_sender($1)', [lookup('birou@example.test')])).toEqual([]);
+    expect(await server('select * from public.mail_relay_sender($1)', [lookup('pr@gmail.test')])).toEqual([]);
+    const [mine] = await as<{ forward_verified: boolean }>(priest, `select forward_verified from public.mail_my_mailboxes() where kind = 'preot'`);
+    expect(mine.forward_verified).toBe(false);
+
+    // Titularul nu poate ocoli blocarea: nici eliminând și adăugând din nou adresa, nici prin verificarea Cloudflare.
+    await as(secondPriest, 'select public.mail_remove_forward($1)', [forward]);
+    await as(secondPriest, 'select public.mail_add_forward($1, $2, $3)', [parish, seal('birou@example.test'), lookup('birou@example.test')]);
+    await as(priest, 'select public.mail_set_forwarding($1, true, $2, $3)', [personal, seal('pr@gmail.test'), lookup('pr@gmail.test')]);
+    await as(developer, 'select public.mail_admin_mark_verified($1)', [[lookup('birou@example.test'), lookup('pr@gmail.test')]]);
+    expect(await routeOf('parohia')).toEqual([]);
+    expect(await routeOf('pr.test')).toEqual([]);
+    expect((await registry()).every((row) => row.blocked)).toBe(true);
+
+    await as(developer, 'select public.mail_admin_set_forward_state($1, null, true)', [personal]);
+    expect(await routeOf('pr.test')).toEqual([seal('pr@gmail.test')]);
+    const [{ forward_id: again }] = (await registry()).filter((row) => row.source === 'parohie');
+    await as(developer, 'select public.mail_remove_forward($1)', [again]);
+    await as(secondPriest, 'select public.mail_add_forward($1, $2, $3)', [parish, seal('birou@example.test'), lookup('birou@example.test')]);
+    expect((await registry()).find((row) => row.source === 'parohie')).toMatchObject({ verified: false, blocked: false });
+  });
+
+  it('preotul își alege o singură dată adresa personală; developerul o poate modifica', async () => {
+    const info = (actor: string) => as<{ can_claim: boolean; domain: string; relay_local: string }>(actor, 'select * from public.mail_address_claim_info()');
+    const claim = (actor: string, local: string) => as<{ id: string }>(actor, 'select public.mail_claim_address($1, $2) as id', [seal(local), lookup(local)]);
+    expect(await info(priest)).toEqual([{ can_claim: true, domain: 'parohie.example.test', relay_local: 'platforma' }]);
+    expect((await info(parishioner))[0].can_claim).toBe(false);
+    await expect(claim(parishioner, 'enorias')).rejects.toThrow(/Neautorizat/);
+
+    await createMailbox(developer, 'preot', 'pr.doi', secondPriest);
+    expect((await info(secondPriest))[0].can_claim).toBe(false);
+    await expect(claim(priest, 'pr.doi')).rejects.toThrow(/duplicate key/);
+    const [{ id: box }] = await claim(priest, 'pr.test');
+    expect((await info(priest))[0].can_claim).toBe(false);
+    await expect(claim(priest, 'pr.altul')).rejects.toThrow(/Neautorizat/);
+    expect((await myMailboxes(priest)).find((row) => row.kind === 'preot')).toMatchObject({ mailbox_id: box, can_send_external: true });
+
+    await expect(as(priest, 'select public.mail_admin_set_address($1, $2, $3)', [box, seal('pr.nou'), lookup('pr.nou')])).rejects.toThrow(/Neautorizat/);
+    await as(developer, 'select public.mail_admin_set_address($1, $2, $3)', [box, seal('pr.nou'), lookup('pr.nou')]);
+    expect(await server('select mailbox_id from public.mail_inbound_route($1, null)', [lookup('pr.nou')])).toEqual([{ mailbox_id: box }]);
+    expect(await server('select mailbox_id from public.mail_inbound_route($1, null)', [lookup('pr.test')])).toEqual([]);
+  });
+
   it('anunțul cere `corespondenta.anunturi`, ajunge în căsuța fiecăruia și pune în coadă trimiterile externe', async () => {
     const parish = await createMailbox(developer, 'parohie', 'parohia', null, 'Parohia Test');
     await as(developer, 'select public.mail_admin_set_member($1, $2, true)', [parish, await accountId(priest)]);

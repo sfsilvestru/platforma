@@ -24,7 +24,7 @@ export const INTEGRATIONS = [
     label: 'E-mail prin Brevo',
     fields: [
       { key: 'apiKey', label: 'API key', secret: true },
-      { key: 'fromAddress', label: 'Adresă expeditor', secret: false },
+      { key: 'fromAddress', label: 'Adresă expeditor implicită', secret: false },
       { key: 'fromName', label: 'Nume expeditor', secret: false },
     ],
     required: ['apiKey', 'fromAddress'],
@@ -33,7 +33,7 @@ export const INTEGRATIONS = [
     key: 'email.cloudflare',
     label: 'E-mail prin Cloudflare Email Service',
     fields: [
-      { key: 'fromAddress', label: 'Adresă expeditor', secret: false },
+      { key: 'fromAddress', label: 'Adresă expeditor implicită', secret: false },
       { key: 'fromName', label: 'Nume expeditor', secret: false },
     ],
     required: ['fromAddress'],

@@ -1,6 +1,6 @@
 import type { APIRoute } from 'astro';
 import { isSameOrigin, isUuid, jsonResponse, personalDataUnavailableResponse } from '../../../lib/http';
-import { normalizeEmail } from '../../../lib/mail/addresses';
+import { normalizeEmail, normalizeLocalPart } from '../../../lib/mail/addresses';
 import { mailRpcError } from '../../../lib/mail/endpoint';
 import { reveal, sealWithLookup } from '../../../lib/personal-data/cipher';
 
@@ -36,6 +36,19 @@ export const POST: APIRoute = async ({ request, url, locals }) => {
   if (body.action === 'forward_remove') {
     if (!isUuid(body.forward)) return jsonResponse({ error: 'Cerere invalidă.' }, 400);
     const { error } = await locals.supabase.rpc('mail_remove_forward', { p_forward: body.forward });
+    return error ? mailRpcError(error) : jsonResponse({ ok: true });
+  }
+  if (body.action === 'claim_address') {
+    const local = normalizeLocalPart(body.local_part);
+    if (!local) return jsonResponse({ error: 'Adresa conține doar litere mici, cifre, „.”, „-”, „_” (ex. ioan.popescu).' }, 400);
+    if (!locals.personalData) return personalDataUnavailableResponse();
+    const { data } = await locals.supabase.rpc('mail_address_claim_info');
+    const info = ((data ?? []) as { can_claim: boolean; relay_local: string }[])[0];
+    if (!info?.can_claim) return jsonResponse({ error: 'Nu vă puteți alege o adresă personală.' }, 403);
+    if (local === info.relay_local) return jsonResponse({ error: 'Adresa este rezervată platformei.' }, 409);
+    const sealed = await sealWithLookup(locals.personalData, 'email', local);
+    const { error } = await locals.supabase.rpc('mail_claim_address', { p_local_part: sealed.value, p_local_lookup: sealed.lookup });
+    if (error?.code === '23505') return jsonResponse({ error: 'Adresa este deja folosită. Alegeți alta.' }, 409);
     return error ? mailRpcError(error) : jsonResponse({ ok: true });
   }
 

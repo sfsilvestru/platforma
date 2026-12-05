@@ -1,6 +1,8 @@
 ---
+import { Trash } from '@lucide/astro';
+import { APP_CONFIG_ENCRYPTION_KEY } from 'astro:env/server';
 import IntegrationGroup from './IntegrationGroup.astro';
-import { INTEGRATIONS } from '../../lib/integrations/config';
+import { INTEGRATIONS, loadIntegrationConfig, type IntegrationKey } from '../../lib/integrations/config';
 import { loadRequestMailStore } from '../../lib/mail/request-store';
 import { reveal } from '../../lib/personal-data/cipher';
 
@@ -21,128 +23,236 @@ interface MailboxRow {
   owner_account_id: number | null;
   owner_name: string | null;
   is_active: boolean;
-  forward_enabled: boolean;
-  forward_address: string | null;
-  forward_verified: boolean;
   members: { account_id: number; display_name: string }[];
 }
 interface TemplateRow { id: string; name: string; subject: string; body: string }
-interface ForwardRow { forward_id: string; mailbox_id: string; address: string; verified: boolean }
+interface RegistryRow {
+  source: 'parohie' | 'preot';
+  mailbox_id: string;
+  forward_id: string | null;
+  address: string;
+  owner_name: string | null;
+  owner_account_id: number | null;
+  added_by_developer: boolean;
+  owner_enabled: boolean;
+  verified: boolean;
+  blocked: boolean;
+}
+interface IntegrationStatus { key: string; enabled: boolean; configured: boolean }
 
-const [settingsResult, mailboxesResult, templatesResult, forwardsResult] = readOnly
-  ? [null, null, null, null]
+const [settingsResult, mailboxesResult, templatesResult, registryResult, integrationsResult] = readOnly
+  ? [null, null, null, null, null]
   : await Promise.all([
     supabase.rpc('mail_admin_settings'),
     supabase.rpc('mail_admin_mailboxes'),
     supabase.rpc('mail_templates_list'),
-    supabase.rpc('mail_admin_forwards'),
+    supabase.rpc('mail_admin_forward_registry'),
+    supabase.rpc('developer_integration_configs'),
   ]);
-const loadError = settingsResult?.error || mailboxesResult?.error || templatesResult?.error || forwardsResult?.error;
+const loadError = settingsResult?.error || mailboxesResult?.error || templatesResult?.error || registryResult?.error;
 if (loadError) console.error('Panou developer: corespondența nu a putut fi încărcată', { code: loadError.code });
 const settings = ((settingsResult?.data ?? []) as SettingsRow[])[0]
   ?? { domain: null, relay_local: 'platforma', inbound_enabled: false, forward_mode: 'platforma', storage_primary: null };
-const forwards = await Promise.all(((forwardsResult?.data ?? []) as ForwardRow[]).map(async (row) => ({
-  ...row,
-  plain: (await reveal(cipher, 'email', row.address)) ?? '',
-})));
 const mailboxes = await Promise.all(
   ((mailboxesResult?.data ?? []) as MailboxRow[]).map(async (row) => ({
     ...row,
     local: (await reveal(cipher, 'email', row.local_part)) ?? '',
     owner: await reveal(cipher, 'display_name', row.owner_name),
-    forward: await reveal(cipher, 'email', row.forward_address),
     memberNames: await Promise.all(row.members.map(async (member) => ({
       account_id: member.account_id,
       name: (await reveal(cipher, 'display_name', member.display_name)) ?? '',
     }))),
   })),
 );
+const domainSuffix = `@${settings.domain ?? '…'}`;
+const parishBoxes = mailboxes.filter((box) => box.kind === 'parohie');
+const parishBox = parishBoxes[0] ?? null;
+const parishAddress = parishBox?.local && settings.domain ? `${parishBox.local}@${settings.domain}` : null;
+const parishLabel = parishAddress ?? `contact${domainSuffix}`;
+const relayAddress = `${settings.relay_local}${domainSuffix}`;
+
+const registry = await Promise.all(((registryResult?.data ?? []) as RegistryRow[]).map(async (row) => {
+  const name = (await reveal(cipher, 'display_name', row.owner_name)) ?? '';
+  const box = parishBoxes.length > 1 ? parishBoxes.find((item) => item.mailbox_id === row.mailbox_id)?.name : null;
+  const source = row.source === 'preot'
+    ? `Preot: ${name} (adresă privată)`
+    : `${row.added_by_developer ? 'Developer' : `Membru: ${name}${row.owner_account_id ? ` (ID ${row.owner_account_id})` : ''}`}${box ? ` · ${box}` : ''}`;
+  const state = row.blocked
+    ? { label: 'Dezactivată (developer)', ok: 'false' }
+    : !row.verified
+      ? { label: 'Neconfirmată', ok: 'false' }
+      : !row.owner_enabled ? { label: 'Oprită de titular', ok: 'neutral' } : { label: 'Activă', ok: 'true' };
+  return { ...row, plain: (await reveal(cipher, 'email', row.address)) ?? '', source, state, active: row.verified && !row.blocked };
+}));
+const activeForwards = registry.filter((row) => row.state.ok === 'true').length;
+
+// Furnizorul de trimitere activ și expeditorul lui implicit (invitații, notificări).
+const integrationStatuses = (integrationsResult?.data ?? []) as IntegrationStatus[];
+const activeProvider = integrationStatuses.find((row) => row.key.startsWith('email.') && row.enabled) ?? null;
+const configuredProvider = integrationStatuses.find((row) => row.key.startsWith('email.') && row.configured) ?? null;
+const providerName = (key: string) => INTEGRATIONS.find((integration) => integration.key === key)?.label ?? key;
+let defaultSender: string | null = null;
+if (activeProvider) {
+  try {
+    const values = await loadIntegrationConfig(supabase, activeProvider.key as IntegrationKey, APP_CONFIG_ENCRYPTION_KEY);
+    defaultSender = values?.fromAddress?.trim().toLowerCase() || null;
+  } catch {
+    defaultSender = null;
+  }
+}
+const routingEnabled = integrationStatuses.some((row) => row.key === 'mail_dns.cloudflare' && row.enabled);
+
 const templates = (templatesResult?.data ?? []) as TemplateRow[];
 const storageReady = readOnly ? false : (await loadRequestMailStore()) !== null;
 const providerReady = readOnly ? false : await email.isConfigured();
 const disabled = readOnly;
 const keysWith = (prefix: string) => INTEGRATIONS.map((integration) => integration.key).filter((key) => key.startsWith(prefix));
-const relayAddress = settings.domain ? `${settings.relay_local}@${settings.domain}` : `${settings.relay_local}@…`;
+const providerText = activeProvider
+  ? `${providerName(activeProvider.key)}: activ`
+  : configuredProvider
+    ? `${providerName(configuredProvider.key)}: configurat, dar oprit – bifați „Activată” la furnizor (mai jos)`
+    : 'neconfigurat – completați furnizorul mai jos, salvați și bifați „Activată”';
 ---
 
 <div class="mail-admin" data-mail-admin>
   <p class="alert alert-error feedback" role="alert" hidden data-feedback></p>
   {loadError && <p class="alert alert-error" role="alert">Configurarea corespondenței nu a putut fi încărcată.</p>}
 
-  <section class="card dev-block" aria-labelledby="titlu-coresp-stare">
-    <h2 id="titlu-coresp-stare">Corespondență – stare și domeniu</h2>
+  <section class="card dev-block" aria-labelledby="titlu-coresp-adrese">
+    <h2 id="titlu-coresp-adrese">Adrese și circuitul e-mailurilor</h2>
     <ul class="checks">
       <li data-ok={String(storageReady)}>Stocare criptată .eml (adaptor activ mai jos + secret <code>MAIL_ENCRYPTION_KEY</code>): {storageReady ? 'disponibilă' : 'lipsește'}</li>
       <li data-ok={String(Boolean(cipher))}>Criptarea datelor personale (<code>PERSONAL_DATA_ENCRYPTION_KEY</code>): {cipher ? 'disponibilă' : 'lipsește'}</li>
-      <li data-ok={String(providerReady)}>Furnizor de trimitere activ (mai jos): {providerReady ? 'configurat' : 'neconfigurat'}</li>
-      <li data-ok={String(settings.inbound_enabled)}>Recepția prin Cloudflare Email Routing: {settings.inbound_enabled ? 'activă' : 'oprită'}</li>
+      <li data-ok={String(providerReady)}>Furnizor de trimitere: {providerText}</li>
+      {activeProvider && (
+        <li data-ok={String(Boolean(defaultSender && defaultSender === parishAddress))}>
+          Expeditor implicit (invitații, notificări): {defaultSender ?? 'necunoscut'}
+          {defaultSender !== parishAddress && ` – recomandat ${parishLabel}`}
+        </li>
+      )}
+      <li data-ok={String(Boolean(parishAddress))}>Căsuța parohiei: {parishAddress ?? 'fără adresă – completați „Adresa parohiei” mai jos'}</li>
+      <li data-ok={String(settings.inbound_enabled)}>
+        Recepția e-mailurilor externe: {settings.inbound_enabled ? 'activă' : 'oprită – bifați „Primește e-mailuri externe” după ce Cloudflare Email Routing trimite adresele domeniului către Worker'}
+      </li>
+      <li data-ok={String(activeForwards > 0)}>Adrese active care primesc copii: {activeForwards}</li>
     </ul>
-    <form class="grid-form" data-mail-settings>
-      <fieldset disabled={disabled}>
-        <label class="field"><span>Domeniul adreselor</span><input class="input" name="domain" value={settings.domain ?? ''} placeholder="bisericasfantulsilvestru.ro" maxlength="253" /></label>
-        <label class="field"><span>Adresa de redirecționare (partea dinaintea @)</span><input class="input" name="relay_local" value={settings.relay_local} required maxlength="64" /></label>
-        <label class="check"><input type="checkbox" name="inbound_enabled" checked={settings.inbound_enabled} /> Primește e-mailuri externe (regula „Send to a Worker” este configurată în Cloudflare)</label>
-        <div class="actions"><button class="btn btn-primary" type="submit">Salvează</button></div>
+
+    <form data-mail-settings>
+      <fieldset class="address-fields" disabled={disabled}>
+        <input type="hidden" name="parish_mailbox" value={parishBox?.mailbox_id ?? ''} />
+        <label class="field wide">
+          <span>Domeniul adreselor</span>
+          <input class="input" name="domain" value={settings.domain ?? ''} placeholder="bisericasfantulsilvestru.ro" maxlength="253" />
+        </label>
+        <label class="field">
+          <span>Adresa parohiei (căsuța comună)</span>
+          <span class="suffixed"><input class="input" name="parish_local" value={parishBox?.local ?? ''} placeholder="contact" maxlength="64" /><span>{domainSuffix}</span></span>
+          <small class="muted">Aici scriu enoriașii; de aici pleacă invitațiile și mesajele parohiei.</small>
+        </label>
+        <label class="field">
+          <span>Adresa platformei (redirecționare)</span>
+          <span class="suffixed"><input class="input" name="relay_local" value={settings.relay_local} required placeholder="platforma" maxlength="64" /><span>{domainSuffix}</span></span>
+          <small class="muted">De aici sosesc copiile în adresele înregistrate; „Reply” se întoarce aici.</small>
+        </label>
+        <label class="check"><input type="checkbox" name="inbound_enabled" checked={settings.inbound_enabled} /> Primește e-mailuri externe (Cloudflare Email Routing trimite adresele domeniului către Worker)</label>
+        <div class="actions"><button class="btn btn-primary" type="submit">Salvează adresele</button></div>
       </fieldset>
     </form>
+
+    <details class="flow">
+      <summary>Cum circulă e-mailurile</summary>
+      <ol>
+        <li>Oricine scrie la <code>{parishLabel}</code>: mesajul apare în căsuța comună a parohiei din platformă, iar fiecare adresă activă din registru primește o copie de la <code>{relayAddress}</code>, cu expeditorul în subiect (<code>[ion@exemplu.ro] Subiect</code>).</li>
+        <li>„Reply” din adresa înregistrată ajunge la <code>{relayAddress}</code>; platforma trimite răspunsul expeditorului de la <code>{parishLabel}</code> și îl salvează în Trimise. Adresele neînregistrate sunt ignorate.</li>
+        <li>Invitațiile și notificările pleacă de la expeditorul implicit al furnizorului, care trebuie să fie <code>{parishLabel}</code>.</li>
+        <li>Fiecare preot își alege o dată adresa personală (<code>numepreot{domainSuffix}</code>) în <code>/corespondenta</code>: mesajele primite ajung în căsuța lui și, dacă își setează o adresă privată confirmată aici, o copie de la <code>{relayAddress}</code>. Mesajele preotului către enoriași pleacă de la adresa lui; fără adresă, preotul scrie din căsuța parohiei.</li>
+        <li>Furnizorul de trimitere trebuie să aibă domeniul <code>{settings.domain ?? '…'}</code> autentificat (DKIM/SPF), pentru toate adresele de mai sus.</li>
+      </ol>
+    </details>
+  </section>
+
+  <section class="card dev-block" aria-labelledby="titlu-coresp-registru" data-registry data-routing={String(routingEnabled)}>
+    <h2 id="titlu-coresp-registru">Adrese înregistrate pentru primirea e-mailurilor</h2>
+    <p class="muted intro">
+      Adresele active primesc copii ale mesajelor sosite la adresa parohiei (sau, pentru adresa privată a unui preot, la adresa
+      lui), de la <code>{relayAddress}</code>, și pot răspunde prin „Reply”. Adresele adăugate de membri sau setate de preoți
+      încep să primească după activarea de aici. Dezactivarea de aici este prioritară: titularul nu o poate reactiva, nici
+      eliminând și adăugând din nou adresa.
+    </p>
+    {parishBoxes.length === 0 ? (
+      <p class="muted">Salvați întâi adresa parohiei (mai sus) pentru a înregistra adrese.</p>
+    ) : (
+      <form class="register" data-forward-add>
+        <fieldset disabled={disabled}>
+          <legend>Înregistrează o adresă de primire</legend>
+          {parishBoxes.length > 1 ? (
+            <label class="field"><span>Căsuța</span>
+              <select class="input" name="mailbox">{parishBoxes.map((box) => <option value={box.mailbox_id}>{box.name}</option>)}</select>
+            </label>
+          ) : <input type="hidden" name="mailbox" value={parishBox!.mailbox_id} />}
+          <label class="field grow"><span class="sr-only">Adresa de e-mail</span>
+            <input class="input" name="address" type="email" maxlength="254" placeholder="secretariat@exemplu.ro" required />
+          </label>
+          <button class="btn btn-primary" type="submit">Înregistrează și activează</button>
+        </fieldset>
+      </form>
+    )}
+    {registry.length === 0 ? <p class="muted">Nicio adresă înregistrată.</p> : (
+      <div class="dev-table-wrap">
+        <table class="dev-table registry">
+          <thead><tr><th>Adresă</th><th>Sursă</th><th>Forward efectiv</th><th>Cloudflare</th><th class="right">Control developer</th></tr></thead>
+          <tbody>
+            {registry.map((row) => (
+              <tr>
+                <td class="wrap"><code>{row.plain}</code></td>
+                <td>{row.source}</td>
+                <td><span class="state" data-ok={row.state.ok}>{row.state.label}</span></td>
+                <td><span class="state" data-ok="neutral" data-cloudflare={row.plain}>{routingEnabled ? '…' : '—'}</span></td>
+                <td class="right">
+                  <span class="row-actions">
+                    {row.active ? (
+                      <button type="button" class="btn small-btn danger-btn" data-forward-state="false" data-mailbox={row.mailbox_id} data-forward={row.forward_id ?? ''} disabled={disabled}>Dezactivează</button>
+                    ) : (
+                      <button type="button" class="btn small-btn" data-forward-state="true" data-mailbox={row.mailbox_id} data-forward={row.forward_id ?? ''} disabled={disabled}>Activează</button>
+                    )}
+                    {row.forward_id && (
+                      <button type="button" class="btn small-btn icon-btn" data-forward-remove={row.forward_id} data-address={row.plain} disabled={disabled} aria-label={`Elimină ${row.plain}`} title="Elimină"><Trash size={16} aria-hidden="true" /></button>
+                    )}
+                  </span>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    )}
+    {routingEnabled && (
+      <div class="dns-actions">
+        <button type="button" class="btn" data-dns="dns_register" disabled={disabled}>Înregistrează adresele în Cloudflare</button>
+        <button type="button" class="btn" data-dns="dns_sync" disabled={disabled}>Preia verificările din Cloudflare</button>
+        <p class="muted note" role="status" aria-live="polite" data-dns-status></p>
+      </div>
+    )}
   </section>
 
   <IntegrationGroup
     id="coresp-trimitere"
     title="Trimitere – furnizorul de e-mail"
-    intro="Un singur furnizor este activ: activarea unuia îl oprește pe celălalt; setările celorlalți rămân salvate. Platforma trimite de la adresa implicită, de la adresele căsuțelor și de la adresa de redirecționare, deci domeniul trebuie autentificat la furnizor. „Testează” verifică cheia fără a trimite un mesaj (folosește și valorile completate, nesalvate)."
+    intro="Un singur furnizor este activ: după „Salvează configurarea”, bifați „Activată” (activarea unuia îl oprește pe celălalt; setările celorlalți rămân salvate). „Testează” verifică cheia fără a trimite un mesaj (folosește și valorile completate, nesalvate)."
     keys={keysWith('email.')}
-  />
-
-  <IntegrationGroup
-    id="coresp-dns"
-    title="DNS, recepție și redirecționare"
-    intro="Adaptorul Cloudflare este opțional: verifică Email Routing, trimite toate adresele domeniului către Worker (catch-all) și înregistrează adresele de redirecționare ca destinații, necesare doar redirecționării directe."
-    keys={keysWith('mail_dns.')}
-  >
-    <form class="grid-form mode-form" data-forward-mode>
-      <fieldset disabled={disabled}>
-        <legend>Redirecționarea mesajelor primite</legend>
-        <label class="check">
-          <input type="radio" name="forward_mode" value="platforma" checked={settings.forward_mode === 'platforma'} />
-          <span>Prin platformă (recomandat): o copie pleacă prin furnizorul de trimitere de la <code>{relayAddress}</code>, cu adresa expeditorului în subiect; „Reply” din adresa înregistrată pleacă în numele căsuței.</span>
-        </label>
-        <label class="check">
-          <input type="radio" name="forward_mode" value="direct" checked={settings.forward_mode === 'direct'} />
-          <span>Directă prin Cloudflare Email Routing: mesajul original, cu expeditorul enoriașului; doar către destinații verificate în Cloudflare. Un răspuns obișnuit ar pleca de pe adresa personală.</span>
-        </label>
-        <div class="actions"><button class="btn btn-primary" type="submit">Salvează modul</button></div>
-      </fieldset>
-    </form>
-    <div class="dns-actions">
-      <button type="button" class="btn" data-dns="dns_route" disabled={disabled}>Catch-all către Worker</button>
-      <button type="button" class="btn" data-dns="dns_register" disabled={disabled}>Înregistrează adresele de redirecționare</button>
-      <button type="button" class="btn" data-dns="dns_sync" disabled={disabled}>Preia verificările din Cloudflare</button>
-      <p class="muted note" role="status" aria-live="polite" data-dns-status></p>
-    </div>
-  </IntegrationGroup>
-
-  <IntegrationGroup
-    id="coresp-stocare"
-    title="Stocarea originalelor .eml"
-    intro="Fișierele se criptează în Worker (MAIL_ENCRYPTION_KEY) înainte de a ajunge la adaptor. Adaptorul principal primește mesajele noi; celelalte adaptoare active rămân folosite pentru citirea și ștergerea mesajelor vechi. La schimbarea stocării păstrați vechiul adaptor activ cât timp există mesaje în el."
-    keys={keysWith('mail_storage.')}
-    primaryKey={settings.storage_primary}
   />
 
   <section class="card dev-block" aria-labelledby="titlu-coresp-casute">
     <h2 id="titlu-coresp-casute">Căsuțe de e-mail</h2>
     <p class="muted intro">
-      Căsuța comună a parohiei este vizibilă membrilor asignați aici și poate avea mai multe adrese de redirecționare (diferite
-      de adresele personale ale preoților), gestionate aici sau de membri. Fiecare preot poate avea o căsuță personală și o
-      singură adresă privată de redirecționare, aleasă de el. Adresele adăugate de membri sau de preoți primesc copii și pot
-      răspunde prin <code>{relayAddress}</code> doar după confirmare (aici sau prin „Preia verificările din Cloudflare”).
-      Enoriașii au automat o căsuță internă (fără adresă).
+      Căsuța comună a parohiei este vizibilă membrilor asignați aici. Căsuța personală a unui preot apare când preotul își alege
+      adresa în <code>/corespondenta</code> sau când o creați aici; adresele se pot modifica doar de aici. Enoriașii au automat o
+      căsuță internă (fără adresă).
     </p>
     {mailboxes.length === 0 ? <p class="muted">Nu există căsuțe.</p> : (
       <div class="dev-table-wrap">
         <table class="dev-table">
-          <thead><tr><th>Căsuță</th><th>Adresă</th><th>Redirecționare</th><th>Membri</th><th class="center">Activă</th></tr></thead>
+          <thead><tr><th>Căsuță</th><th>Adresă</th><th>Membri</th><th class="center">Activă</th></tr></thead>
           <tbody>
             {mailboxes.map((box) => (
               <tr>
@@ -150,38 +260,13 @@ const relayAddress = settings.domain ? `${settings.relay_local}@${settings.domai
                   <strong>{box.kind === 'parohie' ? box.name : box.owner}</strong>
                   <code>{box.kind === 'parohie' ? 'comună (parohie)' : `personală · ID ${box.owner_account_id}`}</code>
                 </td>
-                <td class="wrap">{box.local}{settings.domain ? `@${settings.domain}` : ''}</td>
-                <td class="wrap">
-                  {box.kind === 'parohie' ? (
-                    <>
-                      <ul class="members">
-                        {forwards.filter((item) => item.mailbox_id === box.mailbox_id).map((item) => (
-                          <li>
-                            <span>{item.plain}</span>
-                            <label class="check small">
-                              <input type="checkbox" data-forward-verify={item.forward_id} checked={item.verified} disabled={disabled} />
-                              Confirmată
-                            </label>
-                            <button type="button" class="btn small-btn" data-forward-remove={item.forward_id} disabled={disabled}>Elimină</button>
-                          </li>
-                        ))}
-                      </ul>
-                      <form class="member-form" data-forward-add={box.mailbox_id}>
-                        <label class="sr-only" for={`redirectionare-${box.mailbox_id}`}>Adresă de redirecționare</label>
-                        <input class="input wide-input" id={`redirectionare-${box.mailbox_id}`} name="address" type="email" maxlength="254" placeholder="adresa@exemplu.ro" required disabled={disabled} />
-                        <button class="btn small-btn" type="submit" disabled={disabled}>Adaugă</button>
-                      </form>
-                    </>
-                  ) : box.forward ? (
-                    <>
-                      <span>{box.forward}</span>
-                      <code>{box.forward_enabled ? 'activată de titular' : 'oprită de titular'}</code>
-                      <label class="check small">
-                        <input type="checkbox" data-verify={box.mailbox_id} checked={box.forward_verified} disabled={disabled} />
-                        Confirmată
-                      </label>
-                    </>
-                  ) : <span class="muted">—</span>}
+                <td>
+                  <form class="address-form" data-address-form={box.mailbox_id}>
+                    <label class="sr-only" for={`adresa-${box.mailbox_id}`}>Adresa căsuței</label>
+                    <input class="input" id={`adresa-${box.mailbox_id}`} name="local_part" value={box.local} required maxlength="64" disabled={disabled} />
+                    <span class="suffix">{domainSuffix}</span>
+                    <button class="btn small-btn" type="submit" disabled={disabled}>Salvează</button>
+                  </form>
                 </td>
                 <td>
                   <ul class="members">
@@ -223,6 +308,40 @@ const relayAddress = settings.domain ? `${settings.relay_local}@${settings.domai
     </form>
   </section>
 
+  <IntegrationGroup
+    id="coresp-dns"
+    title="DNS, recepție și redirecționare"
+    intro="Adaptorul Cloudflare este opțional: verifică Email Routing, trimite toate adresele domeniului către Worker (catch-all) și înregistrează adresele din registru ca destinații, necesare doar redirecționării directe."
+    keys={keysWith('mail_dns.')}
+  >
+    <form class="grid-form mode-form" data-forward-mode>
+      <fieldset disabled={disabled}>
+        <legend>Redirecționarea mesajelor primite</legend>
+        <label class="check">
+          <input type="radio" name="forward_mode" value="platforma" checked={settings.forward_mode === 'platforma'} />
+          <span>Prin platformă (recomandat): o copie pleacă prin furnizorul de trimitere de la <code>{relayAddress}</code>, cu adresa expeditorului în subiect; „Reply” din adresa înregistrată pleacă în numele căsuței.</span>
+        </label>
+        <label class="check">
+          <input type="radio" name="forward_mode" value="direct" checked={settings.forward_mode === 'direct'} />
+          <span>Directă prin Cloudflare Email Routing: mesajul original, cu expeditorul enoriașului; doar către destinații verificate în Cloudflare. Un răspuns obișnuit ar pleca de pe adresa personală.</span>
+        </label>
+        <div class="actions"><button class="btn btn-primary" type="submit">Salvează modul</button></div>
+      </fieldset>
+    </form>
+    <div class="dns-actions">
+      <button type="button" class="btn" data-dns="dns_route" disabled={disabled}>Catch-all către Worker</button>
+      <p class="muted note" role="status" aria-live="polite" data-dns-status></p>
+    </div>
+  </IntegrationGroup>
+
+  <IntegrationGroup
+    id="coresp-stocare"
+    title="Stocarea originalelor .eml"
+    intro="Fișierele se criptează în Worker (MAIL_ENCRYPTION_KEY) înainte de a ajunge la adaptor. Adaptorul principal primește mesajele noi; celelalte adaptoare active rămân folosite pentru citirea și ștergerea mesajelor vechi. La schimbarea stocării păstrați vechiul adaptor activ cât timp există mesaje în el."
+    keys={keysWith('mail_storage.')}
+    primaryKey={settings.storage_primary}
+  />
+
   <section class="card dev-block" aria-labelledby="titlu-coresp-sabloane">
     <h2 id="titlu-coresp-sabloane">Șabloane de mesaje</h2>
     <p class="muted intro">Șabloanele apar la compunere în căsuțele parohiei și ale preoților. Textul este simplu (fără HTML).</p>
@@ -262,18 +381,41 @@ const relayAddress = settings.domain ? `${settings.relay_local}@${settings.domai
   .checks li[data-ok='true'] { color: var(--success); }
   .checks li[data-ok='false'] { color: var(--danger); }
   fieldset { min-width: 0; margin: 0; padding: 0; border: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: 0.75rem; align-items: end; }
+  .address-fields { align-items: start; }
+  .field { display: grid; gap: 0.3rem; min-width: 0; }
+  .field small { font-size: 0.78rem; }
+  .suffixed { display: flex; align-items: center; gap: 0.35rem; min-width: 0; }
+  .suffixed .input { flex: 1 1 6rem; min-width: 0; }
+  .suffixed > span, .suffix { color: var(--text-muted); font-size: 0.85rem; overflow-wrap: anywhere; }
+  .flow { margin-top: 1rem; padding-top: 0.8rem; border-top: 1px solid var(--border); font-size: 0.9rem; }
+  .flow summary { cursor: pointer; font-weight: 700; color: var(--accent-strong); }
+  .flow summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+  .flow ol { display: grid; gap: 0.45rem; margin: 0.6rem 0 0; padding-left: 1.3rem; }
+  .flow code { overflow-wrap: anywhere; }
+  .register { margin-bottom: 1rem; padding: 0.9rem 1rem; border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 0.45rem; background: var(--surface); }
+  .register fieldset { display: flex; flex-wrap: wrap; align-items: end; gap: 0.5rem; }
+  .register legend { margin-bottom: 0.5rem; font-weight: 700; }
+  .register .grow { flex: 1 1 16rem; }
+  .state { display: inline-block; padding: 0.15rem 0.45rem; border: 1px solid currentColor; border-radius: 0.3rem; font-size: 0.78rem; white-space: nowrap; }
+  .state[data-ok='true'] { color: var(--success); }
+  .state[data-ok='false'] { color: var(--danger); }
+  .state[data-ok='neutral'] { color: var(--text-muted); }
+  .registry .right, .registry th.right { text-align: right; }
+  .row-actions { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.35rem; }
+  .danger-btn { color: var(--danger); border-color: currentColor; }
+  .icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 2.25rem; padding: 0; }
+  .address-form { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; }
+  .address-form .input { min-height: 2.25rem; max-width: 10rem; padding: 0.3rem 0.5rem; }
   .wide, .actions, .check { grid-column: 1 / -1; }
   .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.5rem; }
   .check { display: flex; gap: 0.5rem; align-items: center; }
   .check input { accent-color: var(--accent); }
-  .check.small { margin-top: 0.3rem; font-size: 0.8rem; }
   .wrap { overflow-wrap: anywhere; }
   .members { display: grid; gap: 0.3rem; margin: 0 0 0.4rem; padding: 0; list-style: none; }
   .members li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.4rem; }
   .members code { display: inline; }
   .member-form { display: flex; gap: 0.35rem; }
   .member-form .input { min-height: 2.25rem; max-width: 8rem; padding: 0.3rem 0.5rem; }
-  .member-form .wide-input { max-width: 15rem; }
   .mode-form { margin-top: 1rem; padding-top: 0.9rem; border-top: 1px solid var(--border); }
   .mode-form legend { margin-bottom: 0.5rem; font-weight: 700; }
   .mode-form .check { align-items: flex-start; }
@@ -311,7 +453,14 @@ const relayAddress = settings.domain ? `${settings.relay_local}@${settings.domai
     event.preventDefault();
     const form = event.currentTarget as HTMLFormElement;
     const data = values(form);
-    void send({ action: 'settings', domain: data.domain?.trim() || null, relay_local: data.relay_local, inbound_enabled: form.querySelector<HTMLInputElement>('[name="inbound_enabled"]')?.checked ?? false });
+    void send({
+      action: 'settings',
+      domain: data.domain?.trim() || null,
+      relay_local: data.relay_local?.trim(),
+      parish_local: data.parish_local?.trim() || null,
+      parish_mailbox: data.parish_mailbox || null,
+      inbound_enabled: form.querySelector<HTMLInputElement>('[name="inbound_enabled"]')?.checked ?? false,
+    });
   });
 
   const createForm = panel?.querySelector<HTMLFormElement>('[data-mailbox-create]');
@@ -329,21 +478,30 @@ const relayAddress = settings.domain ? `${settings.relay_local}@${settings.domai
   for (const input of panel?.querySelectorAll<HTMLInputElement>('[data-active]') ?? []) {
     input.addEventListener('change', () => void send({ action: 'update_mailbox', mailbox: input.dataset.active, is_active: input.checked }));
   }
-  for (const input of panel?.querySelectorAll<HTMLInputElement>('[data-verify]') ?? []) {
-    input.addEventListener('change', () => void send({ action: 'update_mailbox', mailbox: input.dataset.verify, forward_verified: input.checked }));
-  }
-  for (const form of panel?.querySelectorAll<HTMLFormElement>('[data-forward-add]') ?? []) {
+  for (const form of panel?.querySelectorAll<HTMLFormElement>('[data-address-form]') ?? []) {
     form.addEventListener('submit', (event) => {
       event.preventDefault();
-      void send({ action: 'forward_add', mailbox: form.dataset.forwardAdd, address: values(form).address });
+      const local = values(form).local_part?.trim();
+      if (local && window.confirm(`Schimbați adresa căsuței în ${local}? Mesajele trimise la vechea adresă nu vor mai ajunge în platformă.`)) {
+        void send({ action: 'set_address', mailbox: form.dataset.addressForm, local_part: local });
+      }
     });
   }
-  for (const input of panel?.querySelectorAll<HTMLInputElement>('[data-forward-verify]') ?? []) {
-    input.addEventListener('change', () => void send({ action: 'forward_verify', forward: input.dataset.forwardVerify, verified: input.checked }));
+  panel?.querySelector<HTMLFormElement>('[data-forward-add]')?.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const data = values(event.currentTarget as HTMLFormElement);
+    void send({ action: 'forward_add', mailbox: data.mailbox, address: data.address?.trim() });
+  });
+  for (const button of panel?.querySelectorAll<HTMLButtonElement>('[data-forward-state]') ?? []) {
+    button.addEventListener('click', () => {
+      const active = button.dataset.forwardState === 'true';
+      if (!active && !window.confirm('Dezactivați adresa? Titularul nu o va putea reactiva.')) return;
+      void send({ action: 'forward_state', mailbox: button.dataset.mailbox || null, forward: button.dataset.forward || null, active });
+    });
   }
   for (const button of panel?.querySelectorAll<HTMLButtonElement>('[data-forward-remove]') ?? []) {
     button.addEventListener('click', () => {
-      if (window.confirm('Eliminați adresa de redirecționare?')) void send({ action: 'forward_remove', forward: button.dataset.forwardRemove });
+      if (window.confirm(`Eliminați ${button.dataset.address ?? 'adresa'} din registru?`)) void send({ action: 'forward_remove', forward: button.dataset.forwardRemove });
     });
   }
 
@@ -351,8 +509,8 @@ const relayAddress = settings.domain ? `${settings.relay_local}@${settings.domai
     event.preventDefault();
     void send({ action: 'adapters', forward_mode: values(event.currentTarget as HTMLFormElement).forward_mode });
   });
-  const dnsStatus = panel?.querySelector<HTMLElement>('[data-dns-status]');
   for (const button of panel?.querySelectorAll<HTMLButtonElement>('[data-dns]') ?? []) {
+    const dnsStatus = button.closest('.dns-actions')?.querySelector<HTMLElement>('[data-dns-status]');
     button.addEventListener('click', async () => {
       if (button.dataset.dns === 'dns_route' && !window.confirm('Regula catch-all va trimite toate adresele domeniului către Worker (adresele necunoscute sunt respinse de platformă). Continuați?')) return;
       button.disabled = true;
@@ -360,6 +518,25 @@ const relayAddress = settings.domain ? `${settings.relay_local}@${settings.domai
       const result = await postJson('/api/developer/corespondenta', { action: button.dataset.dns });
       button.disabled = false;
       if (dnsStatus) dnsStatus.textContent = result.ok ? String(result.data.message ?? 'Gata.') : result.error;
+    });
+  }
+
+  // Starea destinațiilor în Cloudflare se citește după afișare, ca pagina să nu aștepte API-ul extern.
+  const registry = panel?.querySelector<HTMLElement>('[data-registry]');
+  const cloudflareCells = [...(registry?.querySelectorAll<HTMLElement>('[data-cloudflare]') ?? [])];
+  if (registry?.dataset.routing === 'true' && cloudflareCells.length) {
+    void postJson('/api/developer/corespondenta', { action: 'dns_status' }).then((result) => {
+      const labels: Record<string, [string, string]> = {
+        confirmata: ['Confirmată', 'true'],
+        in_asteptare: ['În așteptare', 'false'],
+        neinregistrata: ['Neînregistrată', 'neutral'],
+      };
+      const states = new Map(result.ok ? (result.data.statuses as { email: string; state: string }[]).map((item) => [item.email, item.state]) : []);
+      for (const cell of cloudflareCells) {
+        const [label, ok] = result.ok ? labels[states.get(cell.dataset.cloudflare ?? '') ?? 'neinregistrata'] : ['Indisponibil', 'false'];
+        cell.textContent = label;
+        cell.dataset.ok = ok;
+      }
     });
   }
   for (const form of panel?.querySelectorAll<HTMLFormElement>('[data-member-add]') ?? []) {

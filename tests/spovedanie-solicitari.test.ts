@@ -61,4 +61,18 @@ describe('chemarea înlocuitorului', () => {
     expect(response?.status).toBe(200);
     expect(rpc).toHaveBeenCalledWith('mark_confession_call_seen', { p_slot: slot, p_seat: 3 });
   });
+
+  it('ascunde chemarea doar pentru contul curent', async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: null, error: null });
+    const slot = '11111111-1111-4111-8111-111111111111';
+    const url = new URL('http://localhost:8787/api/spovedanie/sesiune');
+    const req = new Request(url, {
+      method: 'POST',
+      headers: { Origin: url.origin, Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ preot: 'alexandru_gherasim', interval: slot, loc: '2', actiune: 'ascunde-chemare' }),
+    });
+    const response = await session?.({ request: req, url, locals: { supabase: { rpc } } } as unknown as Parameters<NonNullable<APIRoute>>[0]);
+    expect(response?.status).toBe(200);
+    expect(rpc).toHaveBeenCalledWith('hide_confession_call', { p_slot: slot, p_seat: 2 });
+  });
 });

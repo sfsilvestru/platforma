@@ -2,9 +2,8 @@ import type { APIRoute } from 'astro';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { APP_CONFIG_ENCRYPTION_KEY } from 'astro:env/server';
 import { isSameOrigin, isUuid, jsonResponse, personalDataUnavailableResponse } from '../../../lib/http';
-import { loadIntegrationConfig } from '../../../lib/integrations/config';
 import { normalizeDomain, normalizeEmail, normalizeLocalPart } from '../../../lib/mail/addresses';
-import { cloudflareRoutingFromValues, createCloudflareRouting, MailRoutingError, type MailRoutingAdapter } from '../../../lib/mail/cloudflare-routing';
+import { loadRoutingAdapter, MailRoutingError } from '../../../lib/mail/cloudflare-routing';
 import { mailRpcError } from '../../../lib/mail/endpoint';
 import { isMailStorageKey } from '../../../lib/mail/runtime';
 import { sealWithLookup, type PersonalDataCipher } from '../../../lib/personal-data/cipher';
@@ -12,24 +11,26 @@ import { sealWithLookup, type PersonalDataCipher } from '../../../lib/personal-d
 const fail = (error: string) => jsonResponse({ error }, 400);
 const text = (value: unknown, max: number) => (typeof value === 'string' && value.length <= max ? value : null);
 const account = (value: unknown) => (typeof value === 'number' || typeof value === 'string') && /^\d{6,9}$/.test(String(value)) ? Number(value) : null;
+const DEFAULT_PARISH_NAME = 'Parohia Sfântul Silvestru';
+const RELAY_CONFLICT = 'Adresa platformei (redirecționare) trebuie să fie diferită de adresele căsuțelor.';
 
-/** Adaptorul de rutare activ (Cloudflare), cu setările decriptate; `null` dacă este oprit sau neconfigurat. */
-async function loadRouting(supabase: SupabaseClient): Promise<MailRoutingAdapter | null> {
-  const { data } = await supabase.rpc('developer_integration_configs');
-  const status = ((data ?? []) as { key: string; enabled: boolean }[]).find((row) => row.key === 'mail_dns.cloudflare');
-  if (!status?.enabled) return null;
-  const config = cloudflareRoutingFromValues(await loadIntegrationConfig(supabase, 'mail_dns.cloudflare', APP_CONFIG_ENCRYPTION_KEY));
-  return config ? createCloudflareRouting(config) : null;
+/** Părțile locale ale căsuțelor existente, decriptate (pentru a evita suprapunerea cu adresa platformei). */
+async function mailboxLocals(supabase: SupabaseClient, cipher: PersonalDataCipher): Promise<string[]> {
+  const { data, error } = await supabase.rpc('mail_admin_mailboxes');
+  if (error) throw error;
+  return Promise.all(((data ?? []) as { local_part: string }[]).map((row) => cipher.open('email', row.local_part)));
 }
 
-/** Toate adresele de redirecționare (ale preoților și ale căsuțelor comune), decriptate. */
+async function currentRelay(supabase: SupabaseClient): Promise<string | null> {
+  const { data } = await supabase.rpc('mail_admin_settings');
+  return ((data ?? []) as { relay_local: string }[])[0]?.relay_local ?? null;
+}
+
+/** Toate adresele din registrul de redirecționare (ale preoților și ale căsuțelor comune), decriptate. */
 async function forwardAddresses(supabase: SupabaseClient, cipher: PersonalDataCipher): Promise<string[]> {
-  const [boxes, forwards] = await Promise.all([supabase.rpc('mail_admin_mailboxes'), supabase.rpc('mail_admin_forwards')]);
-  if (boxes.error || forwards.error) throw new MailRoutingError('Adresele de redirecționare nu au putut fi citite.');
-  const sealed = [
-    ...((boxes.data ?? []) as { forward_address: string | null }[]).map((row) => row.forward_address),
-    ...((forwards.data ?? []) as { address: string }[]).map((row) => row.address),
-  ].filter((value): value is string => Boolean(value));
+  const { data, error } = await supabase.rpc('mail_admin_forward_registry');
+  if (error) throw new MailRoutingError('Adresele de redirecționare nu au putut fi citite.');
+  const sealed = ((data ?? []) as { address: string }[]).map((row) => row.address);
   return [...new Set(await Promise.all(sealed.map((value) => cipher.open('email', value))))];
 }
 
@@ -43,8 +44,46 @@ export const POST: APIRoute = async ({ request, url, locals }) => {
     case 'settings': {
       const domain = body.domain ? normalizeDomain(body.domain) : null;
       const relay = normalizeLocalPart(body.relay_local);
-      if ((body.domain && !domain) || !relay || typeof body.inbound_enabled !== 'boolean') return fail('Domeniu sau adresă de redirecționare invalide.');
+      const parishLocal = body.parish_local ? normalizeLocalPart(body.parish_local) : null;
+      const parishBox = body.parish_mailbox ?? null;
+      if ((body.domain && !domain) || !relay || typeof body.inbound_enabled !== 'boolean'
+        || (body.parish_local && !parishLocal) || (parishBox !== null && !isUuid(parishBox))) {
+        return fail('Domeniu sau adrese invalide (litere mici, cifre, „.”, „-”, „_”).');
+      }
+      if (!cipher) return personalDataUnavailableResponse();
+      const boxes = await mailboxLocals(supabase, cipher).catch(() => null);
+      if (!boxes) return fail('Căsuțele nu au putut fi citite.');
+      if (relay === parishLocal || boxes.includes(relay)) return fail(RELAY_CONFLICT);
       const { error } = await supabase.rpc('mail_admin_save_settings', { p_domain: domain, p_relay_local: relay, p_inbound_enabled: body.inbound_enabled });
+      if (error) return mailRpcError(error);
+      if (!parishLocal) return jsonResponse({ ok: true });
+      const sealed = await sealWithLookup(cipher, 'email', parishLocal);
+      const { error: addressError } = parishBox
+        ? await supabase.rpc('mail_admin_set_address', { p_mailbox: parishBox, p_local_part: sealed.value, p_local_lookup: sealed.lookup })
+        : await supabase.rpc('mail_admin_create_mailbox', {
+          p_kind: 'parohie', p_name: DEFAULT_PARISH_NAME, p_owner_account: null, p_local_part: sealed.value, p_local_lookup: sealed.lookup,
+        });
+      if (addressError?.code === '23505') return jsonResponse({ error: 'Adresa parohiei este deja folosită de altă căsuță.' }, 409);
+      return addressError ? mailRpcError(addressError) : jsonResponse({ ok: true });
+    }
+    case 'set_address': {
+      const local = normalizeLocalPart(body.local_part);
+      if (!isUuid(body.mailbox) || !local) return fail('Adresa conține doar litere mici, cifre, „.”, „-”, „_”.');
+      if (!cipher) return personalDataUnavailableResponse();
+      if (local === await currentRelay(supabase)) return fail(RELAY_CONFLICT);
+      const sealed = await sealWithLookup(cipher, 'email', local);
+      const { error } = await supabase.rpc('mail_admin_set_address', { p_mailbox: body.mailbox, p_local_part: sealed.value, p_local_lookup: sealed.lookup });
+      if (error?.code === '23505') return jsonResponse({ error: 'Adresa este deja folosită de altă căsuță.' }, 409);
+      return error ? mailRpcError(error) : jsonResponse({ ok: true });
+    }
+    case 'forward_state': {
+      const mailbox = body.mailbox ?? null;
+      const forward = body.forward ?? null;
+      if ((mailbox !== null && !isUuid(mailbox)) || (forward !== null && !isUuid(forward)) || (!mailbox && !forward)
+        || typeof body.active !== 'boolean') {
+        return fail('Cerere invalidă.');
+      }
+      const { error } = await supabase.rpc('mail_admin_set_forward_state', { p_mailbox: mailbox, p_forward: forward, p_active: body.active });
       return error ? mailRpcError(error) : jsonResponse({ ok: true });
     }
     case 'adapters': {
@@ -61,10 +100,13 @@ export const POST: APIRoute = async ({ request, url, locals }) => {
       if (!isUuid(body.mailbox) || !address) return fail('Introduceți o adresă de e-mail validă.');
       if (!cipher) return personalDataUnavailableResponse();
       const sealed = await sealWithLookup(cipher, 'email', address);
-      const { error } = await supabase.rpc('mail_add_forward', { p_mailbox: body.mailbox, p_address: sealed.value, p_lookup: sealed.lookup });
+      const { data, error } = await supabase.rpc('mail_add_forward', { p_mailbox: body.mailbox, p_address: sealed.value, p_lookup: sealed.lookup });
       if (error?.code === '23505') return jsonResponse({ error: 'Adresa este deja folosită (de un preot sau de o căsuță).' }, 409);
       if (error?.code === '23514') return jsonResponse({ error: 'O căsuță comună poate avea cel mult 10 adrese de redirecționare.' }, 400);
-      return error ? mailRpcError(error) : jsonResponse({ ok: true });
+      if (error) return mailRpcError(error);
+      // Adresa înregistrată de developer este activă imediat (inclusiv dacă fusese dezactivată anterior).
+      const { error: stateError } = await supabase.rpc('mail_admin_set_forward_state', { p_mailbox: null, p_forward: data, p_active: true });
+      return stateError ? mailRpcError(stateError) : jsonResponse({ ok: true });
     }
     case 'forward_remove': {
       if (!isUuid(body.forward)) return fail('Cerere invalidă.');
@@ -78,9 +120,10 @@ export const POST: APIRoute = async ({ request, url, locals }) => {
     }
     case 'dns_route':
     case 'dns_register':
+    case 'dns_status':
     case 'dns_sync': {
       try {
-        const routing = await loadRouting(supabase);
+        const routing = await loadRoutingAdapter(supabase, APP_CONFIG_ENCRYPTION_KEY);
         if (!routing) return fail('Activați și configurați mai întâi adaptorul Cloudflare (DNS și Email Routing).');
         if (body.action === 'dns_route') {
           await routing.routeAllToWorker();
@@ -88,6 +131,14 @@ export const POST: APIRoute = async ({ request, url, locals }) => {
         }
         if (!cipher) return personalDataUnavailableResponse();
         const destinations = await routing.listDestinations();
+        if (body.action === 'dns_status') {
+          const known = new Map(destinations.map((item) => [item.email, item.verified]));
+          const statuses = (await forwardAddresses(supabase, cipher)).map((address) => ({
+            email: address,
+            state: !known.has(address) ? 'neinregistrata' : known.get(address) ? 'confirmata' : 'in_asteptare',
+          }));
+          return jsonResponse({ statuses });
+        }
         if (body.action === 'dns_register') {
           const known = new Set(destinations.map((item) => item.email));
           const missing = (await forwardAddresses(supabase, cipher)).filter((address) => !known.has(address));
@@ -115,6 +166,7 @@ export const POST: APIRoute = async ({ request, url, locals }) => {
         return fail('Completați tipul, adresa (litere mici, cifre, „.”, „-”, „_”) și numele sau ID-ul preotului.');
       }
       if (!cipher) return personalDataUnavailableResponse();
+      if (local === await currentRelay(supabase)) return fail(RELAY_CONFLICT);
       const sealed = await sealWithLookup(cipher, 'email', local);
       const { data, error } = await supabase.rpc('mail_admin_create_mailbox', {
         p_kind: kind,
