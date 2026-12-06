@@ -182,6 +182,17 @@ function sendBlocked(row: ManagedUser, kind: SendKind): string | undefined {
             </select>
           </div>
         </div>
+        <div class="row" data-parishioner-fields>
+          <div class="field">
+            <label for="creare-cota-familie">Membri de familie permiși</label>
+            <input class="input" id="creare-cota-familie" name="familyMemberQuota" type="number" min="0" max="50" value="0" />
+            <span class="hint">O cotă pozitivă acordă automat administrarea familiei.</span>
+          </div>
+          <div class="field">
+            <label for="creare-cota-social">Membri de grup social permiși</label>
+            <input class="input" id="creare-cota-social" name="socialMemberQuota" type="number" min="0" max="50" value="0" />
+          </div>
+        </div>
 
         <label class="exception" hidden data-exception-wrap>
           <input type="checkbox" name="passwordException" data-exception />
@@ -504,6 +515,8 @@ function sendBlocked(row: ManagedUser, kind: SendKind): string | undefined {
   const input = (name: string) => form?.querySelector<HTMLInputElement>(`[name="${name}"]`);
   const emailInput = input('email');
   const displayNameInput = input('displayName');
+  const roleInput = form?.querySelector<HTMLSelectElement>('select[name="role"]');
+  const parishionerFields = form?.querySelector<HTMLElement>('[data-parishioner-fields]');
   const passwordInput = input('password');
   const exception = form?.querySelector<HTMLInputElement>('[data-exception]');
   const exceptionWrap = form?.querySelector<HTMLElement>('[data-exception-wrap]');
@@ -519,6 +532,12 @@ function sendBlocked(row: ManagedUser, kind: SendKind): string | undefined {
 
   function updateMode() {
     const hasEmail = Boolean(emailInput?.value.trim());
+    const isParishioner = !roleInput || roleInput.value === 'enorias';
+    if (parishionerFields) parishionerFields.hidden = !isParishioner;
+    for (const quota of parishionerFields?.querySelectorAll<HTMLInputElement>('input') ?? []) {
+      quota.disabled = !isParishioner;
+      if (!isParishioner) quota.value = '0';
+    }
     if (exception && exceptionWrap) {
       exceptionWrap.hidden = !hasEmail || !canCreate;
       if (!hasEmail || !canCreate) exception.checked = false;
@@ -545,6 +564,7 @@ function sendBlocked(row: ManagedUser, kind: SendKind): string | undefined {
   }
 
   emailInput?.addEventListener('input', updateMode);
+  roleInput?.addEventListener('change', updateMode);
   exception?.addEventListener('change', updateMode);
   updateMode();
 
@@ -582,6 +602,8 @@ function sendBlocked(row: ManagedUser, kind: SendKind): string | undefined {
       phone: value('phone'),
       email: value('email'),
       role,
+      familyMemberQuota: Number(value('familyMemberQuota') || 0),
+      socialMemberQuota: Number(value('socialMemberQuota') || 0),
     };
     const current = mode();
     const password = passwordInput?.value ?? '';

@@ -25,6 +25,7 @@ beforeEach(async () => {
      values ($1, $2, 'familie', now(), now()), ($1, $3, 'familie', now(), now())`,
     [group, owner, member],
   );
+  await db.query('update public.group_members set is_admin = true where group_id = $1 and profile_id = $2', [group, owner]);
 });
 
 const as = async <T extends Record<string, unknown> = Record<string, unknown>>(actor: string, sql: string, params: unknown[] = []) =>
@@ -55,6 +56,19 @@ describe('notificările membrilor pentru administratorul grupului', () => {
     await db.query("update public.confession_notices set created_at = now() - interval '2 minutes'");
     await as(priest, 'select public.call_confession_attendee($1, 1)', [slot]);
     expect(await as(priest, 'select topic from public.claim_push_messages(10)')).toEqual([{ topic: 'chemare' }]);
+  });
+
+  it('administratorul secundar poate activa notificările și este destinatar', async () => {
+    await as(owner, 'select public.set_group_member_admin($1, $2, true)', [group, member]);
+    await as(member, 'select public.save_push_subscription($1, $2)', [lookup('telefon-membru'), seal('{"endpoint":"m"}')]);
+    await as(owner, 'select public.save_push_subscription($1, $2)', [lookup('telefon-parinte'), seal('{"endpoint":"p"}')]);
+    await as(owner, 'select public.set_group_forward_notifications($1, true)', [group]);
+    expect(await as(member, 'select forward_notifications from public.group_notification_settings()'))
+      .toEqual([{ forward_notifications: true }]);
+    const slot = await todaySlotWithMember();
+    await as(priest, 'select public.call_confession_attendee($1, 1)', [slot]);
+    expect(await as<{ topic: string }>(priest, 'select topic from public.claim_push_messages(10)'))
+      .toEqual([{ topic: 'chemare' }, { topic: 'chemare' }]);
   });
 
   it('administratorul vede în Live locul membrului și chemarea lui', async () => {

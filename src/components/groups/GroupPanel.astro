@@ -34,7 +34,7 @@ function memberState(member: GroupMember): string {
     {group.status === 'aprobat' && !group.is_active && ' · inactiv (dreptul de administrare a fost retras)'}
   </p>
   <p class="muted">
-    Conturi noi: {group.created_members} create din {group.quota_approved} aprobate
+    Membri în cotă: {group.created_members} din {group.quota_approved}
     {quotaPending && ` · cerere în așteptare pentru ${group.quota_requested}`}.
   </p>
   <p class="alert dev-feedback" role="status" aria-live="polite" hidden data-feedback></p>
@@ -68,6 +68,11 @@ function memberState(member: GroupMember): string {
               {!member.is_owner && member.consented && member.approved && group.is_active && (
                 <a class="btn small-btn" href={`/grupuri/spovedanie?membru=${member.profile_id}`}>Spovedanie</a>
               )}
+              {member.consented && member.approved && group.is_active && (
+                <button type="button" class="btn small-btn" data-admin-toggle={member.profile_id} data-enabled={member.is_owner ? '1' : '0'}>
+                  {member.is_owner ? 'Revocă administrarea' : 'Fă administrator'}
+                </button>
+              )}
               {!member.is_owner && canManage && (member.has_own_access || !member.created_by_group) && (
                 <button type="button" class="btn small-btn" data-remove={member.profile_id} data-name={member.display_name}>Elimină</button>
               )}
@@ -82,12 +87,10 @@ function memberState(member: GroupMember): string {
     <div class="group-forms">
       <form class="group-form" data-action="invita" novalidate>
         <h3>Adaugă un enoriaș cu cont</h3>
-        <p class="muted">
-          Cereți persoanei ID-ul contului (din meniul contului). Ea va trebui să accepte din profil{!isFamily && ', iar parohia să aprobe'}.
-        </p>
+        <p class="muted">Introduceți e-mailul, numele vizual exact, telefonul sau ID-ul contului. Persoana acceptă din profil{!isFamily && ', iar parohia aprobă'}.</p>
         <div class="field">
-          <label for={`${prefix}-cont`}>ID cont</label>
-          <input class="input" id={`${prefix}-cont`} name="accountId" inputmode="numeric" pattern="[0-9]{6,8}" required autocomplete="off" />
+          <label for={`${prefix}-cont`}>Identificator</label>
+          <input class="input" id={`${prefix}-cont`} name="identifier" required autocomplete="off" />
         </div>
         <button type="submit" class="btn btn-primary">Trimite invitația</button>
       </form>
@@ -96,7 +99,7 @@ function memberState(member: GroupMember): string {
         <h3>Creează un membru nou</h3>
         <p class="muted">
           {remaining > 0
-            ? `Mai puteți crea ${remaining} ${remaining === 1 ? 'cont' : 'conturi'}.`
+            ? `Mai puteți adăuga sau crea ${remaining} ${remaining === 1 ? 'membru' : 'membri'}.`
             : 'Cota aprobată a fost atinsă; cereți o cotă mai mare mai jos.'}
         </p>
         <fieldset disabled={remaining === 0}>
@@ -127,8 +130,8 @@ function memberState(member: GroupMember): string {
       </form>
 
       <form class="group-form" data-action="cota" novalidate>
-        <h3>Cotă de membri noi</h3>
-        <p class="muted">Numărul total de conturi noi pe care doriți să le creați; se aprobă de parohie.</p>
+        <h3>Cotă de membri</h3>
+        <p class="muted">Numărul total de membri doriți în grup; invitațiile și conturile create se includ. Suplimentarea se aprobă de parohie.</p>
         <div class="field">
           <label for={`${prefix}-cota`}>Număr total dorit</label>
           <input class="input" id={`${prefix}-cota`} name="quota" type="number" min={group.quota_approved + 1} max="50" required />
@@ -172,4 +175,5 @@ function memberState(member: GroupMember): string {
       box.disabled = false;
     });
   }
+
 </script>

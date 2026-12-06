@@ -8,7 +8,6 @@ import '../../styles/developer.css';
 
 const { supabase, functions, personalData, readOnly, profile } = Astro.locals;
 const isParishioner = profile?.role === 'enorias' && !profile.is_developer;
-const canFamily = isParishioner && functions.has('familie.administrare');
 const canSocial = isParishioner && functions.has('grupuri_sociale.solicitare');
 
 const [groupsResult, representedResult] = readOnly
@@ -22,6 +21,7 @@ const groups = await revealRows(personalData, (groupsResult.data ?? []) as MyGro
 const owned = groups.filter((group) => group.is_owner);
 const ownedFamily = owned.find((group) => group.kind === 'familie');
 const ownedSocial = owned.filter((group) => group.kind === 'social');
+const canFamily = isParishioner && (functions.has('familie.administrare') || Boolean(ownedFamily));
 const belongsToFamily = groups.some((group) => group.kind === 'familie');
 
 const membersByGroup = new Map<string, GroupMember[]>();
@@ -92,9 +92,9 @@ const represented = await revealRows(
                 <input class="input" id="familie-nume" name="name" required minlength="2" maxlength="80" autocomplete="off" />
               </div>
               <div class="field">
-                <label for="familie-cota">Câți membri noi doriți să creați (fără cont existent)</label>
-                <input class="input" id="familie-cota" name="quota" type="number" min="0" max="20" value="0" />
-                <span class="muted hint">Numărul se aprobă de parohie; membrii cu cont existent nu intră în cotă.</span>
+                <label for="familie-cota">Câți membri doriți să adăugați sau să creați</label>
+                <input class="input" id="familie-cota" name="quota" type="number" min="0" max="50" value="0" />
+                <span class="muted hint">Invitațiile și conturile create consumă aceeași cotă; suplimentarea se aprobă de parohie.</span>
               </div>
               <button type="submit" class="btn btn-primary" disabled={readOnly}>Creează familia</button>
             </form>
@@ -121,8 +121,9 @@ const represented = await revealRows(
               <input class="input" id="social-nume" name="name" required minlength="2" maxlength="80" autocomplete="off" />
             </div>
             <div class="field">
-              <label for="social-cota">Câte conturi noi doriți să creați</label>
-              <input class="input" id="social-cota" name="quota" type="number" min="0" max="20" value="0" />
+              <label for="social-cota">Câți membri doriți să adăugați sau să creați</label>
+              <input class="input" id="social-cota" name="quota" type="number" min="0" max="50" value="0" />
+              <span class="muted hint">Invitațiile și conturile create consumă aceeași cotă.</span>
             </div>
             <button type="submit" class="btn btn-primary" disabled={readOnly}>Trimite cererea</button>
           </form>
@@ -211,6 +212,24 @@ const represented = await revealRows(
       const panel = button.closest<HTMLElement>('[data-group]');
       button.disabled = true;
       const result = await postJson('/api/grupuri', { action: 'elimina', groupId: panel?.dataset.group, profileId: button.dataset.remove });
+      if (result.ok) window.location.reload();
+      else {
+        show(panel?.querySelector<HTMLElement>('[data-feedback]'), result.error, false);
+        button.disabled = false;
+      }
+    });
+  }
+
+  for (const button of page?.querySelectorAll<HTMLButtonElement>('[data-admin-toggle]') ?? []) {
+    button.addEventListener('click', async () => {
+      const panel = button.closest<HTMLElement>('[data-group]');
+      button.disabled = true;
+      const result = await postJson('/api/grupuri', {
+        action: 'administrator',
+        groupId: panel?.dataset.group,
+        profileId: button.dataset.adminToggle,
+        enabled: button.dataset.enabled !== '1',
+      });
       if (result.ok) window.location.reload();
       else {
         show(panel?.querySelector<HTMLElement>('[data-feedback]'), result.error, false);

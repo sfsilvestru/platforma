@@ -84,11 +84,51 @@ export function parseAccountId(raw: unknown): Validation<number> {
   return /^[1-9]\d{5,7}$/.test(value) ? { ok: true, value: Number(value) } : { ok: false, error: 'ID-ul contului nu este valid.' };
 }
 
+export type GroupMemberIdentifier =
+  | { kind: 'id'; value: number }
+  | { kind: 'lookup'; field: 'display_name' | 'email' | 'phone'; value: string };
+
+export function parseGroupMemberIdentifier(raw: unknown): Validation<GroupMemberIdentifier> {
+  const value = typeof raw === 'string' ? raw.trim() : '';
+  if (/^\d+$/.test(value)) {
+    const accountId = parseAccountId(value);
+    return accountId.ok ? { ok: true, value: { kind: 'id', value: accountId.value } } : accountId;
+  }
+  if (value.includes('@')) {
+    const email = parseRequiredEmail(value);
+    return email.ok
+      ? { ok: true, value: { kind: 'lookup', field: 'email', value: email.value } }
+      : email;
+  }
+  const phone = parseOptionalPhone(value);
+  if (phone.ok && phone.value) return { ok: true, value: { kind: 'lookup', field: 'phone', value: phone.value } };
+  const displayName = parseDisplayName(value);
+  return displayName.ok
+    ? { ok: true, value: { kind: 'lookup', field: 'display_name', value: displayName.value } }
+    : displayName;
+}
+
 export function parseQuota(raw: unknown, min: number, max: number): Validation<number> {
   const value = typeof raw === 'number' ? raw : typeof raw === 'string' && /^\d{1,2}$/.test(raw.trim()) ? Number(raw) : NaN;
   return Number.isInteger(value) && value >= min && value <= max
     ? { ok: true, value }
     : { ok: false, error: `Numărul de membri trebuie să fie între ${min} și ${max}.` };
+}
+
+export interface MemberQuotas {
+  familyMemberQuota: number;
+  socialMemberQuota: number;
+}
+
+export function parseMemberQuotas(body: Record<string, unknown>, role: UserRole): Validation<MemberQuotas> {
+  const family = parseQuota(body.familyMemberQuota ?? 0, 0, 50);
+  if (!family.ok) return family;
+  const social = parseQuota(body.socialMemberQuota ?? 0, 0, 50);
+  if (!social.ok) return social;
+  if (role !== 'enorias' && (family.value > 0 || social.value > 0)) {
+    return { ok: false, error: 'Cotele de membri sunt disponibile doar pentru enoriași.' };
+  }
+  return { ok: true, value: { familyMemberQuota: family.value, socialMemberQuota: social.value } };
 }
 
 export interface NewUserInput {
@@ -98,6 +138,8 @@ export interface NewUserInput {
   email: string | null;
   phone: string | null;
   role: UserRole;
+  familyMemberQuota: number;
+  socialMemberQuota: number;
   password: string;
 }
 
@@ -114,6 +156,8 @@ export function parseNewUser(body: Record<string, unknown>): Validation<NewUserI
   if (!phone.ok) return phone;
   const role = parseRole(body.role);
   if (!role.ok) return role;
+  const quotas = parseMemberQuotas(body, role.value);
+  if (!quotas.ok) return quotas;
   const problem = passwordProblem(body.password);
   if (problem) return { ok: false, error: problem };
   return {
@@ -125,6 +169,7 @@ export function parseNewUser(body: Record<string, unknown>): Validation<NewUserI
       email: email.value,
       phone: phone.value,
       role: role.value,
+      ...quotas.value,
       password: body.password as string,
     },
   };

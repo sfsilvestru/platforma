@@ -81,7 +81,7 @@ Detalii pe roluri în [docs/permisiuni/](docs/permisiuni/functii.md). Sursa cano
 
 ### Crearea și administrarea utilizatorilor
 
-Din consola developer, primul tab, **Creare și administrare utilizatori** (`/admin/developer`, `?tab=creare`), și din pagina `/utilizatori`, pentru cine are `utilizatori.creare_manuala` sau `utilizatori.invitare`. Formularul are numele vizual (utilizator), numele de familie, prenumele, telefonul, e-mailul, rolul de bază și parola inițială:
+Din consola developer, primul tab, **Creare și administrare utilizatori** (`/admin/developer`, `?tab=creare`), și din pagina `/utilizatori`, pentru cine are `utilizatori.creare_manuala` sau `utilizatori.invitare`. Formularul are numele vizual (utilizator), numele de familie, prenumele, telefonul, e-mailul, rolul de bază, parola inițială și, pentru enoriași, cotele inițiale de membri de familie/social (0–50). O cotă de familie pozitivă acordă automat `familie.administrare`; cota socială se aplică grupurilor create ulterior, după aprobarea lor:
 
 - **Cu e-mail** (`utilizatori.invitare`): adresa este suficientă. Contul primește imediat ID-ul unic (profil inactiv, `enrollment_pending`), iar invitația se pregătește în lista de sub formular. Câmpul parolei se dezactivează automat când se completează e-mailul.
 - **Fără e-mail** (`utilizatori.creare_manuala`): numele vizual și parola inițială sunt obligatorii (buton de generare). ID-ul și parola se afișează o singură dată, pentru a fi comunicate personal.
@@ -101,17 +101,17 @@ Invitațiile folosite, anulate sau expirate se șterg după 30 de zile. Invitaț
 
 ### Familie și grupuri sociale
 
-Pagina `/grupuri`; regulile sunt în [supabase/migrations/20261201110000_grupuri_familie_social.sql](supabase/migrations/20261201110000_grupuri_familie_social.sql).
+Pagina `/grupuri`; regulile de bază sunt în [supabase/migrations/20261201110000_grupuri_familie_social.sql](supabase/migrations/20261201110000_grupuri_familie_social.sql), iar cotele și administratorii multipli în [supabase/migrations/20261206120000_grupuri_administratori_si_cote.sql](supabase/migrations/20261206120000_grupuri_administratori_si_cote.sql).
 
 | | Familie | Grup social |
 | --- | --- | --- |
 | Cine îl creează | enoriaș cu `familie.administrare`, acordată de un preot cu `familie.acordare` (de la developer) sau de developer | orice enoriaș (`grupuri_sociale.solicitare`), maximum 5 grupuri active sau în așteptare |
 | Aprobare grup | dreptul acordat ține loc de aprobare | administrator (`grupuri.aprobare`) sau developer |
-| Enoriaș existent adăugat (după ID-ul contului) | intră după acordul lui din profil | acordul lui + aprobarea unui administrator |
-| Conturi noi, cu sau fără acces propriu | în limita cotei aprobate de un administrator | la fel |
+| Enoriaș existent adăugat (după ID, e-mail, nume vizual exact sau telefon) | intră după acordul lui din profil | acordul lui + aprobarea unui administrator |
+| Membri creați sau invitați | în limita cotei grupului; ambele variante consumă aceeași cotă | la fel |
 | Apartenență | o singură familie pe persoană | oricâte grupuri |
 
-Administratorul grupului își poate programa la spovedanie membrii activi (`/grupuri/spovedanie?membru=…`): alege duhovnicul membrului, rezervă primul loc liber și anulează; se aplică aceleași reguli ca pentru membru (duhovnic asignat, interval minim). Membrii pot părăsi oricând grupul. Membrii creați fără acces propriu nu pot fi eliminați din grup (ar rămâne fără reprezentant); pentru ei administratorul grupului poate cere ștergerea contului și le poate exporta datele. Retragerea `familie.administrare` dezactivează familia (rămâne în baza de date, dar nu mai poate fi gestionată). Titlul „Moderator” apare și pentru administratorii de familie, ca pentru orice funcție acordată.
+Un grup poate avea mai mulți administratori. Orice administrator poate invita sau crea membri, cere suplimentarea cotei și gestiona membrii; un membru existent, acceptat și aprobat, poate fi promovat la administrator. Grupul trebuie să păstreze cel puțin un administrator. Administratorul grupului își poate programa la spovedanie membrii activi (`/grupuri/spovedanie?membru=…`): alege duhovnicul membrului, rezervă primul loc liber și anulează; se aplică aceleași reguli ca pentru membru (duhovnic asignat, interval minim). Membrii pot părăsi oricând grupul. Membrii creați fără acces propriu nu pot fi eliminați din grup (ar rămâne fără reprezentant); pentru ei administratorul grupului poate cere ștergerea contului și le poate exporta datele. Retragerea `familie.administrare` dezactivează administrarea familiei numai dacă nu mai există un alt administrator activ. Titlul „Moderator” apare și pentru administratorii de familie, ca pentru orice funcție acordată.
 
 ### Abonamente
 

@@ -3,6 +3,7 @@ import {
   parseAccountId,
   parseDisplayName,
   parseGroupName,
+  parseGroupMemberIdentifier,
   parseNewUser,
   parseOptionalPhone,
   parseQuota,
@@ -48,17 +49,26 @@ describe('validarea utilizatorilor noi', () => {
     expect(parseQuota('3', 0, 20)).toEqual({ ok: true, value: 3 });
     expect(parseQuota(21, 0, 20).ok).toBe(false);
     expect(parseQuota('1.5', 0, 20).ok).toBe(false);
+    expect(parseGroupMemberIdentifier('100002')).toEqual({ ok: true, value: { kind: 'id', value: 100002 } });
+    expect(parseGroupMemberIdentifier('Nume Exact')).toEqual({ ok: true, value: { kind: 'lookup', field: 'display_name', value: 'Nume Exact' } });
+    expect(parseGroupMemberIdentifier('NUME@example.test')).toEqual({ ok: true, value: { kind: 'lookup', field: 'email', value: 'nume@example.test' } });
+    expect(parseGroupMemberIdentifier('0722 123 456')).toEqual({ ok: true, value: { kind: 'lookup', field: 'phone', value: '+40722123456' } });
   });
 
   it('validează întregul formular de creare manuală', () => {
     expect(parseNewUser({ displayName: 'Ion Test', email: '', phone: '', role: 'enorias', password: 'ParolaBuna1!' })).toEqual({
       ok: true,
-      value: { displayName: 'Ion Test', lastName: null, firstName: null, email: null, phone: null, role: 'enorias', password: 'ParolaBuna1!' },
+      value: {
+        displayName: 'Ion Test', lastName: null, firstName: null, email: null, phone: null, role: 'enorias',
+        familyMemberQuota: 0, socialMemberQuota: 0, password: 'ParolaBuna1!',
+      },
     });
     expect(parseNewUser({ displayName: 'Ion Test', lastName: '  Pop  Ionescu ', firstName: 'Ion', role: 'enorias', password: 'ParolaBuna1!' }))
       .toMatchObject({ ok: true, value: { lastName: 'Pop Ionescu', firstName: 'Ion' } });
     expect(parseNewUser({ displayName: 'Ion Test', lastName: '1234', role: 'enorias', password: 'parolabuna1' }).ok).toBe(false);
     expect(parseNewUser({ displayName: 'Ion Test', role: 'admin', password: 'parolabuna1' }).ok).toBe(false);
+    expect(parseNewUser({ displayName: 'Ion Test', role: 'enorias', familyMemberQuota: 51, password: 'ParolaBuna1!' }).ok).toBe(false);
+    expect(parseNewUser({ displayName: 'Pr. Ion', role: 'preot', familyMemberQuota: 1, password: 'ParolaBuna1!' }).ok).toBe(false);
     expect(parseNewUser({ displayName: 'Ion Test', role: 'enorias', password: 'x' }).ok).toBe(false);
   });
 });

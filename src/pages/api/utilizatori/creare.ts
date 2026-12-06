@@ -13,12 +13,14 @@ export const POST: APIRoute = async ({ request, url, locals }) => {
   const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
   const input = parseNewUser(body ?? {});
   if (!input.ok) return jsonResponse({ error: input.error }, 400);
-  const { displayName, lastName, firstName, email, phone, role, password } = input.value;
+  const { displayName, lastName, firstName, email, phone, role, password, familyMemberQuota, socialMemberQuota } = input.value;
 
   const { data, error } = await locals.supabase.rpc('create_profile', {
     ...(await sealedIdentityParams(locals.personalData, { displayName, email, phone })),
     ...(await sealedNameParams(locals.personalData, { lastName, firstName })),
     p_role: role,
+    p_family_member_quota: familyMemberQuota,
+    p_social_member_quota: socialMemberQuota,
   });
   if (error) return rpcErrorResponse(error);
   const created = (data as { profile_id: string; account_id: number }[] | null)?.[0];

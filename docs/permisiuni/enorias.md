@@ -24,7 +24,7 @@ Poate primi de la un preot cu `familie.acordare` (sau de la developer):
 ## Note
 
 - Vede doar propriul profil; nu vede lista celorlalți utilizatori.
-- Poate fi invitat într-o familie (una singură) și în oricâte grupuri sociale; intră doar după ce acceptă din profil și poate părăsi oricând grupul. Administratorul grupului îl poate programa la spovedanie în numele lui.
+- Poate administra o familie dacă i s-a alocat o cotă de familie pozitivă la creare/înrolare sau i-a fost acordat `familie.administrare`; poate administra și familiile/grupurile la care este adăugat ca administrator. Un grup poate avea mai mulți administratori. Membrii existenți pot fi invitați după ID, e-mail, nume vizual exact sau telefon; intră după ce acceptă din profil, iar într-un grup social așteaptă și aprobarea parohiei. Invitațiile și conturile create consumă aceeași cotă, iar administratorul poate cere suplimentarea ei din `/grupuri`. Membrii pot părăsi oricând grupul.
 - Din profil își poate descărca datele (JSON) și poate cere ștergerea contului.
 - Din profil își modifică datele personale (nume vizual, nume de familie, prenume, telefon, e-mail); schimbarea numelui vizual, a e-mailului sau a telefonului (identificatori de autentificare) cere parola curentă.
 - În `/abonamente` cere abonarea la serviciile parohiei (de exemplu ziarul „Lumina”) și vede, pentru abonamentele proprii, până când sunt plătite, restanța și istoricul plăților. Plățile se înregistrează de parohie.
