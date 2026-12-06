@@ -15,8 +15,8 @@ describe('endpoint schimbare parolă', () => {
       },
       body: new URLSearchParams({
         parola_curenta: 'ParolaVeche123',
-        parola_noua: 'ParolaNoua456',
-        confirmare: 'ParolaNoua456',
+        parola_noua: 'ParolaNoua456!',
+        confirmare: 'ParolaNoua456!',
       }),
     });
     const context = { request, url, locals: { auth: { changePassword } } } as unknown as Parameters<NonNullable<APIRoute>>[0];
@@ -25,7 +25,7 @@ describe('endpoint schimbare parolă', () => {
 
     expect(response?.status).toBe(303);
     expect(response?.headers.get('Location')).toBe('http://localhost:8787/profil/securitate?stare=actualizata');
-    expect(changePassword).toHaveBeenCalledWith('ParolaVeche123', 'ParolaNoua456');
+    expect(changePassword).toHaveBeenCalledWith('ParolaVeche123', 'ParolaNoua456!');
   });
 
   it('refuză parole noi care nu respectă politica înainte de a apela adaptorul', async () => {

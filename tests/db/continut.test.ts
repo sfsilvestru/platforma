@@ -31,4 +31,11 @@ describe('conținut editabil', () => {
       ]);
     await expect(as(null, 'select * from public.app_content_get($1)', [['rugaciuni.dupa_spovedanie']])).rejects.toThrow();
   });
+
+  it('expune public numai nota de informare', async () => {
+    const rows = await as(null, 'select public.privacy_notice_content() as privacy_notice_content') as { privacy_notice_content: string }[];
+    const [{ privacy_notice_content: notice }] = rows;
+    expect(notice).toContain('Notă de informare privind prelucrarea datelor personale');
+    await expect(as(null, 'select * from public.app_content_get($1)', [['nota_date.personal']])).rejects.toThrow();
+  });
 });

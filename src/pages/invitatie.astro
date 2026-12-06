@@ -4,7 +4,7 @@ import ThemeToggle from '../components/ThemeToggle.astro';
 import ChurchLogo from '../components/ChurchLogo.astro';
 import { createSupabaseAdminClient } from '../lib/supabase/server';
 import { hashInvitationToken, isInvitationToken } from '../lib/users/invitation';
-import { MIN_PASSWORD_LENGTH } from '../lib/users/validation';
+import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from '../lib/users/validation';
 import { reveal } from '../lib/personal-data/cipher';
 
 const ERRORS: Record<string, string> = {
@@ -12,7 +12,7 @@ const ERRORS: Record<string, string> = {
   'nume-familie': 'Numele de familie este obligatoriu (cel mult 80 de caractere, cu litere).',
   prenume: 'Prenumele este obligatoriu (cel mult 80 de caractere, cu litere).',
   telefon: 'Numărul de telefon nu este valid.',
-  parola: `Parola trebuie să aibă cel puțin ${MIN_PASSWORD_LENGTH} caractere și să conțină litere și cifre.`,
+  parola: `Parola trebuie să aibă cel puțin ${MIN_PASSWORD_LENGTH} caractere, litere mici și mari, o cifră și un simbol.`,
   confirmare: 'Parolele introduse nu coincid.',
   duplicat: 'Numele vizual sau telefonul este deja folosit de alt cont. Alegeți altul.',
   serviciu:
@@ -102,17 +102,18 @@ const error = ERRORS[errorCode];
             )}
             <form method="post" action="/api/invitatie/accepta" class="invite-form" data-invite-form>
               <input type="hidden" name="token" value={token} />
+              <p class="required-legend"><span aria-hidden="true">*</span> Câmp obligatoriu</p>
               <div class="field">
-                <label for="nume">Nume vizual</label>
+                <label for="nume">Nume vizual utilizator (Username) <span class="required-mark" aria-hidden="true">*</span></label>
                 <input class="input" id="nume" name="nume" required minlength="2" maxlength="80" autocomplete="nickname" aria-describedby="nume-hint" value={invitation.display_name ?? undefined} />
                 <span class="hint" id="nume-hint">Îl puteți folosi și la autentificare. Ex.: Maria P.</span>
               </div>
               <div class="field">
-                <label for="nume-familie">Nume de familie</label>
+                <label for="nume-familie">Nume de familie <span class="required-mark" aria-hidden="true">*</span></label>
                 <input class="input" id="nume-familie" name="nume_familie" required maxlength="80" autocomplete="family-name" value={invitation.last_name ?? undefined} />
               </div>
               <div class="field">
-                <label for="prenume">Prenume</label>
+                <label for="prenume">Prenume <span class="required-mark" aria-hidden="true">*</span></label>
                 <input class="input" id="prenume" name="prenume" required maxlength="80" autocomplete="given-name" value={invitation.first_name ?? undefined} />
               </div>
               <div class="field">
@@ -120,37 +121,49 @@ const error = ERRORS[errorCode];
                 <input class="input" id="telefon" name="telefon" type="tel" maxlength="20" autocomplete="tel" value={invitation.phone ?? undefined} />
               </div>
               <div class="field">
-                <label for="parola">Parolă</label>
-                <input
-                  class="input"
-                  id="parola"
-                  name="parola"
-                  type="password"
-                  required
-                  minlength={MIN_PASSWORD_LENGTH}
-                  maxlength="256"
-                  autocomplete="new-password"
-                  aria-describedby="parola-hint"
-                />
-                <span class="hint" id="parola-hint">Cel puțin {MIN_PASSWORD_LENGTH} caractere, cu litere și cifre.</span>
+                <label for="parola">Parolă <span class="required-mark" aria-hidden="true">*</span></label>
+                <div class="password-control">
+                  <input
+                    class="input"
+                    id="parola"
+                    name="parola"
+                    type="password"
+                    required
+                    minlength={MIN_PASSWORD_LENGTH}
+                    maxlength={MAX_PASSWORD_LENGTH}
+                    autocomplete="new-password"
+                    aria-describedby="parola-reguli"
+                  />
+                  <button class="password-toggle" type="button" data-password-toggle="parola" aria-label="Afișează parola" aria-pressed="false">Afișează</button>
+                </div>
+                <ul class="password-rules" id="parola-reguli" aria-label="Condiții pentru parolă">
+                  <li data-password-rule="length"><span>Cel puțin {MIN_PASSWORD_LENGTH} caractere</span><span data-rule-state>Neîndeplinit</span></li>
+                  <li data-password-rule="lower"><span>O literă mică</span><span data-rule-state>Neîndeplinit</span></li>
+                  <li data-password-rule="upper"><span>O literă mare</span><span data-rule-state>Neîndeplinit</span></li>
+                  <li data-password-rule="number"><span>O cifră</span><span data-rule-state>Neîndeplinit</span></li>
+                  <li data-password-rule="symbol"><span>Un simbol</span><span data-rule-state>Neîndeplinit</span></li>
+                </ul>
               </div>
               <div class="field">
-                <label for="confirmare">Confirmați parola</label>
-                <input
-                  class="input"
-                  id="confirmare"
-                  name="confirmare"
-                  type="password"
-                  required
-                  minlength={MIN_PASSWORD_LENGTH}
-                  maxlength="256"
-                  autocomplete="new-password"
-                />
+                <label for="confirmare">Confirmați parola <span class="required-mark" aria-hidden="true">*</span></label>
+                <div class="password-control">
+                  <input
+                    class="input"
+                    id="confirmare"
+                    name="confirmare"
+                    type="password"
+                    required
+                    minlength={MIN_PASSWORD_LENGTH}
+                    maxlength={MAX_PASSWORD_LENGTH}
+                    autocomplete="new-password"
+                  />
+                  <button class="password-toggle" type="button" data-password-toggle="confirmare" aria-label="Afișează confirmarea parolei" aria-pressed="false">Afișează</button>
+                </div>
               </div>
               <p class="hint">
-                Datele introduse sunt prelucrate conform <a href="/confidentialitate">notei de informare privind datele personale</a>.
+                Datele introduse sunt prelucrate conform <a href={`/confidentialitate?retur=${encodeURIComponent(`/invitatie?token=${token}`)}`} data-privacy-link>notei de informare privind datele personale</a>.
               </p>
-              <button type="submit" class="btn btn-primary">Creează contul</button>
+              <button type="submit" class="btn btn-primary" disabled data-create-account>Creează contul</button>
             </form>
           </>
         )
@@ -212,6 +225,30 @@ const error = ERRORS[errorCode];
     gap: 1rem;
   }
 
+  .required-legend { color: var(--text-muted); font-size: 0.875rem; }
+  .required-mark, .required-legend > span { color: var(--danger); font-weight: 700; }
+  .password-control { position: relative; }
+  .password-control .input { padding-right: 6rem; }
+  .password-toggle {
+    position: absolute;
+    inset: 0.25rem 0.3rem 0.25rem auto;
+    padding: 0 0.55rem;
+    border: 0;
+    border-radius: 0.35rem;
+    background: transparent;
+    color: var(--accent-strong);
+    font: inherit;
+    cursor: pointer;
+  }
+  .password-rules { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.25rem 0.75rem; margin: 0; padding: 0; list-style: none; font-size: 0.8rem; }
+  .password-rules li { display: flex; justify-content: space-between; gap: 0.5rem; color: var(--text-muted); }
+  .password-rules li > :last-child { white-space: nowrap; }
+  .password-rules li.is-met { color: var(--success); font-weight: 600; }
+
+  @media (max-width: 420px) {
+    .password-rules { grid-template-columns: minmax(0, 1fr); }
+  }
+
   .note {
     text-align: center;
     font-size: 0.875rem;
@@ -219,9 +256,67 @@ const error = ERRORS[errorCode];
 </style>
 
 <script>
+  import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH, parseDisplayName, parseOptionalPhone, parseRequiredPersonName, passwordProblem } from '../lib/users/validation';
+
   const form = document.querySelector<HTMLFormElement>('[data-invite-form]');
+  const button = form?.querySelector<HTMLButtonElement>('[data-create-account]');
+  const field = (name: string) => form?.elements.namedItem(name) as HTMLInputElement | null;
+  const displayName = field('nume');
+  const lastName = field('nume_familie');
+  const firstName = field('prenume');
+  const phone = field('telefon');
+  const password = field('parola');
+  const confirmation = field('confirmare');
+
+  function updateForm() {
+    if (!form || !button || !displayName || !lastName || !firstName || !phone || !password || !confirmation) return;
+    const display = parseDisplayName(displayName.value);
+    const family = parseRequiredPersonName(lastName.value, 'Numele de familie');
+    const first = parseRequiredPersonName(firstName.value, 'Prenumele');
+    const validPhone = parseOptionalPhone(phone.value);
+    displayName.setCustomValidity(display.ok ? '' : display.error);
+    lastName.setCustomValidity(family.ok ? '' : family.error);
+    firstName.setCustomValidity(first.ok ? '' : first.error);
+    phone.setCustomValidity(validPhone.ok ? '' : validPhone.error);
+    password.setCustomValidity(passwordProblem(password.value) ?? '');
+    confirmation.setCustomValidity(confirmation.value === password.value ? '' : 'Parolele introduse nu coincid.');
+
+    const rules = {
+      length: password.value.length >= MIN_PASSWORD_LENGTH && password.value.length <= MAX_PASSWORD_LENGTH,
+      lower: /\p{Ll}/u.test(password.value),
+      upper: /\p{Lu}/u.test(password.value),
+      number: /\p{N}/u.test(password.value),
+      symbol: /[^\p{L}\p{N}\s]/u.test(password.value),
+    };
+    for (const [name, met] of Object.entries(rules)) {
+      const item = form.querySelector<HTMLElement>(`[data-password-rule="${name}"]`);
+      if (!item) continue;
+      item.classList.toggle('is-met', met);
+      const status = item.querySelector<HTMLElement>('[data-rule-state]');
+      if (status) status.textContent = met ? 'Îndeplinit' : 'Neîndeplinit';
+    }
+
+    button.disabled = !Array.from(form.querySelectorAll<HTMLInputElement>('input')).every((input) => input.validity.valid);
+  }
+
+  form?.addEventListener('input', updateForm);
+  form?.addEventListener('change', updateForm);
+  updateForm();
+
+  for (const toggle of form?.querySelectorAll<HTMLButtonElement>('[data-password-toggle]') ?? []) {
+    toggle.addEventListener('click', () => {
+      const target = toggle.dataset.passwordToggle;
+      const input = target ? field(target) : null;
+      if (!input) return;
+      const visible = input.type === 'password';
+      input.type = visible ? 'text' : 'password';
+      toggle.textContent = visible ? 'Ascunde' : 'Afișează';
+      toggle.setAttribute('aria-pressed', String(visible));
+      toggle.setAttribute('aria-label', visible ? 'Ascunde parola' : `Afișează ${target === 'parola' ? 'parola' : 'confirmarea parolei'}`);
+    });
+  }
+
   form?.addEventListener('submit', () => {
-    const button = form.querySelector<HTMLButtonElement>('button[type="submit"]');
     if (button) {
       button.disabled = true;
       button.textContent = 'Se creează contul…';

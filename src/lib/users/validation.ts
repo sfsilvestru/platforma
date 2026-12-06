@@ -3,18 +3,21 @@ import type { UserRole } from '../permissions/profile';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const ROLES: readonly UserRole[] = ['enorias', 'preot'];
-export const MIN_PASSWORD_LENGTH = 10;
+export const MIN_PASSWORD_LENGTH = 12;
 export const MAX_PASSWORD_LENGTH = 256;
 
 export type Validation<T> = { ok: true; value: T } | { ok: false; error: string };
 
-/** Politica parolei, aliniată cu setarea Supabase (minim 10 caractere, litere și cifre). */
+/** Politica parolei pentru conturi noi: lungime și toate cele patru categorii de caractere. */
 export function passwordProblem(password: unknown): string | null {
   if (typeof password !== 'string' || password.length < MIN_PASSWORD_LENGTH) {
     return `Parola trebuie să aibă cel puțin ${MIN_PASSWORD_LENGTH} caractere.`;
   }
   if (password.length > MAX_PASSWORD_LENGTH) return 'Parola este prea lungă.';
-  if (!/\p{L}/u.test(password) || !/\d/.test(password)) return 'Parola trebuie să conțină litere și cifre.';
+  if (!/\p{Ll}/u.test(password)) return 'Parola trebuie să conțină cel puțin o literă mică.';
+  if (!/\p{Lu}/u.test(password)) return 'Parola trebuie să conțină cel puțin o literă mare.';
+  if (!/\p{N}/u.test(password)) return 'Parola trebuie să conțină cel puțin o cifră.';
+  if (!/[^\p{L}\p{N}\s]/u.test(password)) return 'Parola trebuie să conțină cel puțin un simbol.';
   return null;
 }
 

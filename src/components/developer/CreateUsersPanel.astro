@@ -208,7 +208,7 @@ function sendBlocked(row: ManagedUser, kind: SendKind): string | undefined {
               spellcheck="false"
               aria-describedby="creare-parola-hint"
             />
-            <span class="hint" id="creare-parola-hint" data-password-hint>Minim {MIN_PASSWORD_LENGTH} caractere, cu litere și cifre.</span>
+            <span class="hint" id="creare-parola-hint" data-password-hint>Minim {MIN_PASSWORD_LENGTH} caractere, litere mici și mari, cifră și simbol.</span>
           </div>
           <div class="actions">
             <button type="button" class="btn" data-generate-password>Generează parolă</button>
@@ -549,12 +549,22 @@ function sendBlocked(row: ManagedUser, kind: SendKind): string | undefined {
   updateMode();
 
   generate?.addEventListener('click', () => {
-    const alphabet = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    const lowercase = 'abcdefghijkmnpqrstuvwxyz';
+    const uppercase = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+    const digits = '23456789';
+    const symbols = '!@#$%&*+-_=.?';
     const bytes = crypto.getRandomValues(new Uint8Array(14));
-    let password = [...bytes].map((b) => alphabet[b % alphabet.length]).join('');
-    if (!/\d/.test(password)) password = `${password.slice(0, -1)}7`;
-    if (!/[a-zA-Z]/.test(password)) password = `k${password.slice(1)}`;
-    if (passwordInput) passwordInput.value = password;
+    const pick = (alphabet: string, byte: number) => alphabet[byte % alphabet.length];
+    const passwordChars = [
+      pick(lowercase, bytes[0]), pick(uppercase, bytes[1]), pick(digits, bytes[2]), pick(symbols, bytes[3]),
+      ...[...bytes.slice(4)].map((byte) => pick(lowercase + uppercase + digits + symbols, byte)),
+    ];
+    const shuffle = crypto.getRandomValues(new Uint8Array(passwordChars.length));
+    for (let index = passwordChars.length - 1; index > 0; index--) {
+      const swap = shuffle[index] % (index + 1);
+      [passwordChars[index], passwordChars[swap]] = [passwordChars[swap], passwordChars[index]];
+    }
+    if (passwordInput) passwordInput.value = passwordChars.join('');
   });
 
   reload?.addEventListener('click', () => window.location.reload());

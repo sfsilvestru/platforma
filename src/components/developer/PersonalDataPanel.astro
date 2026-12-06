@@ -1,10 +1,13 @@
 ---
 const { supabase, readOnly, personalData } = Astro.locals;
 const result = readOnly || !personalData ? null : await supabase.rpc('personal_data_legacy_rows', { p_limit: 200 });
+const noticeResult = readOnly ? null : await supabase.rpc('app_content_get', { p_keys: ['nota_date.personal'] });
 if (result?.error) console.error('Starea criptării nu a putut fi încărcată', { code: result.error.code });
+if (noticeResult?.error) console.error('Nota de informare nu a putut fi încărcată', { code: noticeResult.error.code });
 const pending = (result?.data ?? []) as { source: string }[];
 const pendingProfiles = pending.filter((row) => row.source === 'profil').length;
 const pendingInvitations = pending.length - pendingProfiles;
+const notice = (noticeResult?.data as { body: string; updated_at: string }[] | null)?.[0];
 ---
 
 <section class="card dev-block" aria-labelledby="titlu-date-personale" data-personal-data>
@@ -40,10 +43,41 @@ const pendingInvitations = pending.length - pendingProfiles;
     Păstrați cheia stabilă și faceți-i backup separat: pierderea sau schimbarea ei fără recriptare face datele
     imposibil de citit. Folosiți chei diferite pentru staging și producție.
   </p>
+
+  <section class="privacy-editor" aria-labelledby="titlu-nota-editor">
+    <h3 id="titlu-nota-editor">Notă de informare privind datele personale</h3>
+    <p class="muted">Textul este salvat în baza de date și afișat public ca Markdown. HTML-ul introdus nu este interpretat.</p>
+    {noticeResult?.error && <p class="alert alert-error" role="alert">Nota nu a putut fi încărcată.</p>}
+    {!notice && !noticeResult?.error && <p class="alert" role="status">Conținutul lipsește din baza de date; verificați migrarea.</p>}
+    <form data-notice-form data-key="nota_date.personal">
+      <label class="field" for="privacy-notice-content">
+        <span>Conținut Markdown</span>
+        <textarea
+          class="input privacy-editor-input"
+          id="privacy-notice-content"
+          name="content"
+          rows="24"
+          maxlength="100000"
+          spellcheck="true"
+          lang="ro"
+          disabled={readOnly || !notice}
+        >{notice?.body ?? ''}</textarea>
+      </label>
+      <div class="privacy-editor-actions">
+        <button class="btn btn-primary" type="submit" disabled={readOnly || !notice}>Salvează nota</button>
+        <button class="btn" type="button" data-notice-preview-toggle aria-expanded="false">Previzualizează</button>
+        <span class="muted" role="status" data-notice-status>
+          {notice ? `Ultima salvare: ${new Intl.DateTimeFormat('ro-RO', { timeZone: 'Europe/Bucharest', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(notice.updated_at))}` : readOnly ? 'Indisponibil în modul doar citire' : ''}
+        </span>
+      </div>
+      <article class="privacy-editor-preview" data-notice-preview hidden></article>
+    </form>
+  </section>
 </section>
 
 <script>
   import { postJson } from '../../lib/client/post-json';
+  import { renderMarkdown } from '../../lib/ui/markdown';
 
   const root = document.querySelector<HTMLElement>('[data-personal-data]');
   const button = root?.querySelector<HTMLButtonElement>('[data-seal]');
@@ -64,4 +98,40 @@ const pendingInvitations = pending.length - pendingProfiles;
       + (conflicts.length ? ` Conflicte de nume/e-mail/telefon (după normalizare) la conturile: ${conflicts.join(', ')}; corectați-le în SQL și reluați.` : '');
     if (!conflicts.length) setTimeout(() => window.location.reload(), 2000);
   });
+
+  const noticeForm = root?.querySelector<HTMLFormElement>('[data-notice-form]');
+  const editor = noticeForm?.querySelector<HTMLTextAreaElement>('textarea');
+  const saveNotice = noticeForm?.querySelector<HTMLButtonElement>('button[type="submit"]');
+  const preview = noticeForm?.querySelector<HTMLElement>('[data-notice-preview]');
+  const previewToggle = noticeForm?.querySelector<HTMLButtonElement>('[data-notice-preview-toggle]');
+  const noticeStatus = noticeForm?.querySelector<HTMLElement>('[data-notice-status]');
+
+  previewToggle?.addEventListener('click', () => {
+    if (!preview || !editor) return;
+    preview.hidden = !preview.hidden;
+    previewToggle.setAttribute('aria-expanded', String(!preview.hidden));
+    if (!preview.hidden) preview.innerHTML = renderMarkdown(editor.value);
+  });
+  editor?.addEventListener('input', () => {
+    if (preview && !preview.hidden) preview.innerHTML = renderMarkdown(editor.value);
+  });
+  noticeForm?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (!editor || !saveNotice || !noticeStatus) return;
+    saveNotice.disabled = true;
+    const result = await postJson('/api/developer/continut', { key: noticeForm.dataset.key, content: editor.value });
+    saveNotice.disabled = false;
+    noticeStatus.textContent = result.ok ? 'Salvat.' : result.error;
+  });
 </script>
+
+<style>
+  .privacy-editor { display: grid; gap: 0.75rem; padding-top: 1rem; border-top: 1px solid var(--border); }
+  .privacy-editor h3, .privacy-editor p { margin: 0; }
+  .privacy-editor-input { min-height: 28rem; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.9rem; line-height: 1.5; resize: vertical; }
+  .privacy-editor-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+  .privacy-editor-preview { display: grid; gap: 0.5rem; padding: 1rem; border: 1px solid var(--border); border-radius: 0.5rem; background: var(--surface-2); }
+  .privacy-editor-preview[hidden] { display: none; }
+  .privacy-editor-preview :global(p), .privacy-editor-preview :global(ul), .privacy-editor-preview :global(ol) { margin: 0; }
+  .privacy-editor-preview :global(h2), .privacy-editor-preview :global(h3), .privacy-editor-preview :global(h4) { margin: 0.75rem 0 0; }
+</style>
