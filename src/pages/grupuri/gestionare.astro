@@ -39,6 +39,8 @@ interface ManagedUser {
   family_group_id: string | null;
   social_group_id: string | null;
   orphaned: boolean;
+  confession_priest_key?: string | null;
+  confession_priest_name?: string | null;
 }
 interface ManagedRequest {
   request_id: string;
@@ -76,6 +78,26 @@ const groups = await Promise.all(snapshot.groups.map(async (group) => ({
 })));
 let users = await revealRows(personalData, snapshot.users, 'display_name', 'display_name');
 users = await revealRows(personalData, users, 'email', 'email');
+const [assignmentResult, priestOptionsResult] = readOnly
+  ? [{ data: [], error: null }, { data: [], error: null }]
+  : await Promise.all([supabase.rpc('group_management_priest_assignments'), supabase.rpc('confession_priest_options')]);
+let assignments = await revealRows(
+  personalData,
+  (assignmentResult.data ?? []) as { profile_id: string; priest_key: string | null; priest_name: string | null }[],
+  'priest_name',
+  'display_name',
+);
+users = users.map((user) => {
+  const assignment = assignments.find((row) => row.profile_id === user.profile_id);
+  return { ...user, confession_priest_key: assignment?.priest_key ?? null, confession_priest_name: assignment?.priest_name ?? null };
+});
+const priests = await revealRows(
+  personalData,
+  (priestOptionsResult.data ?? []) as { priest_key: string; display_name: string }[],
+  'display_name',
+  'display_name',
+  { sort: true },
+);
 let requests = await revealRows(personalData, snapshot.requests, 'requester_name', 'display_name');
 requests = await revealRows(personalData, requests, 'group_name', 'group_name');
 requests = await revealRows(personalData, requests, 'display_name', 'display_name');
@@ -95,7 +117,7 @@ const formatDate = (value: string) => dateFormat.format(new Date(value));
     <header class="page-heading">
       <SectionHeading title="Familie și grupuri sociale" icon="users" />
       <p class="muted">Administrare centralizată a familiilor, grupurilor și apartenențelor.</p>
-      <a class="btn small-btn" href="/grupuri">Pagina mea</a>
+      <a class="btn small-btn" href="/grupuri">Pagina cu Familia și Grupul meu</a>
     </header>
     {readOnly && <p class="alert" role="status">Mod doar citire: administrarea grupurilor nu este disponibilă.</p>}
     {snapshotResult.error && <p class="alert alert-error" role="alert">Datele nu au putut fi încărcate.</p>}
@@ -191,20 +213,30 @@ const formatDate = (value: string) => dateFormat.format(new Date(value));
             const color = user.family_group_id && user.social_group_id ? 'both'
               : user.family_group_id ? 'family' : user.social_group_id ? 'social' : 'none';
             return (
-              <button
-                type="button"
-                class:list={['user-chip', `user-${color}`]}
+              <div
+                class:list={['user-entry', `user-${color}`]}
                 draggable="true"
-                data-user-card
+                data-user-entry
                 data-profile={user.profile_id}
+                data-has-access={user.has_own_access ? '1' : '0'}
                 data-family-group={user.family_group_id ?? ''}
                 data-social-group={user.social_group_id ?? ''}
-                data-search-value={user.display_name.toLocaleLowerCase('ro-RO')}
-                aria-pressed="false"
+                data-search-value={`${user.display_name} ${user.email ?? ''} ${user.account_id}`.toLocaleLowerCase('ro-RO')}
                 title={`ID ${user.account_id}${user.has_own_access ? '' : ' · fără acces propriu'}`}
               >
-                {user.display_name}
-              </button>
+                <button type="button" class="user-chip" data-user-card data-profile={user.profile_id} data-has-access={user.has_own_access ? '1' : '0'} data-family-group={user.family_group_id ?? ''} data-social-group={user.social_group_id ?? ''} aria-pressed="false">
+                  {user.display_name}
+                </button>
+                <label class="priest-field">
+                  <span class="sr-only">Duhovnic pentru {user.display_name}</span>
+                  <select class="input" data-priest-user={user.profile_id} data-current={user.confession_priest_key ?? ''} aria-label={`Duhovnic pentru ${user.display_name}`}>
+                    <option value="" disabled={!user.confession_priest_key} selected={!user.confession_priest_key}>Duhovnic</option>
+                    {priests.map((priest) => (
+                      <option value={priest.priest_key} selected={user.confession_priest_key === priest.priest_key}>{priest.display_name}</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
             );
           })}
         </div>
@@ -272,7 +304,7 @@ const formatDate = (value: string) => dateFormat.format(new Date(value));
   function filter(input: HTMLInputElement) {
     const term = input.value.trim().toLocaleLowerCase('ro-RO');
     const column = input.closest<HTMLElement>('.column');
-    for (const item of column?.querySelectorAll<HTMLElement>('[data-group-card], [data-user-card]') ?? []) {
+    for (const item of column?.querySelectorAll<HTMLElement>('[data-group-card], [data-user-entry]') ?? []) {
       item.hidden = !item.dataset.searchValue?.includes(term);
     }
   }
@@ -283,13 +315,15 @@ const formatDate = (value: string) => dateFormat.format(new Date(value));
   function selectUser(button: HTMLButtonElement) {
     const selected = button.getAttribute('aria-pressed') === 'true';
     for (const user of users) user.setAttribute('aria-pressed', 'false');
-    if (!selected) button.setAttribute('aria-pressed', 'true');
+    for (const group of groups) group.hidden = false;
+    if (selected) return;
+    button.setAttribute('aria-pressed', 'true');
     const familyId = button.dataset.familyGroup;
     const socialId = button.dataset.socialGroup;
     if (!familyId && !socialId) return;
     for (const group of groups) {
       const target = group.dataset.kind === 'familie' ? familyId : socialId;
-      group.hidden = Boolean(target && group.dataset.group !== target);
+      group.hidden = !target || group.dataset.group !== target;
     }
   }
   for (const button of users) button.addEventListener('click', () => selectUser(button));
@@ -300,8 +334,21 @@ const formatDate = (value: string) => dateFormat.format(new Date(value));
       message(result.error, true);
       return false;
     }
-    window.location.reload();
+    if (typeof result.data.cancelled === 'number' && result.data.cancelled > 0) {
+      message(`Duhovnicul a fost actualizat; au fost anulate ${result.data.cancelled} programări viitoare.`);
+      window.setTimeout(() => window.location.reload(), 1600);
+    } else {
+      window.location.reload();
+    }
     return true;
+  }
+
+  for (const select of page?.querySelectorAll<HTMLSelectElement>('[data-priest-user]') ?? []) {
+    select.addEventListener('change', () => {
+      if (!select.value) return;
+      select.disabled = true;
+      void send('duhovnic', { profileId: select.dataset.priestUser, priestKey: select.value });
+    });
   }
 
   for (const button of page?.querySelectorAll<HTMLButtonElement>('[data-toggle-enabled]') ?? []) {
@@ -336,10 +383,16 @@ const formatDate = (value: string) => dateFormat.format(new Date(value));
     const adminWrap = createDialog.querySelector<HTMLElement>('[data-create-admin-wrap]');
     const moveWrap = createDialog.querySelector<HTMLElement>('[data-create-move-wrap]');
     const profile = users.find((user) => user.dataset.profile === profileId);
+    const hasAccess = profile?.dataset.hasAccess === '1';
+    const adminCheckbox = createDialog.querySelector<HTMLInputElement>('[name="isAdmin"]');
     const crossFamily = kind === 'social' && Boolean(profile?.dataset.familyGroup);
     if (title) title.textContent = kind === 'familie' ? 'Familie nouă' : 'Grup social nou';
     if (name) name.value = '';
     if (adminWrap) adminWrap.hidden = !profileId;
+    if (adminCheckbox) {
+      adminCheckbox.checked = Boolean(profileId && hasAccess);
+      adminCheckbox.disabled = Boolean(profileId && !hasAccess);
+    }
     if (moveWrap) moveWrap.hidden = !crossFamily;
     createDialog.showModal();
   }
@@ -354,28 +407,37 @@ const formatDate = (value: string) => dateFormat.format(new Date(value));
     const form = event.currentTarget as HTMLFormElement;
     const name = form.querySelector<HTMLInputElement>('[name="name"]')?.value.trim() ?? '';
     const profileId = dialog.dataset.profile || undefined;
+    const profile = users.find((user) => user.dataset.profile === profileId);
+    const kind = dialog.dataset.kind ?? 'social';
+    const crossFamily = kind === 'social' && Boolean(profile?.dataset.familyGroup);
+    const existingSameKind = kind === 'familie' ? Boolean(profile?.dataset.familyGroup) : Boolean(profile?.dataset.socialGroup);
     const isAdmin = form.querySelector<HTMLInputElement>('[name="isAdmin"]')?.checked ?? false;
-    const move = form.querySelector<HTMLInputElement>('[name="move"]')?.checked ?? false;
+    const move = (form.querySelector<HTMLInputElement>('[name="move"]')?.checked ?? false)
+      || (Boolean(profileId) && existingSameKind && !crossFamily);
     dialog.close();
-    await send('creeaza-grup', { kind: dialog.dataset.kind, name, profileId, isAdmin, move });
+    await send('creeaza-grup', { kind, name, profileId, isAdmin, move });
   });
 
   function addToGroup(groupId: string, profileId: string, move: boolean, isAdmin: boolean) {
     void send('membru', { groupId, profileId, inGroup: true, isAdmin, move });
   }
-  for (const group of page?.querySelectorAll<HTMLElement>('[data-drop-group]') ?? []) {
+  for (const group of page?.querySelectorAll<HTMLElement>('[data-group-card]') ?? []) {
     group.addEventListener('dragover', (event) => event.preventDefault());
     group.addEventListener('drop', (event) => {
       event.preventDefault();
-      if (!dragging || dragging.groupId === group.dataset.dropGroup) return;
+      if (!dragging || dragging.groupId === group.dataset.group) return;
       const kind = group.dataset.kind ?? 'social';
-      if (kind === 'social' && dragging.familyGroup && !moveTarget) {
-        moveTarget = { groupId: group.dataset.dropGroup ?? '', profileId: dragging.profileId, isAdmin: !group.querySelector('[data-group-member][data-admin="1"]') };
+      if (dragging.kind === 'familie' && kind === 'social' && dragging.familyGroup && !moveTarget) {
+        const hasAdmin = Boolean(group.querySelector('[data-manager-admin][data-admin="1"]'));
+        const user = users.find((button) => button.dataset.profile === dragging?.profileId);
+        moveTarget = { groupId: group.dataset.group ?? '', profileId: dragging.profileId, isAdmin: !hasAdmin && user?.dataset.hasAccess === '1' };
         moveDialog?.showModal();
         return;
       }
-      const hasAdmin = Boolean(group.querySelector('.admin-mark'));
-      addToGroup(group.dataset.dropGroup ?? '', dragging.profileId, false, !hasAdmin);
+      const hasAdmin = Boolean(group.querySelector('[data-manager-admin][data-admin="1"]'));
+      const user = users.find((button) => button.dataset.profile === dragging?.profileId);
+      const move = dragging.kind === kind && Boolean(dragging.groupId);
+      addToGroup(group.dataset.group ?? '', dragging.profileId, move, !hasAdmin && user?.dataset.hasAccess === '1');
     });
   }
   for (const choice of page?.querySelectorAll<HTMLButtonElement>('[data-move-choice]') ?? []) {
@@ -413,7 +475,7 @@ const formatDate = (value: string) => dateFormat.format(new Date(value));
   for (const column of page?.querySelectorAll<HTMLElement>('.groups-column') ?? []) {
     column.addEventListener('dragover', (event) => event.preventDefault());
     column.addEventListener('drop', (event) => {
-      if ((event.target as HTMLElement).closest('[data-drop-group]')) return;
+      if ((event.target as HTMLElement).closest('[data-group-card]')) return;
       event.preventDefault();
       if (dragging) openCreate(column.dataset.kind ?? 'social', dragging.profileId);
     });
@@ -445,6 +507,8 @@ const formatDate = (value: string) => dateFormat.format(new Date(value));
   .attention-heading h2,.column-heading h2 { margin: 0; font-size: 1.1rem; }
   .count,.attention-tag { padding: .12rem .45rem; border-radius: 999px; background: var(--surface-3); font-size: .78rem; }
   .attention-list,.group-list,.user-list { display: grid; gap: .45rem; margin: .75rem 0 0; padding: 0; list-style: none; }
+  .group-list { max-height: min(58vh, 34rem); overflow-y: auto; overscroll-behavior: contain; }
+  .user-list { max-height: min(66vh, 42rem); overflow-y: auto; overscroll-behavior: contain; }
   .attention-item { display: flex; justify-content: space-between; align-items: center; gap: .6rem; padding-block: .55rem; border-top: 1px solid var(--border); }
   .request-copy { display: grid; gap: .15rem; min-width: 0; }
   .empty { margin: .65rem 0 0; }
@@ -462,7 +526,10 @@ const formatDate = (value: string) => dateFormat.format(new Date(value));
   .icon-action.danger { color: var(--danger, #c62828); }
   .group-members { display: flex; flex-wrap: wrap; align-content: start; gap: .35rem; min-height: 2.8rem; padding: .5rem; }
   .member-chip,.user-chip { display: inline-flex; align-items: center; gap: .35rem; width: fit-content; max-width: 100%; padding: .3rem .5rem; border: 1px solid var(--border); background: var(--surface-1); color: var(--text); overflow-wrap: anywhere; cursor: grab; }
+  .user-entry { display: grid; gap: .35rem; padding: .4rem; border: 1px solid var(--border); cursor: grab; }
   .user-list .user-chip { width: 100%; text-align: left; }
+  .user-chip { border: 0; background: transparent; color: var(--text); text-align: left; cursor: pointer; }
+  .priest-field select { width: 100%; min-height: 2rem; font-size: .8rem; }
   .user-green { background: color-mix(in srgb, #31834a 20%, var(--surface-1)); }
   .user-yellow { background: color-mix(in srgb, #d39e00 22%, var(--surface-1)); }
   .user-red { background: color-mix(in srgb, #d13b35 19%, var(--surface-1)); }
@@ -477,6 +544,6 @@ const formatDate = (value: string) => dateFormat.format(new Date(value));
   .field { display: grid; gap: .3rem; }
   .check { display: flex; align-items: flex-start; gap: .5rem; }
   .dialog-actions { display: flex; justify-content: flex-end; gap: .5rem; flex-wrap: wrap; }
-  @media (max-width: 900px) { .columns { grid-template-columns: 1fr; } }
+  @media (max-width: 900px) { .columns { grid-template-columns: 1fr; } .group-list,.user-list { max-height: 22rem; } }
   @media (max-width: 520px) { .attention-item { align-items: flex-start; flex-direction: column; } }
 </style>

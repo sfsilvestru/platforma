@@ -378,6 +378,50 @@ describe('invitația pentru conturile create cu parolă', () => {
 });
 
 describe('jurnalul administrării utilizatorilor', () => {
+  it('developerul gestionează accesul global la grupuri și șterge doar intrările selectate din jurnal', async () => {
+    await asUser(db, developer, (tx) => tx.query(
+      "select public.set_user_function($1, 'grupuri.gestionare', true)", [enorias],
+    ));
+    expect(await asUser(db, developer, async (tx) => (await tx.query<{ profile_id: string }>(
+      'select * from public.developer_group_access_list()',
+    )).rows)).toEqual([{ profile_id: enorias }]);
+    await expect(asUser(db, enorias, (tx) => tx.query('select * from public.developer_group_access_list()')))
+      .rejects.toThrow(/Neautorizat/);
+
+    const assignedManager = await createUser(db, 'Administrator Grup Test');
+    await asUser(db, developer, (tx) => tx.query(
+      "select public.set_user_function($1, 'grupuri.gestionare', true)", [assignedManager],
+    ));
+    const priests = await asUser(db, assignedManager, async (tx) => (await tx.query<{ priest_key: string }>(
+      'select priest_key from public.group_management_priest_assignments()',
+    )).rows);
+    expect(priests.length).toBeGreaterThan(0);
+    const slot = (await db.query<{ id: string }>(
+      `insert into public.confession_slots (priest_key, starts_at, ends_at, seat_count)
+       values ('alexandru_gherasim', '2027-02-01 10:00', '2027-02-01 10:30', 1) returning id`,
+    )).rows[0].id;
+    await db.query('insert into public.confession_bookings (slot_id, profile_id, seat_number) values ($1, $2, 1)', [slot, enorias]);
+    await asUser(db, assignedManager, (tx) => tx.query(
+      "select public.group_management_set_priest($1, 'adrian_argintariu')", [enorias],
+    ));
+    expect((await db.query<{ confession_priest_key: string }>(
+      'select confession_priest_key from public.profiles where id = $1', [enorias],
+    )).rows[0].confession_priest_key).toBe('adrian_argintariu');
+    expect((await db.query('select id from public.confession_bookings where profile_id = $1', [enorias])).rows).toEqual([]);
+
+    const created = await createProfile(moderator, 'Jurnal Selectat');
+    const entry = (await asUser(db, developer, async (tx) => (await tx.query<{ id: number }>(
+      'select id from public.developer_user_admin_log_list(100) where target_account_id = $1', [created.account_id],
+    )).rows[0])).id;
+    await expect(asUser(db, moderator, (tx) => tx.query(
+      'select public.developer_user_admin_log_delete(array[$1]::bigint[])', [entry],
+    ))).rejects.toThrow(/Neautorizat/);
+    expect(await asUser(db, developer, async (tx) => (await tx.query<{ count: number }>(
+      'select public.developer_user_admin_log_delete(array[$1]::bigint[]) as count', [entry],
+    )).rows)).toEqual([{ count: 1 }]);
+    expect((await db.query('select id from public.user_admin_log where id = $1', [entry])).rows).toEqual([]);
+  });
+
   it('consemnează cine a creat, suspendat și șters; este vizibil developerului și administratorilor', async () => {
     const created = await createProfile(moderator, 'Jurnal Test');
     await suspend(moderator, created.profile_id);

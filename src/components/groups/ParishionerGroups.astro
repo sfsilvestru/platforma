@@ -50,8 +50,10 @@ const invitations = rows.filter((person) => person.is_me && !person.consented);
 const canManageAll = functions.has('grupuri.gestionare');
 const isAdminViewer = profile?.role === 'preot' || functions.has('familie.administrare') || rows.some((person) => person.is_me && person.is_admin);
 const title = isAdminViewer ? 'Familie și grupuri sociale' : 'Familie și grup social';
-const canRequestSocialGroup = profile?.role === 'enorias' && functions.has('grupuri_sociale.solicitare') && socialGroups.length === 0;
+const isCommunityProfile = profile?.role === 'enorias' || profile?.role === 'preot';
+const canRequestSocialGroup = isCommunityProfile && functions.has('grupuri_sociale.solicitare') && socialGroups.length === 0;
 const canCreateFamily = profile?.role === 'enorias' && functions.has('familie.administrare') && familyGroups.length === 0;
+const canRequestFamily = isCommunityProfile && !functions.has('familie.administrare') && familyGroups.length === 0;
 const status = Astro.url.searchParams.get('stare');
 const statusText = status === 'grup-accepta' ? 'Ați intrat în grup.'
   : status === 'grup-refuza' ? 'Invitația în grup a fost refuzată.'
@@ -89,12 +91,19 @@ const statusText = status === 'grup-accepta' ? 'Ați intrat în grup.'
     <div class="member-columns">
       <section class="member-column" aria-labelledby="familie-title">
         <header><h2 id="familie-title">Familie</h2></header>
-        {familyGroups.length === 0 && !canCreateFamily && <p class="muted">Nu faceți parte dintr-o familie.</p>}
+        {familyGroups.length === 0 && !canCreateFamily && !canRequestFamily && <p class="muted">Nu faceți parte dintr-o familie.</p>}
         {familyGroups.map((group) => <ParishionerGroupRoster group={group} readOnly={readOnly} />)}
         {canCreateFamily && (
           <form class="create-form" data-action="creeaza-familie">
             <label class="field"><span>Numele familiei</span><input class="input" name="name" required minlength="2" maxlength="80" /></label>
             <button class="btn btn-primary" type="submit" disabled={readOnly}>Creează familia</button>
+          </form>
+        )}
+        {canRequestFamily && (
+          <form class="create-form" data-action="request-family">
+            <label class="field"><span>Numele familiei solicitate</span><input class="input" name="groupName" required minlength="2" maxlength="80" /></label>
+            <button class="btn btn-primary" type="submit" disabled={readOnly}>Solicită familie</button>
+            <p class="muted">Familia va apărea după aprobarea parohiei.</p>
           </form>
         )}
       </section>
@@ -131,13 +140,18 @@ const statusText = status === 'grup-accepta' ? 'Ați intrat în grup.'
       const button = form.querySelector<HTMLButtonElement>('button[type="submit"]');
       if (button) button.disabled = true;
       const data = Object.fromEntries([...new FormData(form).entries()].map(([key, value]) => [key, String(value).trim()]));
-      const result = await postJson('/api/grupuri', { ...data, action: form.dataset.action });
+      const requestFamily = form.dataset.action === 'request-family';
+      const result = await postJson(requestFamily ? '/api/grupuri/cereri' : '/api/grupuri', {
+        ...data,
+        action: requestFamily ? 'creeaza-familie' : form.dataset.action,
+      });
       if (!result.ok) {
         show(result.error, true);
         if (button) button.disabled = false;
         return;
       }
-      if (form.dataset.action === 'solicita-grup') show('Cererea de grup social a fost trimisă.');
+      if (requestFamily) show('Cererea de familie a fost trimisă. Va apărea după aprobarea parohiei.');
+      else if (form.dataset.action === 'solicita-grup') show('Cererea de grup social a fost trimisă.');
       else show('Familia a fost creată.');
       window.location.reload();
     });

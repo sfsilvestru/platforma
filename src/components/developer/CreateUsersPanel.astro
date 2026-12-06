@@ -10,6 +10,7 @@ const canInvite = !readOnly && functions.has('utilizatori.invitare');
 const canManage = canCreate || canInvite;
 const canChooseRole = Boolean(profile?.is_developer);
 const canViewLog = !readOnly && Boolean(profile?.is_developer || profile?.is_admin);
+const isDeveloper = Boolean(profile?.is_developer);
 const emailConfigured = canInvite && (await email.isConfigured());
 
 interface ManagedUser {
@@ -35,6 +36,7 @@ interface ManagedUser {
 }
 
 interface LogEntry {
+  id?: number;
   created_at: string;
   action: keyof typeof LOG_ACTIONS;
   actor_account_id: number | null;
@@ -56,12 +58,17 @@ const LOG_ACTIONS = {
 const LOG_LIMIT = 100;
 const LIST_LIMIT = 500;
 
-const [usersResult, logResult] = await Promise.all([
+const [usersResult, logResult, groupManagersResult] = await Promise.all([
   canManage ? supabase.rpc('managed_users_list') : Promise.resolve(null),
-  canViewLog ? supabase.rpc('user_admin_log_list', { p_limit: LOG_LIMIT }) : Promise.resolve(null),
+  canViewLog
+    ? supabase.rpc(isDeveloper ? 'developer_user_admin_log_list' : 'user_admin_log_list', { p_limit: LOG_LIMIT })
+    : Promise.resolve(null),
+  isDeveloper ? supabase.rpc('developer_group_access_list') : Promise.resolve(null),
 ]);
 if (usersResult?.error) console.error('Lista utilizatorilor nu a putut fi încărcată', { code: usersResult.error.code });
 if (logResult?.error) console.error('Jurnalul nu a putut fi încărcat', { code: logResult.error.code });
+if (groupManagersResult?.error) console.error('Permisiunile de grup nu au putut fi încărcate', { code: groupManagersResult.error.code });
+const groupManagerIds = new Set(((groupManagersResult?.data ?? []) as { profile_id: string }[]).map((row) => row.profile_id));
 
 let users = (usersResult?.data ?? []) as ManagedUser[];
 for (const [key, field] of [
@@ -128,7 +135,7 @@ function sendBlocked(row: ManagedUser, kind: SendKind): string | undefined {
 }
 ---
 
-<div class="users-admin" data-create-users data-can-create={canCreate ? '1' : '0'} data-can-invite={canInvite ? '1' : '0'}>
+<div class="users-admin" data-create-users data-can-create={canCreate ? '1' : '0'} data-can-invite={canInvite ? '1' : '0'} data-is-developer={isDeveloper ? '1' : '0'}>
   <section class="card dev-block" aria-labelledby="titlu-utilizator-nou">
     <h2 id="titlu-utilizator-nou">Utilizator nou</h2>
     <p class="muted intro">
@@ -246,6 +253,7 @@ function sendBlocked(row: ManagedUser, kind: SendKind): string | undefined {
                 <th scope="col">Nume</th>
                 <th scope="col">Nume vizual</th>
                 <th scope="col">E-mail</th>
+                {isDeveloper && <th scope="col">Administrare grupuri</th>}
                 <th scope="col">Invitație</th>
                 <th scope="col"><span class="sr-only">Acțiuni</span></th>
               </tr>
@@ -270,6 +278,22 @@ function sendBlocked(row: ManagedUser, kind: SendKind): string | undefined {
                       )}
                     </td>
                     <td class="email">{row.email ?? '—'}</td>
+                    {isDeveloper && (
+                      <td>
+                        {row.profile_id && (
+                          <label class="group-manager-toggle">
+                            <input
+                              type="checkbox"
+                              data-group-manager={row.profile_id}
+                              checked={groupManagerIds.has(row.profile_id)}
+                              disabled={readOnly}
+                              aria-label={`Permite administrarea globală a grupurilor pentru ${who}`}
+                            />
+                            <span>{groupManagerIds.has(row.profile_id) ? 'Activă' : 'Inactivă'}</span>
+                          </label>
+                        )}
+                      </td>
+                    )}
                     <td class:list={[{ accepted: Boolean(row.invitation_accepted_at) }]}>{invitationState(row)}</td>
                     <td>
                       <div class="row-actions">
@@ -337,6 +361,12 @@ function sendBlocked(row: ManagedUser, kind: SendKind): string | undefined {
             Jurnalul nu a putut fi încărcat.
           </p>
         )}
+        {isDeveloper && log.length > 0 && (
+          <div class="log-toolbar">
+            <label class="check"><input type="checkbox" data-log-select-all /><span>Selectează toate înregistrările vizibile</span></label>
+            <button type="button" class="btn danger-btn small-btn" data-log-delete disabled>Șterge selectate</button>
+          </div>
+        )}
         {log.length === 0 ? (
           <p class="muted">Nu există înregistrări.</p>
         ) : (
@@ -344,15 +374,24 @@ function sendBlocked(row: ManagedUser, kind: SendKind): string | undefined {
             <table class="dev-table">
               <thead>
                 <tr>
-                  <th scope="col">Data</th>
-                  <th scope="col">Cine</th>
-                  <th scope="col">Acțiune</th>
-                  <th scope="col">Cont</th>
+                  {isDeveloper && <th scope="col"><span class="sr-only">Selectează</span></th>}
+                  <th scope="col">Data<input class="input log-filter" type="search" placeholder="Filtrează" aria-label="Filtrează după dată" data-log-filter="date" /></th>
+                  <th scope="col">Cine<input class="input log-filter" type="search" placeholder="Filtrează" aria-label="Filtrează după actor" data-log-filter="actor" /></th>
+                  <th scope="col">Acțiune<input class="input log-filter" type="search" placeholder="Filtrează" aria-label="Filtrează după acțiune" data-log-filter="action" /></th>
+                  <th scope="col">Cont<input class="input log-filter" type="search" placeholder="Filtrează" aria-label="Filtrează după cont" data-log-filter="target" /></th>
                 </tr>
               </thead>
               <tbody>
                 {log.map((entry) => (
-                  <tr>
+                  <tr
+                    data-log-row
+                    data-log-id={entry.id ?? ''}
+                    data-log-date={formatDate(entry.created_at).toLocaleLowerCase('ro-RO')}
+                    data-log-actor={`${entry.actor_account_id ?? ''} ${entry.actor_display_name ?? ''}`.toLocaleLowerCase('ro-RO')}
+                    data-log-action={(LOG_ACTIONS[entry.action] ?? entry.action).toLocaleLowerCase('ro-RO')}
+                    data-log-target={`${entry.target_account_id ?? ''} ${entry.target_display_name ?? ''}`.toLocaleLowerCase('ro-RO')}
+                  >
+                    {isDeveloper && <td><input type="checkbox" data-log-select={entry.id ?? ''} disabled={!entry.id} aria-label={`Selectează înregistrarea din ${formatDate(entry.created_at)}`} /></td>}
                     <th scope="row">{formatDate(entry.created_at)}</th>
                     <td>
                       {entry.actor_account_id ?? '—'}
@@ -371,7 +410,7 @@ function sendBlocked(row: ManagedUser, kind: SendKind): string | undefined {
         )}
         <p class="muted dev-note">
           Ultimele {LOG_LIMIT} operații: creare, înrolare, invitații, suspendare și ștergere (inclusiv procesarea cererilor
-          de ștergere). Vizibil developerului și administratorilor; după ștergere rămân doar ID-urile conturilor.
+          de ștergere). Vizibil developerului și administratorilor; numai developerul poate șterge înregistrări. După ștergerea unui cont rămân doar ID-urile.
         </p>
       </section>
     )
@@ -457,6 +496,8 @@ function sendBlocked(row: ManagedUser, kind: SendKind): string | undefined {
     font-weight: 500;
   }
 
+  .group-manager-toggle { display: flex; align-items: center; gap: .35rem; white-space: nowrap; }
+
   .tag {
     display: block;
     font-size: 0.75rem;
@@ -485,6 +526,9 @@ function sendBlocked(row: ManagedUser, kind: SendKind): string | undefined {
   .log-wrap {
     max-height: 24rem;
   }
+
+  .log-toolbar { display: flex; justify-content: space-between; align-items: center; gap: .75rem; flex-wrap: wrap; margin-bottom: .65rem; }
+  .log-filter { display: block; width: min(100%, 10rem); min-width: 6rem; margin-top: .3rem; font-weight: 400; }
 </style>
 
 <script>
@@ -518,6 +562,56 @@ function sendBlocked(row: ManagedUser, kind: SendKind): string | undefined {
   const generate = form?.querySelector<HTMLButtonElement>('[data-generate-password]');
   const submitButton = form?.querySelector<HTMLButtonElement>('[data-submit]');
   const reload = root?.querySelector<HTMLButtonElement>('[data-reload]');
+
+  const logRows = [...(root?.querySelectorAll<HTMLTableRowElement>('[data-log-row]') ?? [])];
+  const logSelectAll = root?.querySelector<HTMLInputElement>('[data-log-select-all]');
+  const logDelete = root?.querySelector<HTMLButtonElement>('[data-log-delete]');
+  const logFilters = [...(root?.querySelectorAll<HTMLInputElement>('[data-log-filter]') ?? [])];
+
+  function filterLog() {
+    for (const row of logRows) {
+      row.hidden = logFilters.some((input) => {
+        const key = input.dataset.logFilter;
+        const value = key === 'date' ? row.dataset.logDate
+          : key === 'actor' ? row.dataset.logActor
+            : key === 'action' ? row.dataset.logAction : row.dataset.logTarget;
+        return Boolean(input.value.trim() && !value?.includes(input.value.trim().toLocaleLowerCase('ro-RO')));
+      });
+    }
+    if (logSelectAll) {
+      const visibleChecks = logRows.filter((row) => !row.hidden)
+        .map((row) => row.querySelector<HTMLInputElement>('[data-log-select]'))
+        .filter((checkbox): checkbox is HTMLInputElement => Boolean(checkbox));
+      logSelectAll.checked = visibleChecks.length > 0 && visibleChecks.every((checkbox) => checkbox.checked);
+      logSelectAll.indeterminate = visibleChecks.some((checkbox) => checkbox.checked) && !logSelectAll.checked;
+    }
+    if (logDelete) logDelete.disabled = !logRows.some((row) => row.querySelector<HTMLInputElement>('[data-log-select]')?.checked);
+  }
+  for (const input of logFilters) input.addEventListener('input', filterLog);
+  logSelectAll?.addEventListener('change', () => {
+    for (const row of logRows.filter((item) => !item.hidden)) {
+      const checkbox = row.querySelector<HTMLInputElement>('[data-log-select]');
+      if (checkbox) checkbox.checked = logSelectAll.checked;
+    }
+    filterLog();
+  });
+  for (const checkbox of root?.querySelectorAll<HTMLInputElement>('[data-log-select]') ?? []) {
+    checkbox.addEventListener('change', filterLog);
+  }
+  logDelete?.addEventListener('click', async () => {
+    const ids = [...(root?.querySelectorAll<HTMLInputElement>('[data-log-select]:checked') ?? [])]
+      .map((checkbox) => Number(checkbox.dataset.logSelect))
+      .filter((id) => Number.isSafeInteger(id) && id > 0);
+    if (ids.length === 0 || !window.confirm(`Ștergeți definitiv ${ids.length} înregistrări din jurnal?`)) return;
+    logDelete.disabled = true;
+    const result = await postJson('/api/developer/jurnal', { ids });
+    if (!result.ok) {
+      feedback('list', result.error, false);
+      logDelete.disabled = false;
+      return;
+    }
+    window.location.reload();
+  });
 
   /** Cu e-mail: înrolare (fără parolă), cu excepția explicită; fără e-mail: cont creat cu parolă. */
   function mode(): 'manual' | 'inrolare' | 'fara-acces' {
@@ -676,6 +770,25 @@ function sendBlocked(row: ManagedUser, kind: SendKind): string | undefined {
         : `Ștergeți definitiv contul ${remove.dataset.name ?? ''} și toate datele asociate? Operația nu poate fi anulată.`;
       if (!window.confirm(question)) return;
       void rowAction(remove, '/api/utilizatori/cont', { action: 'sterge', profileId }, 'Contul a fost șters.');
+    });
+  }
+
+  for (const toggle of root?.querySelectorAll<HTMLInputElement>('[data-group-manager]') ?? []) {
+    toggle.addEventListener('change', async () => {
+      toggle.disabled = true;
+      const result = await postJson('/api/developer/functie-utilizator', {
+        userId: toggle.dataset.groupManager,
+        functionKey: 'grupuri.gestionare',
+        granted: toggle.checked,
+      });
+      if (!result.ok) {
+        toggle.checked = !toggle.checked;
+        feedback('list', result.error, false);
+      } else {
+        const label = toggle.parentElement?.querySelector('span');
+        if (label) label.textContent = toggle.checked ? 'Activă' : 'Inactivă';
+      }
+      toggle.disabled = false;
     });
   }
 

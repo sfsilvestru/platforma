@@ -1,5 +1,7 @@
 ---
 import ParishionerGroups from '../../components/groups/ParishionerGroups.astro';
+
+if (Astro.locals.functions.has('grupuri.gestionare')) return Astro.redirect('/grupuri/gestionare', 302);
 ---
 
 <ParishionerGroups />

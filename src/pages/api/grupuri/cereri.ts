@@ -6,8 +6,19 @@ import { sealedIdentityParams, sealedNameParams } from '../../../lib/personal-da
 /** Cererea unui enoriaș pentru un membru în familia sau grupul său social. */
 export const POST: APIRoute = async ({ request, url, locals }) => {
   if (!isSameOrigin(request, url)) return jsonResponse({ error: 'Origine invalidă.' }, 403);
-  if (!locals.personalData) return personalDataUnavailableResponse();
   const body = ((await request.json().catch(() => null)) ?? {}) as Record<string, unknown>;
+  if (body.action === 'creeaza-familie') {
+    if (!locals.personalData) return personalDataUnavailableResponse();
+    const groupName = parseGroupName(body.groupName);
+    if (!groupName.ok) return jsonResponse({ error: groupName.error }, 400);
+    const { data, error } = await locals.supabase.rpc('request_family_group', {
+      p_name: await locals.personalData.seal('group_name', groupName.value),
+    });
+    if (error?.code === '23505') return jsonResponse({ error: 'Faceți deja parte dintr-o familie.' }, 409);
+    if (error) return rpcErrorResponse(error);
+    return jsonResponse({ ok: true, requestId: data });
+  }
+  if (!locals.personalData) return personalDataUnavailableResponse();
   if (body.kind !== 'familie' && body.kind !== 'social') return jsonResponse({ error: 'Tipul grupului nu este valid.' }, 400);
   if (body.groupId !== null && body.groupId !== undefined && !isUuid(body.groupId)) return jsonResponse({ error: 'Grup invalid.' }, 400);
 

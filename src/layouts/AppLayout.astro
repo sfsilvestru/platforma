@@ -75,7 +75,7 @@ const grantedCount = [...functions].filter((key) => {
                 <a href={section.href} aria-current={current === section.href ? 'page' : undefined}>
                   <Icon size={18} stroke-width={1.9} aria-hidden="true" />
                   <span>{section.href === '/grupuri'
-                    ? (profile?.role === 'preot' || functions.has('familie.administrare') ? 'Familie și grupuri sociale' : 'Familie și grup social')
+                    ? (profile?.role === 'preot' || functions.has('familie.administrare') || functions.has('grupuri.gestionare') ? 'Familie și grupuri sociale' : 'Familie și grup social')
                     : section.label}</span>
                 </a>
               </li>

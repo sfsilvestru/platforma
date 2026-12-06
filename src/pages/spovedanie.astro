@@ -108,6 +108,32 @@ function addMinutes(value: string, minutes: number): string {
 
 const optionsResult = await Astro.locals.supabase.rpc('confession_priest_options');
 const priests = await revealRows(Astro.locals.personalData, (optionsResult.data ?? []) as PriestOption[], 'display_name', 'display_name', { sort: true });
+const groupCalendarResult = Astro.locals.profile?.role === 'enorias' || Astro.locals.profile?.role === 'preot'
+  ? await Astro.locals.supabase.rpc('group_confession_calendar_members')
+  : { data: [], error: null };
+let groupCalendarMembers = (groupCalendarResult.data ?? []) as {
+  member_profile_id: string;
+  member_display_name: string;
+  member_account_id: number;
+  group_id: string;
+  group_name: string;
+  group_kind: 'familie' | 'social';
+  priest_key: string;
+  priest_name: string;
+}[];
+for (const [key, field] of [
+  ['member_display_name', 'display_name'],
+  ['group_name', 'group_name'],
+  ['priest_name', 'display_name'],
+] as const) {
+  groupCalendarMembers = await revealRows(Astro.locals.personalData, groupCalendarMembers, key, field);
+}
+const groupCalendarOptions = [...groupCalendarMembers.reduce((map, row) => {
+  const entry = map.get(row.priest_key) ?? { priest_key: row.priest_key, priest_name: row.priest_name, members: [] as string[] };
+  if (!entry.members.includes(row.member_display_name)) entry.members.push(row.member_display_name);
+  map.set(row.priest_key, entry);
+  return map;
+}, new Map<string, { priest_key: string; priest_name: string; members: string[] }>()).values()];
 const assignmentResult = Astro.locals.profile?.role === 'enorias'
   ? await Astro.locals.supabase.rpc('confession_my_assignment')
   : { data: [], error: null };
@@ -117,16 +143,19 @@ const assignment = ((assignmentResult.data ?? []) as {
   minimum_booking_interval_days: number | null;
   upcoming_other_bookings: number;
 }[])[0];
+const alternateGroupCalendars = groupCalendarOptions.filter((entry) => entry.priest_key !== assignment?.assigned_priest_key);
 if (Astro.locals.profile?.role === 'enorias' && !assignmentResult.error && !assignment?.assigned_priest_key) {
   return Astro.redirect('/profil?stare=duhovnic-neales');
 }
 const requestedPriest = Astro.url.searchParams.get('preot');
 // Enoriașii văd programul duhovnicului ales; preoții și gestionarii pot alege (prin `preot`) un program pe care îl gestionează.
+const canViewRequestedGroupPriest = Boolean(requestedPriest && groupCalendarOptions.some((entry) => entry.priest_key === requestedPriest));
 const selected = assignmentResult.error && Astro.locals.profile?.role === 'enorias'
   ? undefined
   : Astro.locals.profile?.role === 'enorias'
-    ? priests.find((priest) => priest.priest_key === assignment?.assigned_priest_key)
-    : priests.find((priest) => priest.priest_key === requestedPriest && priest.can_manage)
+    ? priests.find((priest) => priest.priest_key === requestedPriest && (priest.priest_key === assignment?.assigned_priest_key || canViewRequestedGroupPriest))
+      ?? priests.find((priest) => priest.priest_key === assignment?.assigned_priest_key)
+    : priests.find((priest) => priest.priest_key === requestedPriest && (priest.can_manage || canViewRequestedGroupPriest))
       ?? priests.find((priest) => priest.can_manage)
       ?? priests[0];
 const isDeveloper = Boolean(Astro.locals.profile?.is_developer) && !Astro.locals.readOnly;
@@ -311,6 +340,30 @@ const notices: Record<string, string> = {
             </>
           )}
         </div>
+      )}
+      {alternateGroupCalendars.length > 0 && (
+        <nav class="group-calendar-links" aria-label="Calendare ale membrilor delegați">
+          {alternateGroupCalendars.map((entry) => (
+            <a
+              class="btn group-calendar-link"
+              href={`/spovedanie?preot=${encodeURIComponent(entry.priest_key)}&de_la=${startDate}`}
+              aria-current={selected?.priest_key === entry.priest_key ? 'page' : undefined}
+            >
+              <span>{entry.priest_name}</span>
+              <small>({entry.members.join(', ')})</small>
+            </a>
+          ))}
+        </nav>
+      )}
+      {alternateGroupCalendars.length > 0 && (
+        <nav class="group-calendar-links" aria-label="Calendare ale membrilor delegați">
+          {alternateGroupCalendars.map((entry) => (
+            <a class="btn group-calendar-link" href={`/spovedanie?preot=${encodeURIComponent(entry.priest_key)}&de_la=${startDate}`}>
+              <span>{entry.priest_name}</span>
+              <small>({entry.members.join(', ')})</small>
+            </a>
+          ))}
+        </nav>
       )}
     </header>
 
@@ -743,6 +796,9 @@ const notices: Record<string, string> = {
   .schedule-tools { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.6rem; }
   .schedule-tools:empty { display: none; }
   .requests-toggle { gap: 0.45rem; }
+  .group-calendar-links { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; }
+  .group-calendar-link { display: inline-flex; align-items: baseline; gap: .3rem; min-height: 2rem; padding: .25rem .55rem; font-size: .82rem; }
+  .group-calendar-link small { color: var(--text-muted); font-size: .72rem; }
   .count-badge.pulse { border-color: var(--danger); background: var(--danger); color: #fff; animation: badge-pulse 1.6s ease-out infinite; }
   .count-badge[hidden] { display: none; }
   @keyframes badge-pulse {
@@ -781,6 +837,9 @@ const notices: Record<string, string> = {
   }
   .count-badge { min-width: 1.5rem; padding: 0 0.4rem; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); font-size: 0.8rem; text-align: center; }
   .count-badge.unseen { border-color: var(--danger); background: var(--danger); color: var(--surface); }
+  .group-calendar-links { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; }
+  .group-calendar-link { display: inline-flex; align-items: baseline; gap: .3rem; min-height: 2rem; padding: .25rem .55rem; font-size: .82rem; }
+  .group-calendar-link small { color: var(--text-muted); font-size: .72rem; }
   .my-requests { display: grid; gap: 0.5rem; padding: 0.75rem 0.9rem; border: 1px solid var(--border); border-radius: 0.45rem; background: var(--surface); }
   .my-requests h2 { margin: 0; font-size: 1.05rem; }
   .my-requests ul { margin: 0; padding: 0; display: grid; gap: 0.4rem; list-style: none; }

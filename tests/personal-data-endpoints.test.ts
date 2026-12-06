@@ -6,11 +6,14 @@ vi.mock('../src/lib/supabase/server', () => ({ createSupabaseAdminClient: vi.fn(
 
 const { POST: createUser } = await import('../src/pages/api/utilizatori/creare');
 const { POST: groupAction } = await import('../src/pages/api/grupuri/index');
+const { POST: groupRequest } = await import('../src/pages/api/grupuri/cereri');
 const { GET: exportData } = await import('../src/pages/api/cont/export');
 const { POST: calendarAction } = await import('../src/pages/api/developer/calendar-preot');
 const { POST: enrollment } = await import('../src/pages/api/utilizatori/inrolare');
 const { POST: sendInvitation } = await import('../src/pages/api/utilizatori/invitatie');
 const { POST: sendNotice } = await import('../src/pages/api/utilizatori/anunt');
+const { POST: deleteJournal } = await import('../src/pages/api/developer/jurnal');
+const { POST: groupManagement } = await import('../src/pages/api/grupuri/gestionare');
 
 // Cheie fictivă, doar pentru teste.
 const cipher = createPersonalDataCipher(Buffer.alloc(32, 3).toString('base64'));
@@ -88,6 +91,37 @@ describe('endpointuri cu date personale', () => {
     const invalid = await groupAction(jsonContext('/api/grupuri', { action: 'invita', groupId: '00000000-0000-4000-8000-000000000000', accountId: '12' }, locals));
     expect(invalid.status).toBe(400);
     expect(rpc).toHaveBeenCalledTimes(1);
+  });
+
+  it('cererea de familie se criptează și se trimite pentru aprobare', async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: 'g1', error: null });
+    const response = await groupRequest(jsonContext('/api/grupuri/cereri', {
+      action: 'creeaza-familie', groupName: 'Familia în așteptare',
+    }, { supabase: { rpc }, personalData: cipher }));
+    expect(response.status).toBe(200);
+    const [name, params] = rpc.mock.calls[0] as [string, { p_name: string }];
+    expect(name).toBe('request_family_group');
+    expect(await cipher.open('group_name', params.p_name)).toBe('Familia în așteptare');
+  });
+
+  it('ștergerea jurnalului primește doar ID-uri numerice și le transmite RPC-ului developer-only', async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: 2, error: null });
+    const locals = { supabase: { rpc } };
+    const response = await deleteJournal(jsonContext('/api/developer/jurnal', { ids: [12, 13] }, locals));
+    expect(response.status).toBe(200);
+    expect(rpc).toHaveBeenCalledWith('developer_user_admin_log_delete', { p_ids: [12, 13] });
+    expect((await deleteJournal(jsonContext('/api/developer/jurnal', { ids: ['12'] }, locals))).status).toBe(400);
+  });
+
+  it('asignarea duhovnicului cere ID valid și apelează RPC-ul managerial', async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: 2, error: null });
+    const response = await groupManagement(jsonContext('/api/grupuri/gestionare', {
+      action: 'duhovnic', profileId: '00000000-0000-4000-8000-000000000001', priestKey: 'adrian_argintariu',
+    }, { supabase: { rpc } }));
+    expect(response.status).toBe(200);
+    expect(rpc).toHaveBeenCalledWith('group_management_set_priest', {
+      p_profile: '00000000-0000-4000-8000-000000000001', p_priest_key: 'adrian_argintariu',
+    });
   });
 
   it('exportul decriptează datele pentru persoana vizată', async () => {

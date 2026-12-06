@@ -19,23 +19,17 @@ export const POST: APIRoute = async ({ request, url, locals }) => {
     if (!locals.personalData || (body.kind !== 'familie' && body.kind !== 'social')) return personalDataUnavailableResponse();
     const name = parseGroupName(body.name);
     if (!name.ok) return jsonResponse({ error: name.error }, 400);
-    const { data, error } = await locals.supabase.rpc('group_management_create_group', {
+    const profileId = typeof body.profileId === 'string' && isUuid(body.profileId) ? body.profileId : null;
+    const { data, error } = await locals.supabase.rpc('group_management_create_group_with_member', {
       p_kind: body.kind,
       p_name: await locals.personalData.seal('group_name', name.value),
+      p_profile: profileId,
+      p_is_admin: profileId ? body.isAdmin !== false : false,
+      p_move: body.move === true,
     });
     if (error) return rpcErrorResponse(error);
     const groupId = data as string | null;
     if (!groupId) return rpcErrorResponse(null);
-    if (typeof body.profileId === 'string' && isUuid(body.profileId)) {
-      const { error: memberError } = await locals.supabase.rpc('group_management_set_member', {
-        p_group: groupId,
-        p_profile: body.profileId,
-        p_in_group: true,
-        p_is_admin: body.isAdmin !== false,
-        p_move: body.move === true,
-      });
-      if (memberError) return rpcErrorResponse(memberError);
-    }
     return jsonResponse({ ok: true, groupId });
   }
 
@@ -49,6 +43,17 @@ export const POST: APIRoute = async ({ request, url, locals }) => {
     if (!isUuid(body.groupId)) return jsonResponse({ error: 'Cerere invalidă.' }, 400);
     const { error } = await locals.supabase.rpc('group_management_delete_group', { p_group: body.groupId });
     return error ? rpcErrorResponse(error) : jsonResponse({ ok: true });
+  }
+
+  if (action === 'duhovnic') {
+    if (!isUuid(body.profileId) || typeof body.priestKey !== 'string' || body.priestKey.length > 100) {
+      return jsonResponse({ error: 'Cerere invalidă.' }, 400);
+    }
+    const { data, error } = await locals.supabase.rpc('group_management_set_priest', {
+      p_profile: body.profileId,
+      p_priest_key: body.priestKey,
+    });
+    return error ? rpcErrorResponse(error) : jsonResponse({ ok: true, cancelled: Number(data ?? 0) });
   }
 
   if (action === 'membru') {

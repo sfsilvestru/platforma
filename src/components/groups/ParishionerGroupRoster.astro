@@ -78,7 +78,7 @@ const admins = group.people.filter((person) => person.is_admin && person.consent
             <span class="muted">Delegare programare spovedanie: {person.can_schedule_me ? 'da' : 'nu'}</span>
           )}
         </div>
-        {!person.is_me && person.consented && person.approved && group.is_active && (
+        {!person.is_me && person.consented && person.approved && group.is_active && (canAdminister || person.can_schedule_me) && (
           <a class="btn small-btn" href={`/grupuri/spovedanie?membru=${person.profile_id}`}>Spovedanie</a>
         )}
       </li>

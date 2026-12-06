@@ -8,7 +8,7 @@ const MESSAGES: Record<string, Record<string, string>> = {
     invita: 'Persoana este deja în grup sau face parte dintr-un grup de același tip.',
   },
   '23514': {
-    'solicita-grup': 'Ați atins numărul maxim de grupuri sociale active sau în așteptare.',
+    'solicita-grup': 'Faceți deja parte dintr-un grup social.',
     elimina: 'Membrii fără acces propriu nu pot fi eliminați; pentru ei se poate cere ștergerea contului.',
     administrator: 'Grupul trebuie să păstreze cel puțin un administrator.',
   },
