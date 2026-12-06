@@ -24,9 +24,11 @@ describe('validarea utilizatorilor noi', () => {
 
   it('aplică politica parolei', () => {
     expect(passwordProblem('scurta1')).toMatch(/cel puțin/);
-    expect(passwordProblem('doarlitereaici')).toMatch(/litere și cifre/);
-    expect(passwordProblem('1234567890')).toMatch(/litere și cifre/);
-    expect(passwordProblem('parolabuna1')).toBeNull();
+    expect(passwordProblem('parolabuna1!')).toMatch(/literă mare/);
+    expect(passwordProblem('PAROLABUNA1!')).toMatch(/literă mică/);
+    expect(passwordProblem('ParolaBuna!!')).toMatch(/cifră/);
+    expect(passwordProblem('ParolaBuna12')).toMatch(/simbol/);
+    expect(passwordProblem('ParolaBuna12!')).toBeNull();
   });
 
   it('normalizează e-mailul și telefonul opționale', () => {
@@ -49,11 +51,11 @@ describe('validarea utilizatorilor noi', () => {
   });
 
   it('validează întregul formular de creare manuală', () => {
-    expect(parseNewUser({ displayName: 'Ion Test', email: '', phone: '', role: 'enorias', password: 'parolabuna1' })).toEqual({
+    expect(parseNewUser({ displayName: 'Ion Test', email: '', phone: '', role: 'enorias', password: 'ParolaBuna1!' })).toEqual({
       ok: true,
-      value: { displayName: 'Ion Test', lastName: null, firstName: null, email: null, phone: null, role: 'enorias', password: 'parolabuna1' },
+      value: { displayName: 'Ion Test', lastName: null, firstName: null, email: null, phone: null, role: 'enorias', password: 'ParolaBuna1!' },
     });
-    expect(parseNewUser({ displayName: 'Ion Test', lastName: '  Pop  Ionescu ', firstName: 'Ion', role: 'enorias', password: 'parolabuna1' }))
+    expect(parseNewUser({ displayName: 'Ion Test', lastName: '  Pop  Ionescu ', firstName: 'Ion', role: 'enorias', password: 'ParolaBuna1!' }))
       .toMatchObject({ ok: true, value: { lastName: 'Pop Ionescu', firstName: 'Ion' } });
     expect(parseNewUser({ displayName: 'Ion Test', lastName: '1234', role: 'enorias', password: 'parolabuna1' }).ok).toBe(false);
     expect(parseNewUser({ displayName: 'Ion Test', role: 'admin', password: 'parolabuna1' }).ok).toBe(false);

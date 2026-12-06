@@ -30,7 +30,7 @@ describe('endpointuri cu date personale', () => {
     const rpc = vi.fn().mockResolvedValue({ data: [{ profile_id: 'p1', account_id: 100010 }], error: null });
     const ensureAccount = vi.fn().mockResolvedValue(undefined);
     const response = await createUser(jsonContext('/api/utilizatori/creare', {
-      displayName: 'Ion Test', email: 'Ion@Example.test', phone: '0722 123 456', role: 'enorias', password: 'parolabuna1',
+      displayName: 'Ion Test', email: 'Ion@Example.test', phone: '0722 123 456', role: 'enorias', password: 'ParolaBuna1!',
     }, { supabase: { rpc }, auth: { ensureAccount }, personalData: cipher }));
 
     expect(response.status).toBe(200);
@@ -41,13 +41,13 @@ describe('endpointuri cu date personale', () => {
     expect(await cipher.open('email', params.p_email)).toBe('ion@example.test');
     expect(await cipher.open('phone', params.p_phone)).toBe('+40722123456');
     expect(params.p_email_lookup).toBe(await cipher.lookup('email', 'ion@example.test'));
-    expect(ensureAccount).toHaveBeenCalledWith('p1', 'parolabuna1', null);
+    expect(ensureAccount).toHaveBeenCalledWith('p1', 'ParolaBuna1!', null);
   });
 
   it('fără cheie de criptare nu se salvează nimic', async () => {
     const rpc = vi.fn();
     const response = await createUser(jsonContext('/api/utilizatori/creare', {
-      displayName: 'Ion Test', role: 'enorias', password: 'parolabuna1',
+      displayName: 'Ion Test', role: 'enorias', password: 'ParolaBuna1!',
     }, { supabase: { rpc }, personalData: null }));
     expect(response.status).toBe(503);
     expect(rpc).not.toHaveBeenCalled();
