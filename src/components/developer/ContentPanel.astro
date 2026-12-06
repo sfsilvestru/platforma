@@ -13,17 +13,17 @@ const updatedFormat = new Intl.DateTimeFormat('ro-RO', { timeZone: 'Europe/Bucha
 <section class="card dev-block" aria-labelledby="titlu-continut" data-content-panel>
   <h2 id="titlu-continut">Aspect și conținut</h2>
   <p class="muted">
-    Textele se scriu în Markdown restrâns și se afișează ca pagini de carte. O linie care conține doar <code>---</code>
-    începe o pagină nouă.
+    Textele se scriu în Markdown restrâns. Rugăciunile se afișează ca pagini de carte; o linie care conține doar
+    <code>---</code> începe o pagină nouă pentru acestea.
   </p>
   <details class="syntax-help">
     <summary>Sintaxă</summary>
     <ul>
-      <li><code># Titlu</code>, <code>## Subtitlu</code>, <code>### Titlu mic</code> – centrate, în roșu; primul paragraf după titlu are inițială mare.</li>
-      <li>Rândurile consecutive rămân pe rânduri separate; un rând gol începe un paragraf nou.</li>
+      <li><code># Titlu</code>, <code>## Subtitlu</code>, <code>### Titlu mic</code>; în rugăciuni sunt centrate și au inițială mare.</li>
+      <li>Un rând gol începe un paragraf nou; în rugăciuni rândurile consecutive rămân separate.</li>
       <li><code>**text**</code> îngroșat, <code>*text*</code> cursiv.</li>
-      <li><code>&gt; (de trei ori)</code> – indicație tipiconală, cu roșu.</li>
-      <li><code>- element</code> – listă.</li>
+      <li><code>&gt; (de trei ori)</code> – citat sau indicație tipiconală în rugăciuni.</li>
+      <li><code>- element</code> – listă; pe pagina de bun venit sunt disponibile și liste numerotate și linkuri.</li>
       <li>HTML-ul nu este interpretat (se afișează ca text).</li>
     </ul>
   </details>
@@ -75,12 +75,14 @@ const updatedFormat = new Intl.DateTimeFormat('ro-RO', { timeZone: 'Europe/Bucha
   .content-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
   .content-preview { display: flex; gap: 0.75rem; height: 30rem; overflow-x: auto; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; }
   .content-preview[hidden] { display: none; }
+  .content-preview.plain-preview { display: block; height: auto; padding: 1rem; border: 1px solid var(--border); overflow-wrap: anywhere; }
   .content-preview :global(.book-page) { flex-basis: min(100%, 26rem); }
 </style>
 
 <script>
   import { postJson } from '../../lib/client/post-json';
   import { renderBook } from '../../lib/ui/book-markdown';
+  import { renderMarkdown } from '../../lib/ui/markdown';
 
   for (const form of document.querySelectorAll<HTMLFormElement>('[data-content-form]')) {
     const editor = form.querySelector<HTMLTextAreaElement>('textarea');
@@ -91,6 +93,12 @@ const updatedFormat = new Intl.DateTimeFormat('ro-RO', { timeZone: 'Europe/Bucha
 
     const renderPreview = () => {
       if (!preview || !editor) return;
+      if (form.dataset.key?.startsWith('bun_venit.')) {
+        preview.classList.add('plain-preview');
+        preview.innerHTML = renderMarkdown(editor.value);
+        if (!editor.value.trim()) preview.textContent = 'Fără conținut.';
+        return;
+      }
       const pages = renderBook(editor.value);
       preview.replaceChildren(...pages.map((html, index) => {
         const page = document.createElement('article');

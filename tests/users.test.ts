@@ -1,17 +1,22 @@
 import { describe, expect, it, vi } from 'vitest';
+import type { APIRoute } from 'astro';
 import {
   parseAccountId,
   parseDisplayName,
   parseGroupName,
+  parseGroupMemberIdentifier,
   parseNewUser,
   parseOptionalPhone,
-  parseQuota,
   parseRequiredEmail,
   passwordProblem,
 } from '../src/lib/users/validation';
 import { generateInvitationToken, hashInvitationToken, invitationEmail, invitationLink, isInvitationToken } from '../src/lib/users/invitation';
 import { brevoConfigFromValues, createBrevoProvider } from '../src/lib/email/brevo';
 import { sectionFor } from '../src/lib/permissions/routes';
+
+vi.mock('../src/lib/supabase/server', () => ({ createSupabaseAdminClient: vi.fn() }));
+
+const { POST: acceptInvitation } = await import('../src/pages/api/invitatie/accepta');
 
 describe('validarea utilizatorilor noi', () => {
   it('cere un nume vizual cu litere, care nu poate arăta ca un ID, telefon sau e-mail', () => {
@@ -39,31 +44,55 @@ describe('validarea utilizatorilor noi', () => {
     expect(parseOptionalPhone('abc').ok).toBe(false);
   });
 
-  it('validează numele grupului, ID-ul contului și cota', () => {
+  it('validează numele grupului, ID-ul contului și identificatorii exacți', () => {
     expect(parseGroupName('  Familia   Test ')).toEqual({ ok: true, value: 'Familia Test' });
     expect(parseGroupName('12').ok).toBe(false);
     expect(parseAccountId(' 100002 ')).toEqual({ ok: true, value: 100002 });
     expect(parseAccountId('12').ok).toBe(false);
     expect(parseAccountId('100002; drop').ok).toBe(false);
-    expect(parseQuota('3', 0, 20)).toEqual({ ok: true, value: 3 });
-    expect(parseQuota(21, 0, 20).ok).toBe(false);
-    expect(parseQuota('1.5', 0, 20).ok).toBe(false);
+    expect(parseGroupMemberIdentifier('100002')).toEqual({ ok: true, value: { kind: 'id', value: 100002 } });
+    expect(parseGroupMemberIdentifier('Nume Exact')).toEqual({ ok: true, value: { kind: 'lookup', field: 'display_name', value: 'Nume Exact' } });
+    expect(parseGroupMemberIdentifier('NUME@example.test')).toEqual({ ok: true, value: { kind: 'lookup', field: 'email', value: 'nume@example.test' } });
+    expect(parseGroupMemberIdentifier('0722 123 456')).toEqual({ ok: true, value: { kind: 'lookup', field: 'phone', value: '+40722123456' } });
   });
 
   it('validează întregul formular de creare manuală', () => {
     expect(parseNewUser({ displayName: 'Ion Test', email: '', phone: '', role: 'enorias', password: 'ParolaBuna1!' })).toEqual({
       ok: true,
-      value: { displayName: 'Ion Test', lastName: null, firstName: null, email: null, phone: null, role: 'enorias', password: 'ParolaBuna1!' },
+      value: {
+        displayName: 'Ion Test', lastName: null, firstName: null, email: null, phone: null, role: 'enorias',
+        withoutAccess: false, password: 'ParolaBuna1!',
+      },
     });
     expect(parseNewUser({ displayName: 'Ion Test', lastName: '  Pop  Ionescu ', firstName: 'Ion', role: 'enorias', password: 'ParolaBuna1!' }))
       .toMatchObject({ ok: true, value: { lastName: 'Pop Ionescu', firstName: 'Ion' } });
     expect(parseNewUser({ displayName: 'Ion Test', lastName: '1234', role: 'enorias', password: 'parolabuna1' }).ok).toBe(false);
     expect(parseNewUser({ displayName: 'Ion Test', role: 'admin', password: 'parolabuna1' }).ok).toBe(false);
+    expect(parseNewUser({ displayName: 'Ion Test', role: 'enorias', withoutAccess: true })).toMatchObject({
+      ok: true, value: { withoutAccess: true, password: null },
+    });
+    expect(parseNewUser({ displayName: 'Pr. Ion', role: 'preot', withoutAccess: true, password: 'ParolaBuna1!' }).ok).toBe(false);
     expect(parseNewUser({ displayName: 'Ion Test', role: 'enorias', password: 'x' }).ok).toBe(false);
   });
 });
 
 describe('invitații', () => {
+  it('semnalează explicit formularul complet gol când JavaScript-ul nu validează', async () => {
+    const url = new URL('https://platforma.example.test/api/invitatie/accepta');
+    const form = new FormData();
+    form.set('token', 'a'.repeat(43));
+    const request = new Request(url, { method: 'POST', body: form });
+    const response = await acceptInvitation({
+      request,
+      url,
+      locals: {},
+      redirect: (path: string, status: number) => new Response(null, { status, headers: { Location: path } }),
+    } as unknown as Parameters<NonNullable<APIRoute>>[0]);
+
+    expect(response.status).toBe(303);
+    expect(response.headers.get('Location')).toContain('eroare=gol');
+  });
+
   it('generează tokenuri aleatoare de 256 de biți și le hash-uiește', async () => {
     const a = generateInvitationToken();
     const b = generateInvitationToken();

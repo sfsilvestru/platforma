@@ -7,6 +7,7 @@ vi.mock('../src/lib/supabase/server', () => ({ createSupabaseAdminClient: vi.fn(
 const { POST: createUser } = await import('../src/pages/api/utilizatori/creare');
 const { POST: groupAction } = await import('../src/pages/api/grupuri/index');
 const { GET: exportData } = await import('../src/pages/api/cont/export');
+const { POST: calendarAction } = await import('../src/pages/api/developer/calendar-preot');
 const { POST: enrollment } = await import('../src/pages/api/utilizatori/inrolare');
 const { POST: sendInvitation } = await import('../src/pages/api/utilizatori/invitatie');
 const { POST: sendNotice } = await import('../src/pages/api/utilizatori/anunt');
@@ -26,6 +27,18 @@ function jsonContext(path: string, body: unknown, locals: Record<string, unknown
 }
 
 describe('endpointuri cu date personale', () => {
+  it('salvează criptat numele unui calendar de spovedanie', async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: null, error: null });
+    const locals = { supabase: { rpc }, personalData: cipher };
+    const response = await calendarAction(jsonContext('/api/developer/calendar-preot', { action: 'create', name: 'Calendar Fictiv' }, locals));
+    expect(response.status).toBe(200);
+    expect(rpc.mock.calls[0][0]).toBe('developer_create_confession_calendar');
+    expect(await cipher.open('display_name', rpc.mock.calls[0][1].p_name)).toBe('Calendar Fictiv');
+    const missingCipher = await calendarAction(jsonContext('/api/developer/calendar-preot', { action: 'rename', priestKey: 'calendar_123', name: 'Alt nume' }, { supabase: { rpc }, personalData: null }));
+    expect(missingCipher.status).toBe(503);
+    expect(rpc).toHaveBeenCalledTimes(1);
+  });
+
   it('crearea manuală trimite în baza de date doar valori criptate și indexuri', async () => {
     const rpc = vi.fn().mockResolvedValue({ data: [{ profile_id: 'p1', account_id: 100010 }], error: null });
     const ensureAccount = vi.fn().mockResolvedValue(undefined);
@@ -53,14 +66,24 @@ describe('endpointuri cu date personale', () => {
     expect(rpc).not.toHaveBeenCalled();
   });
 
+  it('bifa fără acces creează profilul fără cont tehnic și fără parolă', async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: [{ profile_id: 'p1', account_id: 100010 }], error: null });
+    const ensureAccount = vi.fn();
+    const response = await createUser(jsonContext('/api/utilizatori/creare', {
+      displayName: 'Membru Fără Acces', role: 'enorias', withoutAccess: true,
+    }, { supabase: { rpc }, auth: { ensureAccount }, personalData: cipher }));
+    expect(response.status).toBe(200);
+    expect(rpc.mock.calls[0][1].p_without_access).toBe(true);
+    expect(ensureAccount).not.toHaveBeenCalled();
+  });
+
   it('numele grupului se criptează, iar ID-ul contului se validează', async () => {
     const rpc = vi.fn().mockResolvedValue({ data: 'g1', error: null });
     const locals = { supabase: { rpc }, personalData: cipher };
-    expect((await groupAction(jsonContext('/api/grupuri', { action: 'creeaza-familie', name: 'Familia Test', quota: '2' }, locals))).status).toBe(200);
-    const [name, params] = rpc.mock.calls[0] as [string, { p_name: string; p_requested_quota: number }];
+    expect((await groupAction(jsonContext('/api/grupuri', { action: 'creeaza-familie', name: 'Familia Test' }, locals))).status).toBe(200);
+    const [name, params] = rpc.mock.calls[0] as [string, { p_name: string }];
     expect(name).toBe('create_family_group');
     expect(await cipher.open('group_name', params.p_name)).toBe('Familia Test');
-    expect(params.p_requested_quota).toBe(2);
 
     const invalid = await groupAction(jsonContext('/api/grupuri', { action: 'invita', groupId: '00000000-0000-4000-8000-000000000000', accountId: '12' }, locals));
     expect(invalid.status).toBe(400);
@@ -71,8 +94,9 @@ describe('endpointuri cu date personale', () => {
     const profileId = '00000000-0000-4000-8000-000000000001';
     const rpc = vi.fn().mockResolvedValue({
       data: {
-        profil: { id_cont: 100011, nume_vizual: await cipher.seal('display_name', 'Ana Test'), email: null, telefon: null },
+        profil: { id_cont: 100011, nume_vizual: await cipher.seal('display_name', 'Ana Test'), email: null, telefon: null, duhovnic: await cipher.seal('display_name', 'Preot Fictiv') },
         grupuri: [{ nume: await cipher.seal('group_name', 'Familia Ana') }],
+        programari_spovedanie: [{ preot: await cipher.seal('display_name', 'Preot Fictiv') }],
       },
       error: null,
     });
@@ -81,9 +105,11 @@ describe('endpointuri cu date personale', () => {
 
     expect(rpc).toHaveBeenCalledWith('personal_data_export', { p_profile: profileId });
     expect(response.headers.get('Content-Disposition')).toContain('date-personale-100011.json');
-    const body = await response.json() as { profil: { nume_vizual: string }; grupuri: { nume: string }[] };
+    const body = await response.json() as { profil: { nume_vizual: string; duhovnic: string }; grupuri: { nume: string }[]; programari_spovedanie: { preot: string }[] };
     expect(body.profil.nume_vizual).toBe('Ana Test');
     expect(body.grupuri[0].nume).toBe('Familia Ana');
+    expect(body.profil.duhovnic).toBe('Preot Fictiv');
+    expect(body.programari_spovedanie[0].preot).toBe('Preot Fictiv');
   });
 
   it('adăugarea pentru înrolare cere doar e-mailul și îl trimite criptat', async () => {

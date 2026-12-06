@@ -1,0 +1,67 @@
+---
+interface Member {
+  profile_id: string;
+  display_name: string;
+  is_admin: boolean;
+  consented: boolean;
+  approved: boolean;
+}
+
+interface Group {
+  group_id: string;
+  kind: 'familie' | 'social';
+  name: string;
+  is_enabled: boolean;
+  members: Member[];
+}
+
+interface Props {
+  group: Group;
+}
+
+const { group } = Astro.props;
+---
+
+<article class="group-card" data-group-card data-group={group.group_id} data-kind={group.kind} data-search-value={group.name.toLocaleLowerCase('ro-RO')}>
+  <header class="group-card-heading">
+    <h3>{group.name}</h3>
+    <span class:list={['group-status', { disabled: !group.is_enabled }]}>{group.is_enabled ? 'Activ' : 'Dezactivat'}</span>
+    <button type="button" class="icon-action" data-toggle-enabled={group.group_id} data-enabled={group.is_enabled ? '1' : '0'} aria-label={`${group.is_enabled ? 'Dezactivează' : 'Activează'} ${group.name}`} title={`${group.is_enabled ? 'Dezactivează' : 'Activează'} grupul`}>
+      {group.is_enabled ? 'Dezactivează' : 'Activează'}
+    </button>
+    <button type="button" class="icon-action danger" data-delete-group={group.group_id} data-name={group.name} aria-label={`Șterge ${group.name}`} title="Șterge grupul">Șterge</button>
+  </header>
+  <div class="group-members" data-drop-group={group.group_id} data-kind={group.kind}>
+    {group.members.map((member) => (
+      <div class="member-chip" draggable="true" data-group-member data-profile={member.profile_id} data-group={group.group_id} data-kind={group.kind}>
+        <span>{member.display_name}</span>
+        {member.consented && member.approved && (
+          <button
+            type="button"
+            class="admin-mark"
+            data-manager-admin={member.profile_id}
+            data-group={group.group_id}
+            data-enabled={member.is_admin ? '1' : '0'}
+            aria-pressed={member.is_admin}
+            title={member.is_admin ? 'Revocă administrarea' : 'Fă administrator'}
+            aria-label={member.is_admin ? `Revocă administrarea lui ${member.display_name}` : `Fă-l administrator pe ${member.display_name}`}
+          >A</button>
+        )}
+      </div>
+    ))}
+  </div>
+</article>
+
+<style>
+  .group-card { min-width: 0; border: 1px solid var(--border); background: var(--surface-2); }
+  .group-card-heading { display: flex; align-items: center; gap: .55rem; flex-wrap: wrap; padding: .55rem; border-bottom: 1px solid var(--border); }
+  .group-card-heading h3 { flex: 1; min-width: 5rem; margin: 0; font-size: .98rem; overflow-wrap: anywhere; }
+  .group-status { color: var(--success, #238636); font-size: .76rem; }
+  .group-status.disabled { color: var(--danger, #c62828); }
+  .icon-action { min-height: 2rem; padding: .22rem .4rem; border: 1px solid var(--border); background: transparent; color: inherit; cursor: pointer; }
+  .icon-action.danger { color: var(--danger, #c62828); }
+  .group-members { display: flex; flex-wrap: wrap; align-content: start; gap: .35rem; min-height: 2.8rem; padding: .5rem; }
+  .member-chip { display: inline-flex; align-items: center; gap: .35rem; width: fit-content; max-width: 100%; padding: .3rem .5rem; border: 1px solid var(--border); background: var(--surface-1); color: var(--text); overflow-wrap: anywhere; cursor: grab; }
+  .admin-mark { display: inline-grid; place-items: center; width: 1.2rem; aspect-ratio: 1; border: 0; border-radius: 50%; background: #238636; color: white; font-size: .72rem; font-weight: 700; cursor: pointer; }
+  .admin-mark[aria-pressed="false"] { background: var(--surface-3); color: var(--text-muted); }
+</style>

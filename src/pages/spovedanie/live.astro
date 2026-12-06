@@ -125,7 +125,7 @@ const now = bucharestNow();
 const today = now.date;
 
 const optionsResult = await supabase.rpc('confession_priest_options');
-const priests = (optionsResult.data ?? []) as PriestOption[];
+const priests = await revealRows(personalData, (optionsResult.data ?? []) as PriestOption[], 'display_name', 'display_name', { sort: true });
 let assignedKey: string | null = null;
 if (profile?.role === 'enorias') {
   const assignmentResult = await supabase.rpc('confession_my_assignment');

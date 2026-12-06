@@ -2,7 +2,7 @@ import type { APIRoute } from 'astro';
 import { isSameOrigin, isUuid, jsonResponse, rpcErrorResponse } from '../../../lib/http';
 import { parseAccountChoice, sendConfessionNotifications } from '../../../lib/confession/notifications';
 
-const PRIEST_KEYS = new Set(['alexandru_gherasim', 'adrian_argintariu', 'cristian_galeriu']);
+const PRIEST_KEY = /^[a-z0-9_]{1,64}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 function value(form: FormData, key: string): string {
@@ -12,7 +12,7 @@ function value(form: FormData, key: string): string {
 
 function back(url: URL, priest: string, date: string, status: string): Response {
   const target = new URL('/spovedanie', url);
-  if (PRIEST_KEYS.has(priest)) target.searchParams.set('preot', priest);
+  if (PRIEST_KEY.test(priest)) target.searchParams.set('preot', priest);
   if (DATE_RE.test(date)) target.searchParams.set('de_la', date);
   target.searchParams.set('stare', status);
   return new Response(null, { status: 303, headers: { Location: target.toString() } });
@@ -27,7 +27,7 @@ export const POST: APIRoute = async ({ request, url, locals }) => {
   const priest = value(form, 'preot');
   const date = value(form, 'de_la');
 
-  if (!PRIEST_KEYS.has(priest) || !DATE_RE.test(date) || Number.isNaN(Date.parse(`${date}T12:00:00Z`))) {
+  if (!PRIEST_KEY.test(priest) || !DATE_RE.test(date) || Number.isNaN(Date.parse(`${date}T12:00:00Z`))) {
     return jsonResponse({ error: 'Datele introduse nu sunt valide.' }, 400);
   }
 

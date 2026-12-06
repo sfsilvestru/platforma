@@ -76,7 +76,7 @@ Servicii stabilite: Cloudinary (imagini), Cloudflare R2 (fișiere), Workers AI (
 ## 7. Note de domeniu
 
 - **Program liturgic săptămânal:** structură pe zile (dată, zi din săptămână, denumirea zilei/sărbătorii, marcaj de sărbătoare „roșie”, rânduri ora → slujbă/observație, ex. dezlegări). Modelul vizual: secțiunea „Programul liturgic al săptămânii” de pe site-ul parohiei și fotografia locală `diverse/program_sf_silvestru_model.jpg` (folderul `diverse/` nu este versionat; cere-o utilizatorului dacă lipsește). Sursa pentru sărbători: calendar.patriarhia.ro – verifică termenii de utilizare înainte de orice preluare automată și păstrează un cache local; nu depinde de disponibilitatea lui la afișare.
-- **Programator spovedanie:** se alege întâi preotul (trei opțiuni mari); calendarul afișează slujbele din program ca „schelet” gri, neselectabil; intervalele de spovedanie au un număr de locuri numerotate și nu se pot suprapune cu slujbele. Validarea suprapunerii se face în baza de date.
+- **Programator spovedanie:** se alege întâi preotul dintre calendarele configurate de developer; calendarul afișează slujbele din program ca „schelet” gri, neselectabil; intervalele de spovedanie au un număr de locuri numerotate și nu se pot suprapune cu slujbele. Validarea suprapunerii se face în baza de date.
 - **Confidențialitate:** numele enoriașilor programați nu sunt vizibile altor enoriași.
 
 ## 8. Verificarea interfeței

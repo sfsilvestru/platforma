@@ -56,7 +56,8 @@ const formatDay = (value: string) => dateFormat.format(new Date(`${value.slice(0
 const { supabase, personalData } = Astro.locals;
 const params = Astro.url.searchParams;
 const optionsResult = await supabase.rpc('confession_priest_options');
-const priests = ((optionsResult.data ?? []) as PriestOption[]).filter((priest) => priest.can_manage);
+const priests = (await revealRows(personalData, (optionsResult.data ?? []) as PriestOption[], 'display_name', 'display_name', { sort: true }))
+  .filter((priest) => priest.can_manage);
 const selected = priests.find((priest) => priest.priest_key === params.get('preot')) ?? priests[0];
 if (!selected) return Astro.redirect('/spovedanie', 303);
 

@@ -1,0 +1,126 @@
+---
+interface GroupPerson {
+  profile_id: string;
+  display_name: string;
+  account_id: number;
+  has_own_access: boolean;
+  is_admin: boolean;
+  consented: boolean;
+  approved: boolean;
+  delegate_all_admins: boolean;
+  can_schedule_me: boolean;
+  is_me: boolean;
+  delegated_admins: string[];
+}
+
+interface Group {
+  groupId: string;
+  kind: 'familie' | 'social';
+  name: string;
+  status: 'in_asteptare' | 'aprobat' | 'respins';
+  is_active: boolean;
+  people: GroupPerson[];
+}
+
+interface Props {
+  group: Group;
+  readOnly: boolean;
+}
+
+const { group, readOnly } = Astro.props;
+const viewer = group.people.find((person) => person.is_me);
+const canAdminister = Boolean(viewer?.is_admin && viewer.consented && viewer.approved && !readOnly && group.is_active);
+const admins = group.people.filter((person) => person.is_admin && person.consented && person.approved);
+---
+
+<section class="roster" data-group={group.groupId} data-kind={group.kind}>
+  <h3>{group.name}</h3>
+  {group.status === 'in_asteptare' && <p class="muted">Grupul așteaptă aprobarea parohiei.</p>}
+  {!group.is_active && group.status === 'aprobat' && <p class="muted">Grup dezactivat sau fără administrator activ.</p>}
+  <ul class="roster-list">
+    {group.people.map((person) => (
+      <li class="roster-person" data-person={person.profile_id}>
+        <div class="person-name">
+          {person.is_admin && <span class="admin-mark" title="Administrator de grup" aria-label="Administrator de grup">A</span>}
+          <span>{person.display_name}</span>
+          {!person.has_own_access && <span class="muted">fără acces</span>}
+          {person.is_me && <span class="muted">dumneavoastră</span>}
+        </div>
+        <div class="member-options">
+          <label class="option-check">
+            <input type="checkbox" checked={person.is_admin} disabled={!canAdminister} data-admin={person.profile_id} />
+            <span>Administrator de grup</span>
+          </label>
+          {!person.has_own_access ? (
+            <label class="option-check">
+              <input type="checkbox" checked={person.delegate_all_admins} disabled={!canAdminister} data-delegate-all={person.profile_id} />
+              <span>Delegare programare spovedanie</span>
+            </label>
+          ) : person.is_me ? (
+            <div class="delegation-editor">
+              <label for={`delegare-${group.groupId}`}>Poți fi programat la spovedanie de către:</label>
+              <div class="delegation-add">
+                <select class="input" id={`delegare-${group.groupId}`} data-delegation-select disabled={readOnly || !group.is_active}>
+                  <option value="">Alege administrator</option>
+                  {admins.filter((admin) => admin.profile_id !== person.profile_id && !person.delegated_admins.includes(admin.profile_id)).map((admin) => (
+                    <option value={admin.profile_id}>{admin.display_name}</option>
+                  ))}
+                </select>
+                <button class="btn small-btn" type="button" data-delegation-add disabled={readOnly || !group.is_active}>Adaugă</button>
+              </div>
+              <div class="delegation-tags">
+                {admins.filter((admin) => person.delegated_admins.includes(admin.profile_id)).map((admin) => (
+                  <span class="delegation-tag">{admin.display_name}<button type="button" data-delegation-remove={admin.profile_id} aria-label={`Elimină ${admin.display_name}`} disabled={readOnly}>×</button></span>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <span class="muted">Delegare programare spovedanie: {person.can_schedule_me ? 'da' : 'nu'}</span>
+          )}
+        </div>
+        {!person.is_me && person.consented && person.approved && group.is_active && (
+          <a class="btn small-btn" href={`/grupuri/spovedanie?membru=${person.profile_id}`}>Spovedanie</a>
+        )}
+      </li>
+    ))}
+  </ul>
+  <form class="member-request" data-member-request novalidate>
+    <h4>Cere adăugarea unui membru</h4>
+    <input type="hidden" name="groupId" value={group.groupId} />
+    <input type="hidden" name="kind" value={group.kind} />
+    <div class="request-fields">
+      <label class="field"><span>Nume vizual *</span><input class="input" name="displayName" required minlength="2" maxlength="80" /></label>
+      <label class="field"><span>Nume de familie</span><input class="input" name="lastName" maxlength="80" /></label>
+      <label class="field"><span>Prenume</span><input class="input" name="firstName" maxlength="80" /></label>
+      <label class="field"><span>E-mail</span><input class="input" name="email" type="email" maxlength="254" /></label>
+      <label class="field"><span>Telefon</span><input class="input" name="phone" type="tel" maxlength="20" /></label>
+    </div>
+    <button class="btn btn-primary small-btn" type="submit" disabled={readOnly || !group.is_active}>Trimite cererea</button>
+  </form>
+  {viewer && !viewer.is_admin && (
+    <form method="post" action="/api/cont/grupuri" data-confirm="Părăsiți grupul? Membrii fără acces pot rămâne fără administrator.">
+      <input type="hidden" name="grup" value={group.groupId} />
+      <button type="submit" class="btn small-btn" name="actiune" value="paraseste" disabled={readOnly}>Părăsește grupul</button>
+    </form>
+  )}
+</section>
+
+<style>
+  .roster { display: grid; gap: .65rem; min-width: 0; padding-block: .7rem; border-bottom: 1px solid var(--border); }
+  .roster h3 { margin: 0; font-size: 1rem; }
+  .roster-list { display: grid; gap: .45rem; margin: 0; padding: 0; list-style: none; }
+  .roster-person { display: grid; gap: .45rem; padding: .55rem; border: 1px solid var(--border); background: var(--surface-1); }
+  .person-name,.member-options,.member-actions,.delegation-add,.delegation-tags { display: flex; align-items: center; gap: .45rem; flex-wrap: wrap; }
+  .person-name { font-weight: 600; }
+  .admin-mark { display: inline-grid; place-items: center; width: 1.2rem; aspect-ratio: 1; border-radius: 50%; background: #238636; color: white; font-size: .72rem; font-weight: 700; }
+  .option-check { display: inline-flex; align-items: flex-start; gap: .35rem; font-size: .85rem; }
+  .delegation-editor { display: grid; gap: .35rem; width: 100%; font-size: .85rem; }
+  .delegation-add select { flex: 1; }
+  .delegation-tag { display: inline-flex; align-items: center; gap: .3rem; padding: .2rem .4rem; border: 1px solid var(--border); background: var(--surface-2); }
+  .delegation-tag button { border: 0; background: transparent; color: var(--danger, #c62828); cursor: pointer; }
+  .member-request { display: grid; gap: .6rem; padding-top: .5rem; border-top: 1px solid var(--border); }
+  .member-request h4 { margin: 0; font-size: .95rem; }
+  .request-fields { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,12rem),1fr)); gap: .55rem; }
+  .field { display: grid; gap: .25rem; min-width: 0; font-size: .85rem; }
+  .small-btn { min-height: 2rem; padding: .25rem .55rem; }
+</style>

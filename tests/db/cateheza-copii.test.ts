@@ -56,6 +56,7 @@ beforeEach(async () => {
      values ($1, $2, 'familie', now(), now()), ($1, $3, 'familie', now(), now()), ($1, $4, 'familie', now(), now())`,
     [family, parent, sibling, child],
   );
+  await db.query('update public.group_members set is_admin = true where group_id = $1 and profile_id = $2', [family, parent]);
   await as(developer, "select public.set_user_function($1, 'cateheza_copii.gestionare', true)", [catechist]);
 });
 

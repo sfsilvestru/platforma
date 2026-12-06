@@ -1,6 +1,14 @@
 /** Textele editabile din consola developer (tabul „Aspect și conținut”); cheile există în `public.app_content`. */
 export const CONTENT_CHAPTERS = [
   {
+    title: 'Pagina de bun venit',
+    description: 'Textele afișate pe pagina de introducere și sub butonul de instalare.',
+    items: [
+      { key: 'bun_venit.descriere', title: 'Descrierea platformei' },
+      { key: 'bun_venit.instalare', title: 'Textul despre instalare' },
+    ],
+  },
+  {
     title: 'Spovedanie Live – rugăciuni',
     description: 'Pagini de carte glisabile în Spovedanie Live, la dreapta ecranului principal.',
     items: [

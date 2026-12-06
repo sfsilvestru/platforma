@@ -1,6 +1,6 @@
 ---
 import ParishionerPicker from './ParishionerPicker.astro';
-import { dayName, formatGridMinute, plusDays, type GridCell } from '../../lib/confession/calendar';
+import { dayName, formatGridMinute, plusDays, withoutEndedSessions, type GridCell } from '../../lib/confession/calendar';
 import type { CandidateOption } from '../../lib/confession/candidates';
 
 export interface EditorDay {
@@ -20,6 +20,7 @@ interface Props {
   endDate: string;
   today: string;
   editing: boolean;
+  isDeveloper: boolean;
   editStartedAt: string | null;
   editStartedBy: string | null;
   unpublished: number;
@@ -42,7 +43,7 @@ interface Props {
 }
 
 const {
-  priestKey, startDate, endDate, today, editing, editStartedAt, editStartedBy, unpublished, changedProfiles,
+  priestKey, startDate, endDate, today, editing, isDeveloper, editStartedAt, editStartedBy, unpublished, changedProfiles,
   unannounced, queued, autoSend, days, grid, gridStart, gridEnd, startHour, endHour, viewQuery, monthParam,
   cancelledBookings, candidates, calendarError,
 } = Astro.props;
@@ -229,12 +230,14 @@ const hourLabel = (hour: number) => `${String(hour % 24).padStart(2, '0')}:00${h
                   );
                 }
                 const duration = Math.round((Date.parse(`${event.ends_at.replace(' ', 'T')}Z`) - Date.parse(`${event.starts_at.replace(' ', 'T')}Z`)) / 60_000);
+                const ended = withoutEndedSessions([{ item_type: 'slot', ends_at: event.ends_at }]).length === 0;
                 return (
-                  <td class:list={['event-cell', 'slot-cell', { unpublished: !event.published }]} data-day={day.date} data-session-id={event.id} rowspan={cell.rowSpan}>
+                  <td class:list={['event-cell', 'slot-cell', { unpublished: !event.published, ended }]} data-day={day.date} data-session-id={event.id} rowspan={cell.rowSpan}>
                     <article class:list={['timeline-session', { 'is-selected': day.initialSessionId === event.id }]} data-session-details={event.id}>
                       <button
                         class="timeline-session-select"
                         type="button"
+                        disabled={ended}
                         data-select-session={event.id}
                         data-session-day={day.date}
                         data-session-seat-count={event.seat_count}
@@ -249,26 +252,31 @@ const hourLabel = (hour: number) => `${String(hour % 24).padStart(2, '0')}:00${h
                       </button>
                       {!event.published && <span class="draft-badge">Nepublicată</span>}
                       <ol class="seat-list">
-                        {event.seats.map((seat) => (
+                        {event.seats.map((seat) => {
+                          const seatEnded = withoutEndedSessions([{ item_type: 'slot', ends_at: seat.endsAt }]).length === 0;
+                          return (
                           <li>
                             <button
-                              class:list={['seat-button', { booked: Boolean(seat.bookingId) }]}
+                              class:list={['seat-button', { booked: Boolean(seat.bookingId), ended: seatEnded }]}
                               type="button"
+                              disabled={seatEnded && (!isDeveloper || !seat.bookingId)}
                               data-seat-slot={event.id}
                               data-seat-number={seat.seat}
                               data-seat-time={`${seat.startsAt.slice(11, 16)}–${seat.endsAt.slice(11, 16)}`}
                               data-seat-day={day.label}
                               data-seat-name={seat.name ?? ''}
                               data-seat-booking={seat.bookingId ?? ''}
+                              data-seat-ended={String(seatEnded)}
                               aria-label={`Locul ${seat.seat}, ${seat.startsAt.slice(11, 16)}: ${seat.name ?? 'liber'}`}
                             >
                               <span class="seat-time">{seat.startsAt.slice(11, 16)}</span>
                               <span class="seat-name">{seat.name ?? 'Liber'}</span>
                             </button>
                           </li>
-                        ))}
+                          );
+                        })}
                       </ol>
-                      {editing && (
+                      {editing && !ended && (
                         <form
                           class="delete-session"
                           method="post"
@@ -276,6 +284,15 @@ const hourLabel = (hour: number) => `${String(hour % 24).padStart(2, '0')}:00${h
                           data-confirm={event.bookedCount > 0 ? `Sesiunea are ${event.bookedCount} programări. Enoriașii le vor vedea anulate și vor fi notificați la confirmarea modificărilor. Ștergeți sesiunea?` : undefined}
                         >
                           <input type="hidden" name="actiune" value="sterge" />
+                          <input type="hidden" name="preot" value={priestKey} />
+                          <input type="hidden" name="de_la" value={startDate} />
+                          <input type="hidden" name="interval" value={event.id} />
+                          <button class="text-action" type="submit">Șterge sesiunea</button>
+                        </form>
+                      )}
+                      {ended && isDeveloper && (
+                        <form class="delete-session" method="post" action="/api/spovedanie/gestionare" data-confirm="Ștergeți definitiv sesiunea încheiată și toate programările și consemnările ei? Conturile enoriașilor nu sunt șterse.">
+                          <input type="hidden" name="actiune" value="sterge-sesiune-istoric" />
                           <input type="hidden" name="preot" value={priestKey} />
                           <input type="hidden" name="de_la" value={startDate} />
                           <input type="hidden" name="interval" value={event.id} />
@@ -395,8 +412,17 @@ const hourLabel = (hour: number) => `${String(hour % 24).padStart(2, '0')}:00${h
       <p class="eyebrow">Loc programat</p>
       <h2 id="seat-dialog-title" data-seat-dialog-title>Loc</h2>
       <p class="seat-dialog-person" data-seat-dialog-person></p>
+      {isDeveloper && (
+        <form method="post" action="/api/spovedanie/gestionare" data-past-delete-form hidden data-confirm="Ștergeți definitiv această programare și prezența consemnată? Contul enoriașului nu este șters.">
+          <input type="hidden" name="actiune" value="sterge-programare-istoric" />
+          <input type="hidden" name="preot" value={priestKey} />
+          <input type="hidden" name="de_la" value={startDate} />
+          <input type="hidden" name="programare" data-past-delete-booking />
+          <button class="btn btn-danger" type="submit">Șterge programarea</button>
+        </form>
+      )}
       {editing ? (
-        <>
+        <div data-current-seat-actions>
           <form method="post" action="/api/spovedanie/gestionare" data-seat-cancel-form>
             <input type="hidden" name="actiune" value="anulare-programare" />
             <input type="hidden" name="preot" value={priestKey} />
@@ -414,9 +440,9 @@ const hourLabel = (hour: number) => `${String(hour % 24).padStart(2, '0')}:00${h
             <button class="btn btn-primary" type="submit" data-seat-assign-submit>Salvează pe loc</button>
             <p class="muted form-note">Enoriașul trebuie să vă aibă duhovnic sau să nu fi ales încă unul; intervalul minim nu se aplică.</p>
           </form>
-        </>
+        </div>
       ) : (
-        <p class="muted">Activați editarea pentru a anula programarea sau pentru a pune alt enoriaș pe acest loc.</p>
+        <p class="muted" data-current-seat-actions>Activați editarea pentru a anula programarea sau pentru a pune alt enoriaș pe acest loc.</p>
       )}
       <div class="dialog-actions"><button class="btn" type="button" data-close-dialog>Închide</button></div>
     </div>
@@ -499,6 +525,8 @@ const hourLabel = (hour: number) => `${String(hour % 24).padStart(2, '0')}:00${h
   .block-cell { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--text-muted) 13%, var(--surface)), color-mix(in srgb, var(--text-muted) 13%, var(--surface)) 5px, color-mix(in srgb, var(--text-muted) 20%, var(--surface)) 5px, color-mix(in srgb, var(--text-muted) 20%, var(--surface)) 10px); }
   .timeline-session, .timeline-block { position: absolute; inset: 0; min-width: 0; padding: 0.15rem 0.3rem; overflow: auto; font-size: 0.68rem; line-height: 1.2; }
   .timeline-session { display: flex; flex-direction: column; gap: 0.1rem; border-left: 2px solid var(--accent); overscroll-behavior: contain; }
+  .slot-cell.ended { filter: grayscale(1); opacity: 0.65; }
+  .slot-cell:not(.ended) .seat-button.ended { filter: grayscale(1); opacity: 0.65; }
   .timeline-session.is-selected { outline: 2px solid var(--focus); outline-offset: -2px; background: color-mix(in srgb, var(--accent) 18%, var(--surface)); }
   .timeline-session-select { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 0.2rem; padding: 0; border: 0; background: transparent; color: var(--accent-strong); font: inherit; font-size: 0.68rem; text-align: left; cursor: pointer; }
   .timeline-session-select span { color: var(--text-muted); white-space: nowrap; }
@@ -685,8 +713,15 @@ const hourLabel = (hour: number) => `${String(hour % 24).padStart(2, '0')}:00${h
       const assignNumber = seatDialog.querySelector<HTMLInputElement>('[data-seat-assign-number]');
       const assignSubmit = seatDialog.querySelector<HTMLButtonElement>('[data-seat-assign-submit]');
       const filter = seatDialog.querySelector<HTMLInputElement>('[data-picker-filter]');
+      const ended = button.dataset.seatEnded === 'true';
+      const pastForm = seatDialog.querySelector<HTMLFormElement>('[data-past-delete-form]');
+      const pastBooking = seatDialog.querySelector<HTMLInputElement>('[data-past-delete-booking]');
+      const currentActions = seatDialog.querySelector<HTMLElement>('[data-current-seat-actions]');
       if (title) title.textContent = `${button.dataset.seatDay ?? ''}, ${button.dataset.seatTime ?? ''} · locul ${button.dataset.seatNumber ?? ''}`;
       if (person) person.textContent = name ? `Programat: ${name}` : 'Loc liber';
+      if (pastForm) pastForm.hidden = !ended || !booking;
+      if (pastBooking) pastBooking.value = booking;
+      if (currentActions) currentActions.hidden = ended;
       if (cancelForm) cancelForm.hidden = !booking;
       if (cancelBooking) cancelBooking.value = booking;
       if (assignSlot) assignSlot.value = button.dataset.seatSlot ?? '';

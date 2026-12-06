@@ -10,9 +10,13 @@ interface ExportData {
     prenume?: string | null;
     email: string | null;
     telefon: string | null;
+    duhovnic?: string | null;
   } | null;
   grupuri: { nume: string | null }[];
   abonamente?: { adresa_livrare: string | null }[];
+  programari_spovedanie?: { preot: string | null }[];
+  prezente_spovedanie_in_locul_altcuiva?: { preot: string | null }[];
+  delegari_spovedanie?: { preot: string | null }[];
   [section: string]: unknown;
 }
 
@@ -37,10 +41,14 @@ export const GET: APIRoute = async ({ url, locals }) => {
     exported.profil.prenume = await reveal(cipher, 'first_name', exported.profil.prenume);
     exported.profil.email = await reveal(cipher, 'email', exported.profil.email);
     exported.profil.telefon = await reveal(cipher, 'phone', exported.profil.telefon);
+    exported.profil.duhovnic = await reveal(cipher, 'display_name', exported.profil.duhovnic);
   }
   for (const group of exported.grupuri ?? []) group.nume = await reveal(cipher, 'group_name', group.nume);
   for (const subscription of exported.abonamente ?? []) {
     subscription.adresa_livrare = await reveal(cipher, 'address', subscription.adresa_livrare);
+  }
+  for (const entry of [...(exported.programari_spovedanie ?? []), ...(exported.prezente_spovedanie_in_locul_altcuiva ?? []), ...(exported.delegari_spovedanie ?? [])]) {
+    entry.preot = await reveal(cipher, 'display_name', entry.preot);
   }
 
   const body = JSON.stringify({ platforma: 'Parohia Sfântul Silvestru', ...exported }, null, 2);

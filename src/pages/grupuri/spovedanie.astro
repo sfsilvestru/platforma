@@ -2,7 +2,7 @@
 import AppLayout from '../../layouts/AppLayout.astro';
 import SectionHeading from '../../components/SectionHeading.astro';
 import { isUuid } from '../../lib/http';
-import { reveal } from '../../lib/personal-data/cipher';
+import { reveal, revealRows } from '../../lib/personal-data/cipher';
 
 interface Session {
   slot_id: string;
@@ -44,13 +44,13 @@ const [optionsResult, assignmentResult, sessionsResult, deletionResult] = member
       member.has_own_access ? Promise.resolve({ data: null, error: null }) : supabase.rpc('account_deletion_requested_at', { p_profile: memberId }),
     ])
   : [{ data: [], error: null }, { data: [], error: null }, { data: [], error: null }, { data: null, error: null }];
-const priests = (optionsResult.data ?? []) as { priest_key: string; display_name: string }[];
-const assignment = ((assignmentResult.data ?? []) as {
+const priests = await revealRows(personalData, (optionsResult.data ?? []) as { priest_key: string; display_name: string }[], 'display_name', 'display_name', { sort: true });
+const [assignment] = await revealRows(personalData, (assignmentResult.data ?? []) as {
   assigned_priest_key: string | null;
   assigned_priest_name: string | null;
   minimum_booking_interval_days: number | null;
   upcoming_other_bookings: number;
-}[])[0];
+}[], 'assigned_priest_name', 'display_name');
 const sessions = (sessionsResult.data ?? []) as Session[];
 const deletionRequestedAt = typeof deletionResult.data === 'string' ? new Date(deletionResult.data) : null;
 const loadError = optionsResult.error || assignmentResult.error || sessionsResult.error;

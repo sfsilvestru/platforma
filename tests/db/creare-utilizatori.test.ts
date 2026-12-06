@@ -27,11 +27,12 @@ const createProfile = (
   email: string | null = null,
   phone: string | null = null,
   [lastName, firstName]: [string | null, string | null] = [null, null],
+  withoutAccess = false,
 ) =>
   asUser(db, actor, async (tx) =>
     (await tx.query<{ profile_id: string; account_id: string }>(
-      'select * from public.create_profile($1, $2, $3, $4, $5, $6, $7, $8, $9)',
-      [...sealed(name), sealOptional(lastName), sealOptional(firstName), ...sealed(email), ...sealed(phone), role],
+      'select * from public.create_profile($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)',
+      [...sealed(name), sealOptional(lastName), sealOptional(firstName), ...sealed(email), ...sealed(phone), role, withoutAccess],
     )).rows[0],
   );
 
@@ -114,18 +115,26 @@ describe('creare manuală', () => {
     expect(Number(created.account_id)).toBeGreaterThan(100000);
   });
 
+  it('creează profil fără acces fără cont tehnic', async () => {
+    const created = await createProfile(developer, 'Utilizator Orfan', 'enorias', null, null, [null, null], true);
+    const row = (await db.query<{ auth_user_id: string | null; is_active: boolean }>(
+      'select auth_user_id, is_active from public.profiles where id = $1', [created.profile_id],
+    )).rows[0];
+    expect(row).toEqual({ auth_user_id: null, is_active: true });
+  });
+
   it('refuză datele personale necriptate sau fără index', async () => {
     await expect(asUser(db, developer, (tx) =>
-      tx.query(`select * from public.create_profile('Ion Clar', $1, null, null, null, null, null, null, 'enorias')`, [lookup('Ion Clar')]),
+      tx.query(`select * from public.create_profile('Ion Clar', $1, null, null, null, null, null, null, 'enorias', false)`, [lookup('Ion Clar')]),
     )).rejects.toThrow(/necriptate/);
     await expect(asUser(db, developer, (tx) =>
-      tx.query(`select * from public.create_profile($1, null, null, null, null, null, null, null, 'enorias')`, [seal('Ion')]),
+      tx.query(`select * from public.create_profile($1, null, null, null, null, null, null, null, 'enorias', false)`, [seal('Ion')]),
     )).rejects.toThrow(/necriptate/);
     await expect(asUser(db, developer, (tx) =>
-      tx.query(`select * from public.create_profile($1, $2, null, null, $3, null, null, null, 'enorias')`, [seal('Ion'), lookup('Ion'), seal('ion@example.test')]),
+      tx.query(`select * from public.create_profile($1, $2, null, null, $3, null, null, null, 'enorias', false)`, [seal('Ion'), lookup('Ion'), seal('ion@example.test')]),
     )).rejects.toThrow(/necriptate/);
     await expect(asUser(db, developer, (tx) =>
-      tx.query(`select * from public.create_profile($1, $2, 'Popescu', null, null, null, null, null, 'enorias')`, [seal('Ion'), lookup('Ion')]),
+      tx.query(`select * from public.create_profile($1, $2, 'Popescu', null, null, null, null, null, 'enorias', false)`, [seal('Ion'), lookup('Ion')]),
     )).rejects.toThrow(/necriptate/);
   });
 
@@ -141,7 +150,7 @@ describe('creare manuală', () => {
 
   it('fără funcție nu se pot crea profiluri', async () => {
     await expect(createProfile(enorias, 'Cineva Nou')).rejects.toThrow(/Neautorizat/);
-    await expect(asUser(db, null, (tx) => tx.query(`select * from public.create_profile('X', 'y', null, null, null, null, null, null, 'enorias')`))).rejects.toThrow();
+    await expect(asUser(db, null, (tx) => tx.query(`select * from public.create_profile('X', 'y', null, null, null, null, null, null, 'enorias', false)`))).rejects.toThrow();
   });
 
   it('respinge duplicate de nume, e-mail sau telefon (după indexul HMAC)', async () => {

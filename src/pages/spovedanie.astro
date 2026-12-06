@@ -107,7 +107,7 @@ function addMinutes(value: string, minutes: number): string {
 }
 
 const optionsResult = await Astro.locals.supabase.rpc('confession_priest_options');
-const priests = (optionsResult.data ?? []) as PriestOption[];
+const priests = await revealRows(Astro.locals.personalData, (optionsResult.data ?? []) as PriestOption[], 'display_name', 'display_name', { sort: true });
 const assignmentResult = Astro.locals.profile?.role === 'enorias'
   ? await Astro.locals.supabase.rpc('confession_my_assignment')
   : { data: [], error: null };
@@ -128,7 +128,7 @@ const selected = assignmentResult.error && Astro.locals.profile?.role === 'enori
     ? priests.find((priest) => priest.priest_key === assignment?.assigned_priest_key)
     : priests.find((priest) => priest.priest_key === requestedPriest && priest.can_manage)
       ?? priests.find((priest) => priest.can_manage)
-      ?? priests.find((priest) => priest.priest_key === 'cristian_galeriu');
+      ?? priests[0];
 const isDeveloper = Boolean(Astro.locals.profile?.is_developer) && !Astro.locals.readOnly;
 const connectSrc = selected ? realtimeConnectSrc(Astro.locals) : null;
 if (connectSrc) Astro.csp?.insertDirective(connectSrc);
@@ -156,13 +156,13 @@ const restrictionResult = selected && !selected.can_manage
 const myBookingsResult = selected && !selected.can_manage
   ? await Astro.locals.supabase.rpc('confession_my_bookings')
   : { data: [], error: null };
-const myBookings = (myBookingsResult.data ?? []) as {
+const myBookings = await revealRows(Astro.locals.personalData, (myBookingsResult.data ?? []) as {
   booking_id: string;
   priest_name: string | null;
   starts_at: string;
   ends_at: string;
   active: boolean;
-}[];
+}[], 'priest_name', 'display_name');
 const restrictionsUnavailable = Boolean(selected && !selected.can_manage && restrictionResult.error);
 const restrictedBookingDays = new Set(
   ((restrictionResult.data ?? []) as { blocked_day: string }[]).map((row) => row.blocked_day),

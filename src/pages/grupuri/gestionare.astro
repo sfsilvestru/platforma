@@ -1,0 +1,482 @@
+---
+import AppLayout from '../../layouts/AppLayout.astro';
+import SectionHeading from '../../components/SectionHeading.astro';
+import ManagedGroupCard from '../../components/groups/ManagedGroupCard.astro';
+import { revealRows } from '../../lib/personal-data/cipher';
+
+const { supabase, personalData, readOnly } = Astro.locals;
+const snapshotResult = readOnly
+  ? { data: null, error: null }
+  : await supabase.rpc('group_management_snapshot');
+if (snapshotResult.error) console.error('Snapshot-ul grupurilor nu a putut fi încărcat', { code: snapshotResult.error.code });
+
+interface ManagedMember {
+  profile_id: string;
+  account_id: number;
+  display_name: string;
+  has_own_access: boolean;
+  is_admin: boolean;
+  created_by_group: boolean;
+  consented: boolean;
+  approved: boolean;
+  delegate_all_admins: boolean;
+}
+interface ManagedGroup {
+  group_id: string;
+  kind: 'familie' | 'social';
+  name: string;
+  status: 'in_asteptare' | 'aprobat' | 'respins';
+  is_enabled: boolean;
+  owner_id: string;
+  members: ManagedMember[];
+}
+interface ManagedUser {
+  profile_id: string;
+  account_id: number;
+  display_name: string;
+  email: string | null;
+  has_own_access: boolean;
+  family_group_id: string | null;
+  social_group_id: string | null;
+  orphaned: boolean;
+}
+interface ManagedRequest {
+  request_id: string;
+  requested_by: string;
+  requester_name: string;
+  requester_account_id: number;
+  group_id: string | null;
+  group_kind: 'familie' | 'social';
+  group_name: string | null;
+  display_name: string;
+  last_name: string | null;
+  first_name: string | null;
+  email: string | null;
+  phone: string | null;
+  requested_at: string;
+  status: 'in_asteptare' | 'acceptata' | 'respinsa';
+  created_profile_id: string | null;
+}
+interface Conflict { profile_id: string; kept_group_id: string; removed_group_id: string; recorded_at: string }
+interface GroupRequest {
+  group_id: string;
+  kind: 'familie' | 'social';
+  name: string;
+  owner_id: string;
+  owner_name: string;
+  owner_account_id: number;
+  requested_at: string;
+}
+interface Snapshot { groups: ManagedGroup[]; group_requests: GroupRequest[]; users: ManagedUser[]; requests: ManagedRequest[]; conflicts: Conflict[] }
+
+const snapshot = (snapshotResult.data ?? { groups: [], group_requests: [], users: [], requests: [], conflicts: [] }) as Snapshot;
+const groups = await Promise.all(snapshot.groups.map(async (group) => ({
+  ...await revealRows(personalData, [group], 'name', 'group_name').then(([row]) => row),
+  members: await revealRows(personalData, group.members, 'display_name', 'display_name'),
+})));
+let users = await revealRows(personalData, snapshot.users, 'display_name', 'display_name');
+users = await revealRows(personalData, users, 'email', 'email');
+let requests = await revealRows(personalData, snapshot.requests, 'requester_name', 'display_name');
+requests = await revealRows(personalData, requests, 'group_name', 'group_name');
+requests = await revealRows(personalData, requests, 'display_name', 'display_name');
+requests = await revealRows(personalData, requests, 'last_name', 'last_name');
+requests = await revealRows(personalData, requests, 'first_name', 'first_name');
+requests = await revealRows(personalData, requests, 'email', 'email');
+requests = await revealRows(personalData, requests, 'phone', 'phone');
+const families = groups.filter((group) => group.kind === 'familie');
+const socialGroups = groups.filter((group) => group.kind === 'social');
+const conflicts = snapshot.conflicts ?? [];
+const dateFormat = new Intl.DateTimeFormat('ro-RO', { dateStyle: 'short', timeZone: 'Europe/Bucharest' });
+const formatDate = (value: string) => dateFormat.format(new Date(value));
+---
+
+<AppLayout title="Familie și grupuri sociale">
+  <div class="manage-page" data-group-management>
+    <header class="page-heading">
+      <SectionHeading title="Familie și grupuri sociale" icon="users" />
+      <p class="muted">Administrare centralizată a familiilor, grupurilor și apartenențelor.</p>
+      <a class="btn small-btn" href="/grupuri">Pagina mea</a>
+    </header>
+    {readOnly && <p class="alert" role="status">Mod doar citire: administrarea grupurilor nu este disponibilă.</p>}
+    {snapshotResult.error && <p class="alert alert-error" role="alert">Datele nu au putut fi încărcate.</p>}
+    <p class="alert dev-feedback" role="status" aria-live="polite" hidden data-feedback></p>
+
+    <section class="attention" aria-labelledby="cereri-title">
+      <div class="attention-heading">
+        <h2 id="cereri-title">Cereri și atenționări</h2>
+        <span class="count">{snapshot.group_requests.length + requests.length + users.filter((user) => user.orphaned && !user.has_own_access).length + conflicts.length}</span>
+      </div>
+      {snapshot.group_requests.length === 0 && requests.length === 0 && users.every((user) => !user.orphaned || user.has_own_access) && conflicts.length === 0 && (
+        <p class="muted empty">Nu sunt cereri sau atenționări.</p>
+      )}
+      <ul class="attention-list">
+        {snapshot.group_requests.map((request) => (
+          <li class="attention-item">
+            <div class="request-copy">
+              <strong>Grup social propus: {request.name}</strong>
+              <span class="muted">Solicitant {request.owner_name} · ID {request.owner_account_id} · {formatDate(request.requested_at)}</span>
+            </div>
+            <div class="request-actions">
+              <button type="button" class="btn btn-primary small-btn" data-group-request-approve={request.group_id}>Acceptă</button>
+              <button type="button" class="btn small-btn danger-btn" data-group-request-reject={request.group_id}>Respinge</button>
+            </div>
+          </li>
+        ))}
+        {requests.map((request) => (
+          <li class="attention-item" data-request={request.request_id}>
+            <div class="request-copy">
+              <strong>{request.display_name}</strong>
+              <span class="muted">· ID solicitant {request.requester_account_id} · {request.group_kind === 'familie' ? 'Familie' : 'Grup social'}</span>
+              {request.group_name && <span>Grup propus: {request.group_name}</span>}
+              <span class="muted">{request.email || 'fără e-mail'}{request.phone ? ` · ${request.phone}` : ''} · {formatDate(request.requested_at)}</span>
+              {request.status === 'acceptata' && <span class="muted">Aprobată · cont rezervat</span>}
+            </div>
+            <div class="request-actions">
+              {request.status === 'in_asteptare' ? (
+                <>
+                  <button type="button" class="btn btn-primary small-btn" data-request-approve={request.request_id}>Acceptă</button>
+                  <button type="button" class="btn small-btn danger-btn" data-request-reject={request.request_id}>Respinge</button>
+                </>
+              ) : request.status === 'acceptata' && request.email && request.created_profile_id ? (
+                <button type="button" class="btn btn-primary small-btn" data-send-invitation={request.created_profile_id}>Trimite invitația</button>
+              ) : null}
+            </div>
+          </li>
+        ))}
+        {users.filter((user) => user.orphaned && !user.has_own_access).map((user) => (
+          <li class="attention-item" data-orphan={user.profile_id}>
+            <div class="request-copy">
+              <strong>{user.display_name}</strong>
+              <span class="muted">· ID {user.account_id} · fără acces propriu · fără grup activ</span>
+              {user.email && <span class="muted">{user.email}</span>}
+            </div>
+            {user.email
+              ? <button type="button" class="btn btn-primary small-btn" data-send-invitation={user.profile_id}>Trimite invitația</button>
+              : <span class="attention-tag">Orfan</span>}
+          </li>
+        ))}
+        {conflicts.map((conflict) => {
+          const user = users.find((item) => item.profile_id === conflict.profile_id);
+          return (
+            <li class="attention-item">
+              <div class="request-copy">
+                <strong>{user?.display_name ?? `ID ${user?.account_id ?? 'necunoscut'}`}</strong>
+                <span class="muted">Apartenența socială duplicată a fost restrânsă; verificați grupurile păstrate.</span>
+              </div>
+              <span class="attention-tag">Revizuire</span>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+
+    <div class="columns">
+      <section class="column groups-column" data-kind="familie" aria-labelledby="families-title">
+        <div class="column-heading">
+          <div><h2 id="families-title">Familii</h2><span class="muted">{families.length}</span></div>
+          <button type="button" class="btn small-btn" data-create-group="familie" disabled={readOnly}>Creează familie</button>
+        </div>
+        <label class="filter-field"><span class="sr-only">Caută familie</span><input class="input" type="search" placeholder="Caută familie" data-filter="group" /></label>
+        <div class="group-list">
+          {families.map((group) => <ManagedGroupCard group={group} />)}
+        </div>
+        <p class="drop-hint">Trage un enoriaș aici pentru a crea o familie nouă.</p>
+      </section>
+
+      <section class="column users-column" data-users-column aria-labelledby="users-title">
+        <div class="column-heading"><div><h2 id="users-title">Enoriași</h2><span class="muted">{users.length}</span></div></div>
+        <label class="filter-field"><span class="sr-only">Caută enoriaș</span><input class="input" type="search" placeholder="Caută enoriaș" data-filter="user" /></label>
+        <div class="user-list" data-drop-users>
+          {users.map((user) => {
+            const color = user.family_group_id && user.social_group_id ? 'both'
+              : user.family_group_id ? 'family' : user.social_group_id ? 'social' : 'none';
+            return (
+              <button
+                type="button"
+                class:list={['user-chip', `user-${color}`]}
+                draggable="true"
+                data-user-card
+                data-profile={user.profile_id}
+                data-family-group={user.family_group_id ?? ''}
+                data-social-group={user.social_group_id ?? ''}
+                data-search-value={user.display_name.toLocaleLowerCase('ro-RO')}
+                aria-pressed="false"
+                title={`ID ${user.account_id}${user.has_own_access ? '' : ' · fără acces propriu'}`}
+              >
+                {user.display_name}
+              </button>
+            );
+          })}
+        </div>
+        <p class="drop-hint">Trage aici un membru pentru a-l scoate din grup.</p>
+      </section>
+
+      <section class="column groups-column" data-kind="social" aria-labelledby="social-title">
+        <div class="column-heading">
+          <div><h2 id="social-title">Grupuri sociale</h2><span class="muted">{socialGroups.length}</span></div>
+          <button type="button" class="btn small-btn" data-create-group="social" disabled={readOnly}>Creează grup</button>
+        </div>
+        <label class="filter-field"><span class="sr-only">Caută grup social</span><input class="input" type="search" placeholder="Caută grup social" data-filter="group" /></label>
+        <div class="group-list">
+          {socialGroups.map((group) => <ManagedGroupCard group={group} />)}
+        </div>
+        <p class="drop-hint">Trage un enoriaș aici pentru a crea un grup social.</p>
+      </section>
+    </div>
+
+    <dialog class="dialog" data-create-dialog>
+      <form method="dialog" data-create-form>
+        <h2 data-create-title>Grup nou</h2>
+        <label class="field" for="group-name"><span>Denumire</span><input class="input" id="group-name" name="name" required minlength="2" maxlength="80" /></label>
+        <label class="check" data-create-admin-wrap hidden><input type="checkbox" name="isAdmin" checked /><span>Administrator pentru enoriașul mutat aici</span></label>
+        <label class="check" data-create-move-wrap hidden><input type="checkbox" name="move" /><span>Mută-l și din grupul de familie existent</span></label>
+        <div class="dialog-actions">
+          <button type="button" class="btn" data-dialog-cancel>Anulează</button>
+          <button type="submit" class="btn btn-primary">Creează</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog class="dialog" data-move-dialog>
+      <form method="dialog">
+        <h2>Enoriașul este deja într-o familie</h2>
+        <p class="muted">Alegeți dacă păstrează apartenența la familie sau este mutat în grupul social.</p>
+        <div class="dialog-actions">
+          <button type="button" class="btn" data-move-choice="keep">Păstrează familia</button>
+          <button type="button" class="btn btn-primary" data-move-choice="move">Mută în grupul social</button>
+        </div>
+      </form>
+    </dialog>
+  </div>
+</AppLayout>
+
+<script>
+  import { postJson } from '../../lib/client/post-json';
+
+  const page = document.querySelector<HTMLElement>('[data-group-management]');
+  const feedback = page?.querySelector<HTMLElement>('[data-feedback]');
+  const groups = [...(page?.querySelectorAll<HTMLElement>('[data-group-card]') ?? [])];
+  const users = [...(page?.querySelectorAll<HTMLButtonElement>('[data-user-card]') ?? [])];
+  const createDialog = page?.querySelector<HTMLDialogElement>('[data-create-dialog]');
+  const moveDialog = page?.querySelector<HTMLDialogElement>('[data-move-dialog]');
+  let dragging: { profileId: string; groupId?: string; kind?: string; familyGroup?: string; socialGroup?: string } | null = null;
+  let moveTarget: { groupId: string; profileId: string; isAdmin: boolean } | null = null;
+
+  function message(text: string, error = false) {
+    if (!feedback) return;
+    feedback.textContent = text;
+    feedback.classList.toggle('alert-error', error);
+    feedback.hidden = false;
+  }
+
+  function filter(input: HTMLInputElement) {
+    const term = input.value.trim().toLocaleLowerCase('ro-RO');
+    const column = input.closest<HTMLElement>('.column');
+    for (const item of column?.querySelectorAll<HTMLElement>('[data-group-card], [data-user-card]') ?? []) {
+      item.hidden = !item.dataset.searchValue?.includes(term);
+    }
+  }
+  for (const input of page?.querySelectorAll<HTMLInputElement>('[data-filter]') ?? []) {
+    input.addEventListener('input', () => filter(input));
+  }
+
+  function selectUser(button: HTMLButtonElement) {
+    const selected = button.getAttribute('aria-pressed') === 'true';
+    for (const user of users) user.setAttribute('aria-pressed', 'false');
+    if (!selected) button.setAttribute('aria-pressed', 'true');
+    const familyId = button.dataset.familyGroup;
+    const socialId = button.dataset.socialGroup;
+    if (!familyId && !socialId) return;
+    for (const group of groups) {
+      const target = group.dataset.kind === 'familie' ? familyId : socialId;
+      group.hidden = Boolean(target && group.dataset.group !== target);
+    }
+  }
+  for (const button of users) button.addEventListener('click', () => selectUser(button));
+
+  async function send(action: string, data: Record<string, unknown>) {
+    const result = await postJson('/api/grupuri/gestionare', { action, ...data });
+    if (!result.ok) {
+      message(result.error, true);
+      return false;
+    }
+    window.location.reload();
+    return true;
+  }
+
+  for (const button of page?.querySelectorAll<HTMLButtonElement>('[data-toggle-enabled]') ?? []) {
+    button.addEventListener('click', () => void send('grup-activ', {
+      groupId: button.dataset.toggleEnabled,
+      enabled: button.dataset.enabled !== '1',
+    }));
+  }
+  for (const button of page?.querySelectorAll<HTMLButtonElement>('[data-manager-admin]') ?? []) {
+    button.addEventListener('click', () => void send('membru', {
+      groupId: button.dataset.group,
+      profileId: button.dataset.managerAdmin,
+      inGroup: true,
+      isAdmin: button.dataset.enabled !== '1',
+      move: false,
+    }));
+  }
+  for (const button of page?.querySelectorAll<HTMLButtonElement>('[data-delete-group]') ?? []) {
+    button.addEventListener('click', () => {
+      if (window.confirm(`Ștergeți grupul „${button.dataset.name ?? ''}” și toate apartenențele lui? Utilizatorii fără acces vor deveni orfani.`)) {
+        void send('sterge-grup', { groupId: button.dataset.deleteGroup });
+      }
+    });
+  }
+
+  function openCreate(kind: string, profileId?: string) {
+    if (!createDialog) return;
+    createDialog.dataset.kind = kind;
+    createDialog.dataset.profile = profileId ?? '';
+    const title = createDialog.querySelector<HTMLElement>('[data-create-title]');
+    const name = createDialog.querySelector<HTMLInputElement>('[name="name"]');
+    const adminWrap = createDialog.querySelector<HTMLElement>('[data-create-admin-wrap]');
+    const moveWrap = createDialog.querySelector<HTMLElement>('[data-create-move-wrap]');
+    const profile = users.find((user) => user.dataset.profile === profileId);
+    const crossFamily = kind === 'social' && Boolean(profile?.dataset.familyGroup);
+    if (title) title.textContent = kind === 'familie' ? 'Familie nouă' : 'Grup social nou';
+    if (name) name.value = '';
+    if (adminWrap) adminWrap.hidden = !profileId;
+    if (moveWrap) moveWrap.hidden = !crossFamily;
+    createDialog.showModal();
+  }
+  for (const button of page?.querySelectorAll<HTMLButtonElement>('[data-create-group]') ?? []) {
+    button.addEventListener('click', () => openCreate(button.dataset.createGroup ?? 'social'));
+  }
+  page?.querySelector<HTMLButtonElement>('[data-dialog-cancel]')?.addEventListener('click', () => createDialog?.close());
+  page?.querySelector<HTMLFormElement>('[data-create-form]')?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const dialog = createDialog;
+    if (!dialog) return;
+    const form = event.currentTarget as HTMLFormElement;
+    const name = form.querySelector<HTMLInputElement>('[name="name"]')?.value.trim() ?? '';
+    const profileId = dialog.dataset.profile || undefined;
+    const isAdmin = form.querySelector<HTMLInputElement>('[name="isAdmin"]')?.checked ?? false;
+    const move = form.querySelector<HTMLInputElement>('[name="move"]')?.checked ?? false;
+    dialog.close();
+    await send('creeaza-grup', { kind: dialog.dataset.kind, name, profileId, isAdmin, move });
+  });
+
+  function addToGroup(groupId: string, profileId: string, move: boolean, isAdmin: boolean) {
+    void send('membru', { groupId, profileId, inGroup: true, isAdmin, move });
+  }
+  for (const group of page?.querySelectorAll<HTMLElement>('[data-drop-group]') ?? []) {
+    group.addEventListener('dragover', (event) => event.preventDefault());
+    group.addEventListener('drop', (event) => {
+      event.preventDefault();
+      if (!dragging || dragging.groupId === group.dataset.dropGroup) return;
+      const kind = group.dataset.kind ?? 'social';
+      if (kind === 'social' && dragging.familyGroup && !moveTarget) {
+        moveTarget = { groupId: group.dataset.dropGroup ?? '', profileId: dragging.profileId, isAdmin: !group.querySelector('[data-group-member][data-admin="1"]') };
+        moveDialog?.showModal();
+        return;
+      }
+      const hasAdmin = Boolean(group.querySelector('.admin-mark'));
+      addToGroup(group.dataset.dropGroup ?? '', dragging.profileId, false, !hasAdmin);
+    });
+  }
+  for (const choice of page?.querySelectorAll<HTMLButtonElement>('[data-move-choice]') ?? []) {
+    choice.addEventListener('click', () => {
+      if (moveTarget && choice.dataset.moveChoice === 'move') {
+        addToGroup(moveTarget.groupId, moveTarget.profileId, true, moveTarget.isAdmin);
+      } else if (moveTarget) {
+        addToGroup(moveTarget.groupId, moveTarget.profileId, false, moveTarget.isAdmin);
+      }
+      moveTarget = null;
+      moveDialog?.close();
+    });
+  }
+  for (const target of page?.querySelectorAll<HTMLElement>('[data-drop-users]') ?? []) {
+    target.addEventListener('dragover', (event) => event.preventDefault());
+    target.addEventListener('drop', (event) => {
+      event.preventDefault();
+      if (!dragging?.groupId) return;
+      void send('membru', { groupId: dragging.groupId, profileId: dragging.profileId, inGroup: false, isAdmin: false, move: false });
+    });
+  }
+  for (const chip of page?.querySelectorAll<HTMLElement>('[data-profile][draggable="true"]') ?? []) {
+    chip.addEventListener('dragstart', (event) => {
+      dragging = {
+        profileId: chip.dataset.profile ?? '',
+        groupId: chip.dataset.group,
+        kind: chip.dataset.kind,
+        familyGroup: users.find((user) => user.dataset.profile === chip.dataset.profile)?.dataset.familyGroup,
+        socialGroup: users.find((user) => user.dataset.profile === chip.dataset.profile)?.dataset.socialGroup,
+      };
+      event.dataTransfer?.setData('text/plain', dragging.profileId);
+    });
+    chip.addEventListener('dragend', () => { dragging = null; });
+  }
+  for (const column of page?.querySelectorAll<HTMLElement>('.groups-column') ?? []) {
+    column.addEventListener('dragover', (event) => event.preventDefault());
+    column.addEventListener('drop', (event) => {
+      if ((event.target as HTMLElement).closest('[data-drop-group]')) return;
+      event.preventDefault();
+      if (dragging) openCreate(column.dataset.kind ?? 'social', dragging.profileId);
+    });
+  }
+
+  for (const button of page?.querySelectorAll<HTMLButtonElement>('[data-request-approve], [data-request-reject]') ?? []) {
+    button.addEventListener('click', () => void send('cerere', {
+      requestId: button.dataset.requestApprove ?? button.dataset.requestReject,
+      approve: Boolean(button.dataset.requestApprove),
+    }));
+  }
+  for (const button of page?.querySelectorAll<HTMLButtonElement>('[data-group-request-approve], [data-group-request-reject]') ?? []) {
+    button.addEventListener('click', () => void send('cerere-grup', {
+      groupId: button.dataset.groupRequestApprove ?? button.dataset.groupRequestReject,
+      approve: Boolean(button.dataset.groupRequestApprove),
+    }));
+  }
+  for (const button of page?.querySelectorAll<HTMLButtonElement>('[data-send-invitation]') ?? []) {
+    button.addEventListener('click', () => void send('trimite-invitatie', { profileId: button.dataset.sendInvitation }));
+  }
+</script>
+
+<style>
+  .manage-page { display: grid; gap: 1rem; }
+  .page-heading p { margin: 0; }
+  .attention { padding: 1rem; border: 1px solid var(--border); background: var(--surface-2); }
+  .attention-heading,.column-heading,.group-card-heading,.request-actions { display: flex; align-items: center; gap: .55rem; flex-wrap: wrap; }
+  .attention-heading,.column-heading { justify-content: space-between; }
+  .attention-heading h2,.column-heading h2 { margin: 0; font-size: 1.1rem; }
+  .count,.attention-tag { padding: .12rem .45rem; border-radius: 999px; background: var(--surface-3); font-size: .78rem; }
+  .attention-list,.group-list,.user-list { display: grid; gap: .45rem; margin: .75rem 0 0; padding: 0; list-style: none; }
+  .attention-item { display: flex; justify-content: space-between; align-items: center; gap: .6rem; padding-block: .55rem; border-top: 1px solid var(--border); }
+  .request-copy { display: grid; gap: .15rem; min-width: 0; }
+  .empty { margin: .65rem 0 0; }
+  .columns { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: .8rem; align-items: start; }
+  .column { min-width: 0; padding: .8rem; border-top: 2px solid var(--border); background: var(--surface-1); }
+  .column-heading>div { display: flex; align-items: center; gap: .5rem; }
+  .filter-field { display: block; margin-top: .6rem; }
+  .input { min-width: 0; }
+  .group-card { min-width: 0; border: 1px solid var(--border); background: var(--surface-2); }
+  .group-card-heading { padding: .55rem; border-bottom: 1px solid var(--border); }
+  .group-card-heading h3 { flex: 1; min-width: 5rem; margin: 0; font-size: .98rem; overflow-wrap: anywhere; }
+  .group-status { color: var(--success, #238636); font-size: .76rem; }
+  .group-status.disabled { color: var(--danger, #c62828); }
+  .icon-action { min-height: 2rem; padding: .22rem .4rem; border: 1px solid var(--border); background: transparent; color: inherit; cursor: pointer; }
+  .icon-action.danger { color: var(--danger, #c62828); }
+  .group-members { display: flex; flex-wrap: wrap; align-content: start; gap: .35rem; min-height: 2.8rem; padding: .5rem; }
+  .member-chip,.user-chip { display: inline-flex; align-items: center; gap: .35rem; width: fit-content; max-width: 100%; padding: .3rem .5rem; border: 1px solid var(--border); background: var(--surface-1); color: var(--text); overflow-wrap: anywhere; cursor: grab; }
+  .user-list .user-chip { width: 100%; text-align: left; }
+  .user-green { background: color-mix(in srgb, #31834a 20%, var(--surface-1)); }
+  .user-yellow { background: color-mix(in srgb, #d39e00 22%, var(--surface-1)); }
+  .user-red { background: color-mix(in srgb, #d13b35 19%, var(--surface-1)); }
+  .user-purple { background: color-mix(in srgb, #8b5eb7 21%, var(--surface-1)); }
+  .admin-mark { display: inline-grid; place-items: center; width: 1.15rem; aspect-ratio: 1; border-radius: 50%; background: #238636; color: white; font-size: .72rem; font-weight: 700; }
+  .drop-hint { margin: .55rem 0 0; color: var(--text-muted); font-size: .78rem; }
+  [hidden] { display: none !important; }
+  .dialog { width: min(30rem, calc(100vw - 2rem)); padding: 1rem; border: 1px solid var(--border); background: var(--surface-1); color: var(--text); }
+  .dialog::backdrop { background: rgb(0 0 0 / .55); }
+  .dialog form { display: grid; gap: .8rem; }
+  .dialog h2 { margin: 0; font-size: 1.15rem; }
+  .field { display: grid; gap: .3rem; }
+  .check { display: flex; align-items: flex-start; gap: .5rem; }
+  .dialog-actions { display: flex; justify-content: flex-end; gap: .5rem; flex-wrap: wrap; }
+  @media (max-width: 900px) { .columns { grid-template-columns: 1fr; } }
+  @media (max-width: 520px) { .attention-item { align-items: flex-start; flex-direction: column; } }
+</style>

@@ -84,11 +84,28 @@ export function parseAccountId(raw: unknown): Validation<number> {
   return /^[1-9]\d{5,7}$/.test(value) ? { ok: true, value: Number(value) } : { ok: false, error: 'ID-ul contului nu este valid.' };
 }
 
-export function parseQuota(raw: unknown, min: number, max: number): Validation<number> {
-  const value = typeof raw === 'number' ? raw : typeof raw === 'string' && /^\d{1,2}$/.test(raw.trim()) ? Number(raw) : NaN;
-  return Number.isInteger(value) && value >= min && value <= max
-    ? { ok: true, value }
-    : { ok: false, error: `Numărul de membri trebuie să fie între ${min} și ${max}.` };
+export type GroupMemberIdentifier =
+  | { kind: 'id'; value: number }
+  | { kind: 'lookup'; field: 'display_name' | 'email' | 'phone'; value: string };
+
+export function parseGroupMemberIdentifier(raw: unknown): Validation<GroupMemberIdentifier> {
+  const value = typeof raw === 'string' ? raw.trim() : '';
+  if (/^\d+$/.test(value)) {
+    const accountId = parseAccountId(value);
+    return accountId.ok ? { ok: true, value: { kind: 'id', value: accountId.value } } : accountId;
+  }
+  if (value.includes('@')) {
+    const email = parseRequiredEmail(value);
+    return email.ok
+      ? { ok: true, value: { kind: 'lookup', field: 'email', value: email.value } }
+      : email;
+  }
+  const phone = parseOptionalPhone(value);
+  if (phone.ok && phone.value) return { ok: true, value: { kind: 'lookup', field: 'phone', value: phone.value } };
+  const displayName = parseDisplayName(value);
+  return displayName.ok
+    ? { ok: true, value: { kind: 'lookup', field: 'display_name', value: displayName.value } }
+    : displayName;
 }
 
 export interface NewUserInput {
@@ -98,7 +115,8 @@ export interface NewUserInput {
   email: string | null;
   phone: string | null;
   role: UserRole;
-  password: string;
+  withoutAccess: boolean;
+  password: string | null;
 }
 
 export function parseNewUser(body: Record<string, unknown>): Validation<NewUserInput> {
@@ -114,7 +132,14 @@ export function parseNewUser(body: Record<string, unknown>): Validation<NewUserI
   if (!phone.ok) return phone;
   const role = parseRole(body.role);
   if (!role.ok) return role;
-  const problem = passwordProblem(body.password);
+  const withoutAccess = body.withoutAccess === true;
+  if (withoutAccess && role.value !== 'enorias') {
+    return { ok: false, error: 'Conturile fără acces propriu trebuie să fie de enoriaș.' };
+  }
+  if (body.withoutAccess !== undefined && typeof body.withoutAccess !== 'boolean') {
+    return { ok: false, error: 'Opțiunea de acces propriu nu este validă.' };
+  }
+  const problem = withoutAccess ? null : passwordProblem(body.password);
   if (problem) return { ok: false, error: problem };
   return {
     ok: true,
@@ -125,7 +150,8 @@ export function parseNewUser(body: Record<string, unknown>): Validation<NewUserI
       email: email.value,
       phone: phone.value,
       role: role.value,
-      password: body.password as string,
+      withoutAccess,
+      password: withoutAccess ? null : body.password as string,
     },
   };
 }
