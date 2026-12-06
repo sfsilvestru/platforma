@@ -3,28 +3,35 @@ import AppLayout from '../layouts/AppLayout.astro';
 import ChurchLogo from '../components/ChurchLogo.astro';
 import PushNotifications from '../components/PushNotifications.astro';
 import { Download } from '@lucide/astro';
+import { renderMarkdown } from '../lib/ui/markdown';
+
+const keys = ['bun_venit.descriere', 'bun_venit.instalare'];
+const result = Astro.locals.readOnly ? null : await Astro.locals.supabase.rpc('app_content_get', { p_keys: keys });
+if (result?.error) console.error('Pagina de bun venit: conținutul nu a putut fi încărcat', { code: result.error.code });
+const content = new Map(((result?.data ?? []) as { key: string; body: string }[]).map((row) => [row.key, renderMarkdown(row.body)]));
 ---
 
 <AppLayout title="Bun venit">
-  <article class="card intro">
-    <ChurchLogo size="md" />
-    <h1 class="serif">Parohia Sfântul Silvestru</h1>
-    <p class="lead">
-      Aceasta este platforma web a Parohiei Sfântul Silvestru, un proiect menit să faciliteze organizarea și
-      comunicarea în comunitatea noastră. Nu este un proiect finalizat, ci unul care sperăm să crească în timp.
-      Orice sugestii de îmbunătățire sau noi funcționalități sunt binevenite.
-    </p>
+  <div class="welcome" data-welcome tabindex="-1">
+    <article class="card intro">
+      <div class="intro-brand">
+        <ChurchLogo size="md" />
+        <h1 class="serif">Parohia Sfântul Silvestru</h1>
+      </div>
+      {result?.error || !content.has(keys[0]) ? (
+        <p role="status">Descrierea nu este disponibilă momentan.</p>
+      ) : <div class="markdown" set:html={content.get(keys[0])} />}
+    </article>
 
-    <section class="install" aria-labelledby="titlu-instalare" data-install-section>
+    <section class="card install" aria-labelledby="titlu-instalare" data-install-section>
       <h2 id="titlu-instalare" class="sr-only">Instalare ca aplicație</h2>
-      <p>
-        Pentru instalarea ca aplicație pe dispozitivul dumneavoastră, mai ales în scopul accesului la notificări live,
-        cât și pentru operare mai facilă, dați click pe următorul buton, urmând cu atenție instrucțiunile:
-      </p>
       <button type="button" class="btn btn-primary" data-install>
         <Download size={18} aria-hidden="true" />
         Instalează aplicația
       </button>
+      {result?.error || !content.has(keys[1]) ? (
+        <p role="status">Textul despre instalare nu este disponibil momentan.</p>
+      ) : <div class="markdown" set:html={content.get(keys[1])} />}
       <p class="status" role="status" data-install-status></p>
 
       <div class="steps" data-steps="ios" hidden>
@@ -77,14 +84,25 @@ import { Download } from '@lucide/astro';
     </section>
 
     <PushNotifications variant="aplicatie" />
-  </article>
+  </div>
+  <section class="card install-complete" data-install-complete hidden aria-labelledby="install-complete-title">
+    <h1 id="install-complete-title" tabindex="-1">Instalarea aplicației</h1>
+    <p data-install-message></p>
+    <p>După deschiderea aplicației, activați notificările și permiteți-le atunci când vi se cere.</p>
+    <button class="return-browser" type="button" data-return-browser>Reveniți la utilizarea în browser pentru moment. Voi utiliza aplicația cu altă ocazie.</button>
+  </section>
 </AppLayout>
 
 <style>
-  .intro {
+  .welcome, .install-complete {
     width: min(100%, 44rem);
     margin: 0 auto;
-    padding: clamp(1.25rem, 4vw, 2.5rem);
+    display: grid;
+    gap: 1rem;
+  }
+
+  .intro, .install, .install-complete {
+    padding: 1.5rem;
     display: grid;
     justify-items: center;
     gap: 1rem;
@@ -92,24 +110,20 @@ import { Download } from '@lucide/astro';
     border-top: 3px solid var(--liturgic);
   }
 
+  .intro-brand { display: grid; justify-items: center; gap: 1rem; }
+
   h1 {
     margin: 0;
-    font-size: clamp(1.5rem, 5vw, 2.1rem);
+    font-size: 1.5rem;
   }
 
-  .lead {
-    margin: 0;
-    font-size: 1.05rem;
-    line-height: 1.65;
-  }
+  .markdown { width: 100%; line-height: 1.6; overflow-wrap: anywhere; }
+  .markdown :global(p), .markdown :global(ul), .markdown :global(ol), .markdown :global(blockquote) { margin: 0 0 0.75rem; }
+  .markdown :global(:last-child) { margin-bottom: 0; }
+  .markdown :global(ul), .markdown :global(ol) { text-align: left; padding-left: 1.5rem; }
 
   .install {
     width: 100%;
-    display: grid;
-    justify-items: center;
-    gap: 0.9rem;
-    padding-top: 1.25rem;
-    border-top: 1px solid var(--border);
   }
 
   .install > p {
@@ -117,8 +131,16 @@ import { Download } from '@lucide/astro';
     line-height: 1.6;
   }
 
-  .install[hidden] {
+  .install[hidden], .welcome[hidden], .install-complete[hidden] {
     display: none;
+  }
+
+  .install-complete p { margin: 0; line-height: 1.6; }
+  .return-browser { border: 0; padding: 0.5rem; background: transparent; color: var(--text-muted); font: inherit; font-size: 0.875rem; text-decoration: underline; cursor: pointer; }
+
+  @media (max-width: 68rem) {
+    .intro-brand { display: none; }
+    .intro, .install { padding: 1rem; }
   }
 
   /* În aplicația instalată nu mai are rost butonul de instalare. */
@@ -181,10 +203,16 @@ import { Download } from '@lucide/astro';
   const section = document.querySelector<HTMLElement>('[data-install-section]');
   const button = document.querySelector<HTMLButtonElement>('[data-install]');
   const status = document.querySelector<HTMLElement>('[data-install-status]');
+  const welcome = document.querySelector<HTMLElement>('[data-welcome]');
+  const complete = document.querySelector<HTMLElement>('[data-install-complete]');
+  const completeTitle = document.querySelector<HTMLElement>('#install-complete-title');
+  const message = document.querySelector<HTMLElement>('[data-install-message]');
+  const returnBrowser = document.querySelector<HTMLButtonElement>('[data-return-browser]');
 
   const isAndroid = /Android/.test(navigator.userAgent);
   const canPrompt = 'onbeforeinstallprompt' in window;
   const platform = isIos() ? 'ios' : isAndroid ? (canPrompt ? 'android' : 'android-alt') : 'desktop';
+  let completionShown = false;
 
   if (isStandalone() && section) section.hidden = true;
 
@@ -204,6 +232,26 @@ import { Download } from '@lucide/astro';
     }
   }
 
+  function showComplete() {
+    if (!welcome || !complete || !message) return;
+    completionShown = true;
+    message.textContent = platform === 'ios'
+      ? 'Dacă ați adăugat aplicația, închideți browserul și deschideți „Sf. Silvestru” de pe ecranul principal. Este posibil să fie nevoie să vă autentificați din nou.'
+      : isAndroid
+      ? 'Dacă ați permis instalarea, aplicația ar trebui să fie disponibilă. Închideți browserul și deschideți „Sf. Silvestru” de pe ecranul principal sau din lista aplicațiilor telefonului.'
+      : 'Dacă ați permis instalarea, aplicația ar trebui să fie disponibilă. Închideți această filă și deschideți „Sf. Silvestru” din meniul de aplicații al calculatorului sau din Dock.';
+    welcome.hidden = true;
+    complete.hidden = false;
+    completeTitle?.focus();
+  }
+
+  returnBrowser?.addEventListener('click', () => {
+    if (complete) complete.hidden = true;
+    if (welcome) welcome.hidden = false;
+    if (button && !button.disabled) button.focus();
+    else welcome?.focus();
+  });
+
   window.addEventListener('beforeinstallprompt', (event) => {
     event.preventDefault();
     installWindow.sfInstallPrompt = event as InstallPromptEvent;
@@ -212,7 +260,7 @@ import { Download } from '@lucide/astro';
   window.addEventListener('appinstalled', () => {
     installWindow.sfInstallPrompt = null;
     if (button) button.disabled = true;
-    say('Aplicația a fost instalată. Deschideți „Sf. Silvestru” de pe ecranul principal și activați notificările de acolo.');
+    if (!completionShown) showComplete();
   });
 
   button?.addEventListener('click', async () => {
@@ -223,11 +271,19 @@ import { Download } from '@lucide/astro';
       return;
     }
     installWindow.sfInstallPrompt = null;
-    await prompt.prompt();
-    const { outcome } = await prompt.userChoice;
-    if (outcome === 'dismissed') {
+    completionShown = false;
+    try {
+      await prompt.prompt();
+      const { outcome } = await prompt.userChoice;
+      if (outcome === 'accepted') {
+        if (!completionShown) showComplete();
+      } else {
+        showSteps();
+        say('Instalarea a fost anulată. O puteți relua oricând urmând pașii de mai jos.');
+      }
+    } catch {
       showSteps();
-      say('Instalarea a fost anulată. O puteți relua oricând urmând pașii de mai jos.');
+      say('Dialogul de instalare nu a putut fi deschis. Urmați pașii de mai jos.');
     }
   });
 </script>

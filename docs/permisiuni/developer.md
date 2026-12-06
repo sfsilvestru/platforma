@@ -35,7 +35,7 @@ Instrumentele sunt grupate pe taburi (`/admin/developer?tab=…`):
 - **Integrări** (`integrari`): configurările OAuth, Cloudinary și R2 (foto);
 - **Corespondență** (`corespondenta`): domeniul și recepția, furnizorul de trimitere (Brevo, Cloudflare; test de conexiune și e-mail de test), adaptorul DNS / Email Routing, stocarea .eml, modul de redirecționare, căsuțele, redirecționările și șabloanele;
 - **Date personale** (`date`): starea criptării, criptarea datelor rămase în clar după migrare și editorul Markdown al notei de informare;
-- **Aspect și conținut** (`continut`): texte editabile în Markdown, grupate pe capitole (deocamdată rugăciunile din Spovedanie Live), cu previzualizarea paginilor;
+- **Aspect și conținut** (`continut`): descrierea și textul de instalare din pagina de bun venit, precum și rugăciunile din Spovedanie Live, editabile în Markdown și previzualizabile;
 - **Ghiduri** (`ghiduri`): pașii de înrolare în servicii (Brevo, Cloudflare, Supabase) și schimbarea furnizorului de e-mail; disponibil și în modul doar citire.
 
 ## Note

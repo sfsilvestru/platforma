@@ -1,0 +1,3 @@
+insert into public.app_content (key, body) values
+  ('bun_venit.descriere', 'Aceasta este platforma web a Parohiei Sfântul Silvestru, un proiect menit să faciliteze organizarea și comunicarea în comunitatea noastră. Nu este un proiect finalizat, ci unul care sperăm să crească în timp. Orice sugestii de îmbunătățire sau noi funcționalități sunt binevenite.'),
+  ('bun_venit.instalare', 'Instalați aplicația pentru acces mai ușor la platformă și la notificări.');
