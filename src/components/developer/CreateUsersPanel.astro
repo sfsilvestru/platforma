@@ -135,7 +135,8 @@ function sendBlocked(row: ManagedUser, kind: SendKind): string | undefined {
       <strong>Cu e-mail</strong>, adresa este suficientă: contul primește un ID, iar invitația se pregătește în lista de
       mai jos, de unde se trimite (linkul este valabil {INVITATION_VALID_DAYS} zile). La înregistrare persoana completează
       cel puțin numele vizual, numele de familie și prenumele; câmpurile precompletate aici le poate modifica.
-      <strong>Fără e-mail</strong> sunt obligatorii numele vizual și parola inițială, comunicate personal.
+      <strong>Fără e-mail</strong> sunt obligatorii numele vizual și parola inițială, comunicate personal. Un cont fără acces propriu
+      poate fi adăugat ulterior într-un grup de familie sau social.
     </p>
     {
       canInvite && !emailConfigured && (
@@ -182,17 +183,10 @@ function sendBlocked(row: ManagedUser, kind: SendKind): string | undefined {
             </select>
           </div>
         </div>
-        <div class="row" data-parishioner-fields>
-          <div class="field">
-            <label for="creare-cota-familie">Membri de familie permiși</label>
-            <input class="input" id="creare-cota-familie" name="familyMemberQuota" type="number" min="0" max="50" value="0" />
-            <span class="hint">O cotă pozitivă acordă automat administrarea familiei.</span>
-          </div>
-          <div class="field">
-            <label for="creare-cota-social">Membri de grup social permiși</label>
-            <input class="input" id="creare-cota-social" name="socialMemberQuota" type="number" min="0" max="50" value="0" />
-          </div>
-        </div>
+        <label class="exception" data-no-access-wrap hidden>
+          <input type="checkbox" name="withoutAccess" data-no-access />
+          <span>Fără acces propriu, trebuie atașat unui grup</span>
+        </label>
 
         <label class="exception" hidden data-exception-wrap>
           <input type="checkbox" name="passwordException" data-exception />
@@ -516,7 +510,8 @@ function sendBlocked(row: ManagedUser, kind: SendKind): string | undefined {
   const emailInput = input('email');
   const displayNameInput = input('displayName');
   const roleInput = form?.querySelector<HTMLSelectElement>('select[name="role"]');
-  const parishionerFields = form?.querySelector<HTMLElement>('[data-parishioner-fields]');
+  const noAccess = input('withoutAccess');
+  const noAccessWrap = form?.querySelector<HTMLElement>('[data-no-access-wrap]');
   const passwordInput = input('password');
   const exception = form?.querySelector<HTMLInputElement>('[data-exception]');
   const exceptionWrap = form?.querySelector<HTMLElement>('[data-exception-wrap]');
@@ -525,7 +520,8 @@ function sendBlocked(row: ManagedUser, kind: SendKind): string | undefined {
   const reload = root?.querySelector<HTMLButtonElement>('[data-reload]');
 
   /** Cu e-mail: înrolare (fără parolă), cu excepția explicită; fără e-mail: cont creat cu parolă. */
-  function mode(): 'manual' | 'inrolare' {
+  function mode(): 'manual' | 'inrolare' | 'fara-acces' {
+    if (noAccess?.checked) return 'fara-acces';
     const hasEmail = Boolean(emailInput?.value.trim());
     return !hasEmail || exception?.checked ? 'manual' : 'inrolare';
   }
@@ -533,14 +529,14 @@ function sendBlocked(row: ManagedUser, kind: SendKind): string | undefined {
   function updateMode() {
     const hasEmail = Boolean(emailInput?.value.trim());
     const isParishioner = !roleInput || roleInput.value === 'enorias';
-    if (parishionerFields) parishionerFields.hidden = !isParishioner;
-    for (const quota of parishionerFields?.querySelectorAll<HTMLInputElement>('input') ?? []) {
-      quota.disabled = !isParishioner;
-      if (!isParishioner) quota.value = '0';
+    if (noAccessWrap) noAccessWrap.hidden = !canCreate || !isParishioner;
+    if (noAccess) {
+      noAccess.disabled = !canCreate || !isParishioner;
+      if (!isParishioner) noAccess.checked = false;
     }
     if (exception && exceptionWrap) {
-      exceptionWrap.hidden = !hasEmail || !canCreate;
-      if (!hasEmail || !canCreate) exception.checked = false;
+      exceptionWrap.hidden = !hasEmail || !canCreate || Boolean(noAccess?.checked);
+      if (!hasEmail || !canCreate || noAccess?.checked) exception.checked = false;
       // Fără drept de invitare, un cont cu e-mail se poate crea doar cu parolă.
       if (hasEmail && canCreate && !canInvite) exception.checked = true;
       exception.disabled = !canInvite;
@@ -553,18 +549,23 @@ function sendBlocked(row: ManagedUser, kind: SendKind): string | undefined {
       if (passwordInput.disabled) passwordInput.value = '';
     }
     if (generate) generate.disabled = !manual || !canCreate;
-    if (displayNameInput) displayNameInput.required = manual;
+    if (displayNameInput) displayNameInput.required = current !== 'inrolare';
     for (const mark of form?.querySelectorAll<HTMLElement>('[data-required-mark], [data-password-mark]') ?? []) {
       mark.hidden = !manual;
     }
     if (submitButton) {
-      submitButton.textContent = manual ? 'Creează contul' : 'Adaugă și pregătește invitația';
-      submitButton.disabled = manual ? !canCreate : !canInvite || !emailInput?.checkValidity();
+      submitButton.textContent = current === 'fara-acces'
+        ? 'Creează fără acces'
+        : manual ? 'Creează contul' : 'Adaugă și pregătește invitația';
+      submitButton.disabled = current === 'fara-acces'
+        ? !canCreate
+        : manual ? !canCreate : !canInvite || !emailInput?.checkValidity();
     }
   }
 
   emailInput?.addEventListener('input', updateMode);
   roleInput?.addEventListener('change', updateMode);
+  noAccess?.addEventListener('change', updateMode);
   exception?.addEventListener('change', updateMode);
   updateMode();
 
@@ -602,8 +603,7 @@ function sendBlocked(row: ManagedUser, kind: SendKind): string | undefined {
       phone: value('phone'),
       email: value('email'),
       role,
-      familyMemberQuota: Number(value('familyMemberQuota') || 0),
-      socialMemberQuota: Number(value('socialMemberQuota') || 0),
+      withoutAccess: Boolean(noAccess?.checked),
     };
     const current = mode();
     const password = passwordInput?.value ?? '';
@@ -622,6 +622,11 @@ function sendBlocked(row: ManagedUser, kind: SendKind): string | undefined {
     updateMode();
     if (current === 'inrolare') {
       feedback('create', `Adăugat cu ID-ul ${String(result.data.accountId)}. Trimiteți invitația din listă.`, true);
+      setTimeout(() => window.location.reload(), 1200);
+      return;
+    }
+    if (current === 'fara-acces') {
+      feedback('create', `Utilizator fără acces creat, ID ${String(result.data.accountId)}. Atașați-l unui grup din pagina de administrare.`, true);
       setTimeout(() => window.location.reload(), 1200);
       return;
     }

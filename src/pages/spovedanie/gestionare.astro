@@ -43,7 +43,7 @@ interface EditState {
 }
 
 const optionsResult = await Astro.locals.supabase.rpc('confession_priest_options');
-const allOptions = (optionsResult.data ?? []) as PriestOption[];
+const allOptions = await revealRows(Astro.locals.personalData, (optionsResult.data ?? []) as PriestOption[], 'display_name', 'display_name', { sort: true });
 const manageable = allOptions.filter((option) => option.can_manage);
 const requestedPriest = Astro.url.searchParams.get('preot');
 const selected = manageable.find((option) => option.priest_key === requestedPriest) ?? manageable[0];
@@ -79,9 +79,7 @@ const [calendarResult, inactiveResult, stateResult, daysResult] = await Promise.
   }),
 ]);
 
-const calendarRows = withoutEndedSessions(
-  await revealRows(Astro.locals.personalData, (calendarResult.data ?? []) as CalendarRow[], 'booked_by', 'display_name'),
-);
+const calendarRows = await revealRows(Astro.locals.personalData, (calendarResult.data ?? []) as CalendarRow[], 'booked_by', 'display_name');
 const inactiveBookings = await revealRows(
   Astro.locals.personalData,
   (inactiveResult.data ?? []) as { booking_id: string; starts_at: string; ends_at: string; booked_by: string | null }[],
@@ -91,7 +89,8 @@ const inactiveBookings = await revealRows(
 const weekDates = Array.from({ length: 7 }, (_, index) => plusDays(startDate, index));
 const { placed, gridStart, gridEnd } = placeEvents(buildEvents(calendarRows), weekDates, startHour, endHour);
 const days: EditorDay[] = weekDates.map((date) => {
-  const sessions = placed.flatMap((item) => (item.day === date && item.event.type === 'slot' ? [item.event] : []));
+  const sessions = placed.flatMap((item) => (item.day === date && item.event.type === 'slot'
+    && withoutEndedSessions([{ item_type: 'slot', ends_at: item.event.ends_at }]).length > 0 ? [item.event] : []));
   const activeSession = sessions.find((session) => session.id === requestedSessionId)
     ?? (sessions.length === 1 ? sessions[0] : null);
   return {
@@ -145,6 +144,7 @@ const notices: Record<string, string> = {
   anuntat: 'Notificarea de locuri noi a fost pregătită pentru trimitere.',
   delegat: 'Accesul a fost actualizat.',
   'eligibilitate-salvata': 'Condițiile de eligibilitate au fost actualizate.',
+  'istoric-sters': 'Înregistrarea din istoric a fost ștearsă.',
   'editare-inchisa': 'Activați editarea pentru a modifica programul.',
   'fara-locuri-noi': 'Nu există sesiuni noi neanunțate.',
   'alt-duhovnic': 'Enoriașul are ales alt duhovnic și nu poate fi programat aici.',
@@ -155,7 +155,7 @@ const notices: Record<string, string> = {
   interzis: 'Nu aveți permisiunea pentru această acțiune.',
   eroare: 'Operația nu a putut fi efectuată. Încercați din nou.',
 };
-const successNotices = new Set(['salvat', 'editare', 'confirmat', 'anuntat', 'delegat', 'eligibilitate-salvata']);
+const successNotices = new Set(['salvat', 'editare', 'confirmat', 'anuntat', 'delegat', 'eligibilitate-salvata', 'istoric-sters']);
 ---
 
 <AppLayout title="Gestionare program spovedanie">
@@ -194,6 +194,7 @@ const successNotices = new Set(['salvat', 'editare', 'confirmat', 'anuntat', 'de
         endDate={endDate}
         today={today}
         editing={editing}
+        isDeveloper={Boolean(Astro.locals.profile?.is_developer) && !Astro.locals.readOnly}
         editStartedAt={editState?.edit_started_at ?? null}
         editStartedBy={editStartedBy}
         unpublished={editState?.unpublished_sessions ?? 0}

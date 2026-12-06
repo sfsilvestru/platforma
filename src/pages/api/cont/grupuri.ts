@@ -13,13 +13,13 @@ export const POST: APIRoute = async ({ request, url, locals, redirect }) => {
   const form = await request.formData().catch(() => null);
   const action = form?.get('actiune');
   const group = form?.get('grup');
-  if (typeof action !== 'string' || !(action in ACTIONS) || !isUuid(group)) return redirect('/profil?stare=eroare-cont', 303);
+  if (typeof action !== 'string' || !(action in ACTIONS) || !isUuid(group)) return redirect('/grupuri?stare=eroare-cont', 303);
 
   const { rpc, args } = ACTIONS[action as keyof typeof ACTIONS];
   const { error } = await locals.supabase.rpc(rpc, args(group));
   if (error) {
     if (error.code !== '22023' && error.code !== '42501') console.error('Acțiune de grup eșuată', { code: error.code });
-    return redirect('/profil?stare=eroare-cont', 303);
+    return redirect('/grupuri?stare=eroare-cont', 303);
   }
-  return redirect(`/profil?stare=grup-${action}`, 303);
+  return redirect(`/grupuri?stare=grup-${action}`, 303);
 };

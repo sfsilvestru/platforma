@@ -108,29 +108,6 @@ export function parseGroupMemberIdentifier(raw: unknown): Validation<GroupMember
     : displayName;
 }
 
-export function parseQuota(raw: unknown, min: number, max: number): Validation<number> {
-  const value = typeof raw === 'number' ? raw : typeof raw === 'string' && /^\d{1,2}$/.test(raw.trim()) ? Number(raw) : NaN;
-  return Number.isInteger(value) && value >= min && value <= max
-    ? { ok: true, value }
-    : { ok: false, error: `Numărul de membri trebuie să fie între ${min} și ${max}.` };
-}
-
-export interface MemberQuotas {
-  familyMemberQuota: number;
-  socialMemberQuota: number;
-}
-
-export function parseMemberQuotas(body: Record<string, unknown>, role: UserRole): Validation<MemberQuotas> {
-  const family = parseQuota(body.familyMemberQuota ?? 0, 0, 50);
-  if (!family.ok) return family;
-  const social = parseQuota(body.socialMemberQuota ?? 0, 0, 50);
-  if (!social.ok) return social;
-  if (role !== 'enorias' && (family.value > 0 || social.value > 0)) {
-    return { ok: false, error: 'Cotele de membri sunt disponibile doar pentru enoriași.' };
-  }
-  return { ok: true, value: { familyMemberQuota: family.value, socialMemberQuota: social.value } };
-}
-
 export interface NewUserInput {
   displayName: string;
   lastName: string | null;
@@ -138,9 +115,8 @@ export interface NewUserInput {
   email: string | null;
   phone: string | null;
   role: UserRole;
-  familyMemberQuota: number;
-  socialMemberQuota: number;
-  password: string;
+  withoutAccess: boolean;
+  password: string | null;
 }
 
 export function parseNewUser(body: Record<string, unknown>): Validation<NewUserInput> {
@@ -156,9 +132,14 @@ export function parseNewUser(body: Record<string, unknown>): Validation<NewUserI
   if (!phone.ok) return phone;
   const role = parseRole(body.role);
   if (!role.ok) return role;
-  const quotas = parseMemberQuotas(body, role.value);
-  if (!quotas.ok) return quotas;
-  const problem = passwordProblem(body.password);
+  const withoutAccess = body.withoutAccess === true;
+  if (withoutAccess && role.value !== 'enorias') {
+    return { ok: false, error: 'Conturile fără acces propriu trebuie să fie de enoriaș.' };
+  }
+  if (body.withoutAccess !== undefined && typeof body.withoutAccess !== 'boolean') {
+    return { ok: false, error: 'Opțiunea de acces propriu nu este validă.' };
+  }
+  const problem = withoutAccess ? null : passwordProblem(body.password);
   if (problem) return { ok: false, error: problem };
   return {
     ok: true,
@@ -169,8 +150,8 @@ export function parseNewUser(body: Record<string, unknown>): Validation<NewUserI
       email: email.value,
       phone: phone.value,
       role: role.value,
-      ...quotas.value,
-      password: body.password as string,
+      withoutAccess,
+      password: withoutAccess ? null : body.password as string,
     },
   };
 }

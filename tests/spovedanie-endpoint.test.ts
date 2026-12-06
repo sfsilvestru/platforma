@@ -89,6 +89,21 @@ describe('endpoint gestionare spovedanie', () => {
     return { request, url, locals } as unknown as Parameters<NonNullable<APIRoute>>[0];
   }
 
+  it('acceptă cheia unui calendar nou și lasă autorizarea bazei de date', async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: null, error: null });
+    const key = 'calendar_1234567890abcdef1234567890abcdef';
+    const response = await POST?.(managementContext({ preot: key, actiune: 'editare-start' }, 'text/html', { supabase: { rpc } }));
+    expect(response?.status).toBe(303);
+    expect(rpc).toHaveBeenCalledWith('start_confession_edit', { p_priest_key: key });
+  });
+
+  it('trimite ștergerea istoricului către RPC-ul rezervat developerului', async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: null, error: null });
+    const response = await POST?.(managementContext({ actiune: 'sterge-sesiune-istoric', interval: SLOT }, 'text/html', { supabase: { rpc } }));
+    expect(response?.headers.get('Location')).toContain('stare=istoric-sters');
+    expect(rpc).toHaveBeenCalledWith('developer_delete_past_confession_slot', { p_slot: SLOT });
+  });
+
   it('salvează condițiile de eligibilitate (intervalul minim poate fi dezactivat)', async () => {
     const rpc = vi.fn().mockResolvedValue({ data: null, error: null });
     const response = await POST?.(managementContext({ actiune: 'eligibilitate', zile_minime: '7' }, 'text/html', { supabase: { rpc } }));

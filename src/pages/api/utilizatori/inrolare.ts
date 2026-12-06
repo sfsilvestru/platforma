@@ -4,7 +4,6 @@ import { sealedIdentityParams, sealedNameParams } from '../../../lib/personal-da
 import {
   parseDisplayName,
   parseOptionalPhone,
-  parseMemberQuotas,
   parsePersonName,
   parseRequiredEmail,
   parseRole,
@@ -30,8 +29,6 @@ export const POST: APIRoute = async ({ request, url, locals }) => {
   if (!phone.ok) return jsonResponse({ error: phone.error }, 400);
   const role = parseRole(body.role ?? 'enorias');
   if (!role.ok) return jsonResponse({ error: role.error }, 400);
-  const quotas = parseMemberQuotas(body, role.value);
-  if (!quotas.ok) return jsonResponse({ error: quotas.error }, 400);
 
   const [identity, names] = await Promise.all([
     sealedIdentityParams(locals.personalData, {
@@ -41,13 +38,7 @@ export const POST: APIRoute = async ({ request, url, locals }) => {
     }),
     sealedNameParams(locals.personalData, { lastName: lastName.value, firstName: firstName.value }),
   ]);
-  const { data, error } = await locals.supabase.rpc('create_enrollment', {
-    ...identity,
-    ...names,
-    p_role: role.value,
-    p_family_member_quota: quotas.value.familyMemberQuota,
-    p_social_member_quota: quotas.value.socialMemberQuota,
-  });
+  const { data, error } = await locals.supabase.rpc('create_enrollment', { ...identity, ...names, p_role: role.value });
   if (error) return rpcErrorResponse(error);
   const created = (data as { profile_id: string; account_id: number }[] | null)?.[0];
   return created ? jsonResponse({ ok: true, accountId: created.account_id }) : rpcErrorResponse(null);

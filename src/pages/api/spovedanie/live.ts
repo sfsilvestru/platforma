@@ -2,7 +2,7 @@ import type { APIRoute } from 'astro';
 import { jsonResponse } from '../../../lib/http';
 import { revealRows } from '../../../lib/personal-data/cipher';
 
-const PRIEST_KEYS = new Set(['alexandru_gherasim', 'adrian_argintariu', 'cristian_galeriu']);
+const PRIEST_KEY = /^[a-z0-9_]{1,64}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 interface CalendarRow {
@@ -35,7 +35,7 @@ export const GET: APIRoute = async ({ url, locals }) => {
   const expectedUntil = validDate(from) ? new Date(`${from}T12:00:00Z`) : null;
   expectedUntil?.setUTCDate(expectedUntil.getUTCDate() + 6);
   const expectedUntilValue = expectedUntil?.toISOString().slice(0, 10);
-  if (!priest || !PRIEST_KEYS.has(priest) || !validDate(from) || !validDate(until) || until !== expectedUntilValue) {
+  if (!priest || !PRIEST_KEY.test(priest) || !validDate(from) || !validDate(until) || until !== expectedUntilValue) {
     return jsonResponse({ error: 'Calendar invalid.' }, 400);
   }
 
@@ -115,7 +115,7 @@ export const POST: APIRoute = async ({ request, url, locals }) => {
   const body: unknown = await request.json().catch(() => null);
   if (!body || typeof body !== 'object' || Array.isArray(body)) return jsonResponse({ error: 'Cerere invalidă.' }, 400);
   const { priest } = body as { priest?: unknown };
-  if (typeof priest !== 'string' || !PRIEST_KEYS.has(priest)) return jsonResponse({ error: 'Preot invalid.' }, 400);
+  if (typeof priest !== 'string' || !PRIEST_KEY.test(priest)) return jsonResponse({ error: 'Preot invalid.' }, 400);
 
   const { data, error } = await locals.supabase.rpc('heartbeat_confession_presence', { p_priest_key: priest });
   if (error) return jsonResponse({ error: 'Prezența nu a putut fi actualizată.' }, 503);

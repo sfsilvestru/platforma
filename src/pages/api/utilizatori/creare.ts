@@ -13,21 +13,21 @@ export const POST: APIRoute = async ({ request, url, locals }) => {
   const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
   const input = parseNewUser(body ?? {});
   if (!input.ok) return jsonResponse({ error: input.error }, 400);
-  const { displayName, lastName, firstName, email, phone, role, password, familyMemberQuota, socialMemberQuota } = input.value;
+  const { displayName, lastName, firstName, email, phone, role, password, withoutAccess } = input.value;
 
   const { data, error } = await locals.supabase.rpc('create_profile', {
     ...(await sealedIdentityParams(locals.personalData, { displayName, email, phone })),
     ...(await sealedNameParams(locals.personalData, { lastName, firstName })),
     p_role: role,
-    p_family_member_quota: familyMemberQuota,
-    p_social_member_quota: socialMemberQuota,
+    p_without_access: withoutAccess,
   });
   if (error) return rpcErrorResponse(error);
   const created = (data as { profile_id: string; account_id: number }[] | null)?.[0];
   if (!created) return rpcErrorResponse(null);
+  if (withoutAccess) return jsonResponse({ ok: true, accountId: created.account_id, displayName, withoutAccess: true });
 
   try {
-    await locals.auth.ensureAccount(created.profile_id, password, null);
+    await locals.auth.ensureAccount(created.profile_id, password as string, null);
   } catch (accountError) {
     await createSupabaseAdminClient()
       .rpc('discard_unlinked_profile', { p_profile: created.profile_id })

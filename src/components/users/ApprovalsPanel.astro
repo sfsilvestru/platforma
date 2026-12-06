@@ -2,7 +2,7 @@
 import { revealRows } from '../../lib/personal-data/cipher';
 
 interface Approval {
-  item_type: 'grup' | 'cota' | 'membru';
+  item_type: 'grup' | 'membru';
   group_id: string;
   group_kind: 'familie' | 'social';
   group_name: string;
@@ -11,8 +11,6 @@ interface Approval {
   member_id: string | null;
   member_display_name: string | null;
   member_account_id: number | null;
-  quota_approved: number | null;
-  quota_requested: number | null;
   requested_at: string;
 }
 
@@ -27,8 +25,7 @@ const KIND = { familie: 'Familie', social: 'Grup social' } as const;
 const dateFormat = new Intl.DateTimeFormat('ro-RO', { dateStyle: 'medium', timeZone: 'Europe/Bucharest' });
 
 function describe(item: Approval): string {
-  if (item.item_type === 'grup') return `Grup social nou; cere ${item.quota_requested ?? 0} conturi noi.`;
-  if (item.item_type === 'cota') return `Cotă de conturi noi: de la ${item.quota_approved ?? 0} la ${item.quota_requested ?? 0}.`;
+  if (item.item_type === 'grup') return 'Cerere de grup social nou.';
   return `Adăugare: ${item.member_display_name ?? ''} (ID ${item.member_account_id ?? ''}).`;
 }
 ---
@@ -36,8 +33,7 @@ function describe(item: Approval): string {
 <section class="card dev-block" aria-labelledby="titlu-aprobari" data-approvals>
   <h2 id="titlu-aprobari">Aprobări grupuri</h2>
   <p class="muted">
-    Grupurile sociale, cotele de conturi noi (familii și grupuri sociale) și enoriașii adăugați în grupuri sociale se aprobă
-    aici. Cererile proprii nu pot fi aprobate de dumneavoastră.
+    Grupurile sociale și enoriașii adăugați în grupuri sociale se aprobă aici. Cererile proprii nu pot fi aprobate de dumneavoastră.
   </p>
   <p class="alert dev-feedback" role="status" aria-live="polite" hidden data-feedback></p>
   {approvals.length === 0 ? (

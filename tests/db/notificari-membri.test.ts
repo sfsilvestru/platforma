@@ -26,6 +26,7 @@ beforeEach(async () => {
     [group, owner, member],
   );
   await db.query('update public.group_members set is_admin = true where group_id = $1 and profile_id = $2', [group, owner]);
+  await db.query('update public.group_members set delegate_all_admins = true where group_id = $1 and profile_id = $2', [group, member]);
 });
 
 const as = async <T extends Record<string, unknown> = Record<string, unknown>>(actor: string, sql: string, params: unknown[] = []) =>

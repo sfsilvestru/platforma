@@ -2,7 +2,7 @@ import type { APIRoute } from 'astro';
 import { isSameOrigin, isUuid, jsonResponse, rpcErrorResponse } from '../../../lib/http';
 import { parseAccountChoice, sendConfessionNotifications } from '../../../lib/confession/notifications';
 
-const PRIEST_KEYS = new Set(['alexandru_gherasim', 'adrian_argintariu', 'cristian_galeriu']);
+const PRIEST_KEY = /^[a-z0-9_]{1,64}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const LOCAL_DATETIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
 const TIME_RE = /^\d{2}:\d{2}$/;
@@ -87,7 +87,7 @@ export const POST: APIRoute = async ({ request, url, locals }) => {
   const action = value(form, 'actiune');
   const priest = value(form, 'preot');
   const date = value(form, 'de_la');
-  if (!PRIEST_KEYS.has(priest) || !validDate(date)) {
+  if (!PRIEST_KEY.test(priest) || !validDate(date)) {
     return jsonResponse({ error: 'Datele introduse nu sunt valide.' }, 400);
   }
   const view = viewParams(form);
@@ -218,6 +218,13 @@ export const POST: APIRoute = async ({ request, url, locals }) => {
       p_seat_count: seats,
       p_minutes_per_seat: minutesPerSeat,
     });
+  } else if (action === 'sterge-sesiune-istoric' || action === 'sterge-programare-istoric') {
+    const id = value(form, action === 'sterge-sesiune-istoric' ? 'interval' : 'programare');
+    if (!isUuid(id)) return feedbackResponse(request, url, priest, date, 'invalid', 'Înregistrare invalidă.', 400, view);
+    result = action === 'sterge-sesiune-istoric'
+      ? await locals.supabase.rpc('developer_delete_past_confession_slot', { p_slot: id })
+      : await locals.supabase.rpc('developer_delete_past_confession_booking', { p_booking: id });
+    if (!result.error) return success(url, priest, date, 'istoric-sters', undefined, view);
   } else if (action === 'sterge') {
     const slot = value(form, 'interval');
     if (!isUuid(slot)) return feedbackResponse(request, url, priest, date, 'invalid', 'Interval invalid.', 400);

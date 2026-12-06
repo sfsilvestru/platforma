@@ -1,7 +1,7 @@
 import type { APIRoute } from 'astro';
 import { isSameOrigin, jsonResponse } from '../../../lib/http';
 
-const PRIEST_KEYS = new Set(['alexandru_gherasim', 'adrian_argintariu', 'cristian_galeriu']);
+const PRIEST_KEY = /^[a-z0-9_]{1,64}$/;
 
 export const POST: APIRoute = async ({ request, url, locals }) => {
   if (!isSameOrigin(request, url)) return jsonResponse({ error: 'Origine invalidă.' }, 403);
@@ -9,7 +9,7 @@ export const POST: APIRoute = async ({ request, url, locals }) => {
   const form = await request.formData().catch(() => null);
   if (!form) return jsonResponse({ error: 'Formular invalid.' }, 400);
   const priest = form.get('duhovnic');
-  if (typeof priest !== 'string' || !PRIEST_KEYS.has(priest)) {
+  if (typeof priest !== 'string' || !PRIEST_KEY.test(priest)) {
     return jsonResponse({ error: 'Alegerea duhovnicului nu este validă.' }, 400);
   }
 

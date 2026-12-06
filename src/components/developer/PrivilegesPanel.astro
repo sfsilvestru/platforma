@@ -2,6 +2,7 @@
 import { APP_FUNCTIONS, GRANTABLE_KINDS, isAdminImplicit, type AppFunction } from '../../lib/permissions/catalog';
 import { profileTitle, ROLE_LABELS, type Profile } from '../../lib/permissions/profile';
 import { revealRows } from '../../lib/personal-data/cipher';
+import { Plus, Save, Trash } from '@lucide/astro';
 
 const { supabase, readOnly, personalData } = Astro.locals;
 
@@ -32,7 +33,9 @@ if (loadError) console.error('Panou developer: încărcare eșuată', { code: lo
 
 const profiles = (await revealRows(personalData, profilesResult?.data ?? [], 'display_name', 'display_name', { sort: true }))
   .map((p) => ({ ...p, display_name: p.display_name ?? '(înrolare în așteptare)' }));
-const links = await revealRows(personalData, (linksResult?.data ?? []) as PriestLink[], 'profile_display_name', 'display_name');
+const links = await revealRows(personalData,
+  await revealRows(personalData, (linksResult?.data ?? []) as PriestLink[], 'profile_display_name', 'display_name'),
+  'priest_name', 'display_name', { sort: true });
 const priestProfiles = profiles.filter((p) => p.role === 'preot' && p.is_active);
 const grants = new Set((grantsResult?.data ?? []).map((g) => `${g.user_id}:${g.function_key}`));
 const grantable = APP_FUNCTIONS.filter((f) => GRANTABLE_KINDS.includes(f.kind));
@@ -157,26 +160,34 @@ function implicitReason(p: Profile, f: AppFunction): string | null {
     profil de preot activ (numele vizuale sunt criptate și nu mai pot fi comparate automat).
   </p>
   <p class="alert alert-error dev-feedback" role="alert" hidden data-links-error></p>
+  <form class="calendar-create" data-calendar-create>
+    <label class="field"><span>Numele calendarului nou</span><input class="input" name="name" minlength="2" maxlength="80" required disabled={readOnly} /></label>
+    <button class="btn btn-primary" type="submit" disabled={readOnly}><Plus size={18} aria-hidden="true" /> Adaugă calendar</button>
+  </form>
   <div class="dev-table-wrap">
     <table class="dev-table">
       <thead>
         <tr>
           <th scope="col">Calendar</th>
           <th scope="col">Profil titular</th>
+          <th scope="col">Acțiuni</th>
         </tr>
       </thead>
       <tbody>
         {
           links.length === 0 && (
             <tr>
-              <td colspan="2" class="muted">{readOnly ? 'Indisponibil în modul doar citire.' : 'Nu există calendare.'}</td>
+              <td colspan="3" class="muted">{readOnly ? 'Indisponibil în modul doar citire.' : 'Nu există calendare.'}</td>
             </tr>
           )
         }
         {
           links.map((link) => (
-            <tr>
-              <th scope="row">{link.priest_name}</th>
+            <tr data-calendar-row={link.priest_key}>
+              <th scope="row">
+                <label class="sr-only" for={`nume-calendar-${link.priest_key}`}>Numele calendarului {link.priest_name}</label>
+                <input class="input" id={`nume-calendar-${link.priest_key}`} value={link.priest_name} data-calendar-name minlength="2" maxlength="80" required disabled={readOnly} />
+              </th>
               <td>
                 <label class="sr-only" for={`calendar-${link.priest_key}`}>Profil titular pentru {link.priest_name}</label>
                 <select class="input compact" id={`calendar-${link.priest_key}`} data-priest-link={link.priest_key} disabled={readOnly}>
@@ -187,6 +198,12 @@ function implicitReason(p: Profile, f: AppFunction): string | null {
                     </option>
                   ))}
                 </select>
+              </td>
+              <td>
+                <div class="calendar-actions">
+                  <button class="btn" type="button" data-calendar-rename title="Salvează numele" aria-label={`Salvează numele calendarului ${link.priest_name}`} disabled={readOnly}><Save size={18} aria-hidden="true" /></button>
+                  <button class="btn" type="button" data-calendar-delete title="Șterge calendarul" aria-label={`Șterge calendarul ${link.priest_name}`} disabled={readOnly}><Trash size={18} aria-hidden="true" /></button>
+                </div>
               </td>
             </tr>
           ))
@@ -217,6 +234,9 @@ function implicitReason(p: Profile, f: AppFunction): string | null {
     padding: 0.3rem 0.5rem;
     width: auto;
   }
+  .calendar-create { display: flex; flex-wrap: wrap; align-items: end; gap: 0.5rem; }
+  .calendar-create .field { flex: 1 1 15rem; }
+  .calendar-actions { display: flex; gap: 0.4rem; }
 </style>
 
 <script>
@@ -266,6 +286,41 @@ function implicitReason(p: Profile, f: AppFunction): string | null {
   }
 
   const linksError = document.querySelector<HTMLElement>('[data-links-error]');
+  async function saveCalendar(button: HTMLButtonElement, body: unknown) {
+    button.disabled = true;
+    if (linksError) linksError.hidden = true;
+    const result = await postJson('/api/developer/calendar-preot', body);
+    if (result.ok) {
+      window.location.reload();
+      return;
+    }
+    if (linksError) {
+      linksError.textContent = result.error;
+      linksError.hidden = false;
+    }
+    button.disabled = false;
+  }
+
+  const createForm = document.querySelector<HTMLFormElement>('[data-calendar-create]');
+  createForm?.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const input = createForm.querySelector<HTMLInputElement>('[name="name"]');
+    const button = createForm.querySelector<HTMLButtonElement>('button');
+    if (input && button && input.reportValidity()) void saveCalendar(button, { action: 'create', name: input.value });
+  });
+  for (const row of document.querySelectorAll<HTMLTableRowElement>('[data-calendar-row]')) {
+    const input = row.querySelector<HTMLInputElement>('[data-calendar-name]');
+    const rename = row.querySelector<HTMLButtonElement>('[data-calendar-rename]');
+    const remove = row.querySelector<HTMLButtonElement>('[data-calendar-delete]');
+    rename?.addEventListener('click', () => {
+      if (input?.reportValidity()) void saveCalendar(rename, { action: 'rename', priestKey: row.dataset.calendarRow, name: input.value });
+    });
+    remove?.addEventListener('click', () => {
+      if (window.confirm('Ștergeți definitiv acest calendar? Toate sesiunile, programările, prezențele, delegările și solicitările asociate vor fi șterse, iar enoriașii asignați vor trebui să își aleagă din nou duhovnicul. Conturile nu sunt șterse.')) {
+        void saveCalendar(remove, { action: 'delete', priestKey: row.dataset.calendarRow });
+      }
+    });
+  }
   for (const select of document.querySelectorAll<HTMLSelectElement>('[data-priest-link]')) {
     select.addEventListener('change', async () => {
       select.disabled = true;

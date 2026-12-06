@@ -14,6 +14,7 @@ const ERRORS: Record<string, string> = {
   telefon: 'Numărul de telefon nu este valid.',
   parola: `Parola trebuie să aibă cel puțin ${MIN_PASSWORD_LENGTH} caractere, litere mici și mari, o cifră și un simbol.`,
   confirmare: 'Parolele introduse nu coincid.',
+  gol: 'Formularul este necompletat. Completați câmpurile obligatorii marcate cu *.',
   duplicat: 'Numele vizual sau telefonul este deja folosit de alt cont. Alegeți altul.',
   serviciu:
     'Platforma este momentan indisponibilă. Încercați mai târziu sau contactați Parohia Sf. Silvestru pentru a cere detalii și pentru a anunța disfuncționalitatea.',
@@ -100,9 +101,10 @@ const error = ERRORS[errorCode];
                 {error}
               </p>
             )}
-            <form method="post" action="/api/invitatie/accepta" class="invite-form" data-invite-form>
+            <form method="post" action="/api/invitatie/accepta" class="invite-form" data-invite-form novalidate>
               <input type="hidden" name="token" value={token} />
               <p class="required-legend"><span aria-hidden="true">*</span> Câmp obligatoriu</p>
+              <p class="alert alert-error" role="alert" data-form-error hidden></p>
               <div class="field">
                 <label for="nume">Nume vizual utilizator (Username) <span class="required-mark" aria-hidden="true">*</span></label>
                 <input class="input" id="nume" name="nume" required minlength="2" maxlength="80" autocomplete="nickname" aria-describedby="nume-hint" value={invitation.display_name ?? undefined} />
@@ -163,7 +165,7 @@ const error = ERRORS[errorCode];
               <p class="hint">
                 Datele introduse sunt prelucrate conform <a href={`/confidentialitate?retur=${encodeURIComponent(`/invitatie?token=${token}`)}`} data-privacy-link>notei de informare privind datele personale</a>.
               </p>
-              <button type="submit" class="btn btn-primary" disabled data-create-account>Creează contul</button>
+              <button type="submit" class="btn btn-primary" data-create-account>Creează contul</button>
             </form>
           </>
         )
@@ -260,6 +262,7 @@ const error = ERRORS[errorCode];
 
   const form = document.querySelector<HTMLFormElement>('[data-invite-form]');
   const button = form?.querySelector<HTMLButtonElement>('[data-create-account]');
+  const errorSummary = form?.querySelector<HTMLElement>('[data-form-error]');
   const field = (name: string) => form?.elements.namedItem(name) as HTMLInputElement | null;
   const displayName = field('nume');
   const lastName = field('nume_familie');
@@ -269,7 +272,7 @@ const error = ERRORS[errorCode];
   const confirmation = field('confirmare');
 
   function updateForm() {
-    if (!form || !button || !displayName || !lastName || !firstName || !phone || !password || !confirmation) return;
+    if (!form || !displayName || !lastName || !firstName || !phone || !password || !confirmation) return;
     const display = parseDisplayName(displayName.value);
     const family = parseRequiredPersonName(lastName.value, 'Numele de familie');
     const first = parseRequiredPersonName(firstName.value, 'Prenumele');
@@ -296,10 +299,35 @@ const error = ERRORS[errorCode];
       if (status) status.textContent = met ? 'Îndeplinit' : 'Neîndeplinit';
     }
 
-    button.disabled = !Array.from(form.querySelectorAll<HTMLInputElement>('input')).every((input) => input.validity.valid);
   }
 
-  form?.addEventListener('input', updateForm);
+  function invalidFields() {
+    if (!form) return [];
+    return Array.from(form.querySelectorAll<HTMLInputElement>('input')).filter((input) => !input.validity.valid);
+  }
+
+  function showValidationErrors(invalid: HTMLInputElement[]) {
+    if (!errorSummary || !form) return;
+    const required = Array.from(form.querySelectorAll<HTMLInputElement>('input[required]'));
+    const emptyRequired = required.filter((input) => input.value.length === 0);
+    const fieldErrors = invalid.map((input) => {
+      const label = input.id ? form.querySelector<HTMLLabelElement>(`label[for="${input.id}"]`) : null;
+      return `${label?.textContent?.replace('*', '').trim() ?? input.name}: ${input.validationMessage}`;
+    });
+    errorSummary.textContent = emptyRequired.length === required.length
+      ? `Formularul este gol. Completați câmpurile obligatorii: ${emptyRequired.map((input) => form.querySelector<HTMLLabelElement>(`label[for="${input.id}"]`)?.textContent?.replace('*', '').trim() ?? input.name).join(', ')}.`
+      : `Verificați următoarele câmpuri: ${fieldErrors.join(' ')}`;
+    errorSummary.hidden = false;
+  }
+
+  form?.addEventListener('input', () => {
+    updateForm();
+    if (errorSummary && !errorSummary.hidden) {
+      const invalid = invalidFields();
+      if (invalid.length) showValidationErrors(invalid);
+      else errorSummary.hidden = true;
+    }
+  });
   form?.addEventListener('change', updateForm);
   updateForm();
 
@@ -316,7 +344,16 @@ const error = ERRORS[errorCode];
     });
   }
 
-  form?.addEventListener('submit', () => {
+  form?.addEventListener('submit', (event) => {
+    updateForm();
+    const invalid = invalidFields();
+    if (invalid.length) {
+      event.preventDefault();
+      showValidationErrors(invalid);
+      invalid[0].focus();
+      return;
+    }
+
     if (button) {
       button.disabled = true;
       button.textContent = 'Se creează contul…';

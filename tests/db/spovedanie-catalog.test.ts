@@ -44,6 +44,76 @@ async function book(slot: string, profile: string, seat = 1) {
 }
 
 describe('istoric și corecturi', () => {
+  it('doar developerul administrează calendarele și folosește nume criptate', async () => {
+    await expect(as(priest, 'select public.developer_create_confession_calendar($1)', [seal('Calendar fictiv')])).rejects.toThrow(/Neautorizat/);
+    await expect(as(developer, 'select public.developer_create_confession_calendar($1)', ['text necriptat'])).rejects.toThrow(/invalid/);
+    const [{ key }] = await as<{ key: string }>(developer, 'select public.developer_create_confession_calendar($1) as key', [seal('Calendar fictiv')]);
+    expect(key).toMatch(/^calendar_[a-f0-9]{32}$/);
+    await as(developer, 'select public.developer_rename_confession_calendar($1, $2)', [key, seal('Alt nume fictiv')]);
+    expect(await as(parishioner, 'select display_name from public.confession_priest_options() where priest_key = $1', [key]))
+      .toEqual([{ display_name: seal('Alt nume fictiv') }]);
+    await expect(as(priest, 'select public.developer_delete_confession_calendar($1)', [key])).rejects.toThrow(/Neautorizat/);
+    await as(developer, 'select public.developer_delete_confession_calendar($1)', [key]);
+    expect(await as(parishioner, 'select priest_key from public.confession_priest_options() where priest_key = $1', [key])).toHaveLength(0);
+  });
+
+  it('un calendar nou poate fi asociat, editat și folosit pentru programări', async () => {
+    const newPriest = await createUser(db, 'Preot Fictiv Nou');
+    await db.query("update public.profiles set role = 'preot' where id = $1", [newPriest]);
+    const [{ key }] = await as<{ key: string }>(developer, 'select public.developer_create_confession_calendar($1) as key', [seal('Calendar Fictiv')]);
+    await as(developer, 'select public.set_confession_priest_profile($1, $2)', [key, newPriest]);
+    await as(newPriest, 'select public.start_confession_edit($1)', [key]);
+    const [{ id }] = await as<{ id: string }>(newPriest,
+      "select public.create_confession_slot($1, (now() at time zone 'Europe/Bucharest') + interval '5 days', (now() at time zone 'Europe/Bucharest') + interval '5 days 30 minutes', 2) as id", [key]);
+    await as(newPriest, 'select public.confirm_confession_edit($1)', [key]);
+    await as(parishioner, 'select public.set_confession_priest($1)', [key]);
+    await as(parishioner, 'select public.book_confession_seat($1, 1)', [id]);
+    expect(await as(newPriest, 'select occupied from public.confession_calendar($1, (now() at time zone $2)::date, ((now() at time zone $2)::date + 7)) where item_id = $3 and seat_number = 1', [key, 'Europe/Bucharest', id]))
+      .toEqual([{ occupied: true }]);
+  });
+
+  it('doar developerul șterge sesiuni și rezervări încheiate, fără a șterge conturile', async () => {
+    const past = await slotAt(-3);
+    const booking = await book(past, parishioner);
+    const future = await slotAt(3);
+    const futureBooking = await book(future, replacement);
+    await expect(as(priest, 'select public.developer_delete_past_confession_slot($1)', [past])).rejects.toThrow(/Neautorizat/);
+    await expect(as(priest, 'select public.developer_delete_past_confession_booking($1)', [booking])).rejects.toThrow(/Neautorizat/);
+    await expect(as(developer, 'select public.developer_delete_past_confession_slot($1)', [future])).rejects.toThrow(/inexistentă/);
+    await expect(as(developer, 'select public.developer_delete_past_confession_booking($1)', [futureBooking])).rejects.toThrow(/inexistentă/);
+    await as(developer, 'select public.developer_delete_past_confession_booking($1)', [booking]);
+    expect((await db.query('select 1 from public.confession_bookings where id = $1', [booking])).rows).toHaveLength(0);
+    await book(past, parishioner);
+    await as(priest, "select public.mark_confession_attendance($1, 1, 'prezent')", [past]);
+    await as(developer, 'select public.developer_delete_past_confession_slot($1)', [past]);
+    expect((await db.query('select 1 from public.confession_slots where id = $1', [past])).rows).toHaveLength(0);
+    expect((await db.query('select 1 from public.profiles where id = $1', [parishioner])).rows).toHaveLength(1);
+  });
+
+  it('permite ștergerea unei rezervări încheiate și într-o sesiune încă în desfășurare', async () => {
+    const [{ id }] = (await db.query<{ id: string }>(
+      `insert into public.confession_slots (priest_key, starts_at, ends_at, seat_count, minutes_per_seat)
+       values ('alexandru_gherasim', (now() at time zone 'Europe/Bucharest') - interval '20 minutes',
+         (now() at time zone 'Europe/Bucharest') + interval '10 minutes', 2, 15) returning id`,
+    )).rows;
+    const booking = await book(id, parishioner);
+    await expect(as(developer, 'select public.developer_delete_past_confession_slot($1)', [id])).rejects.toThrow(/inexistentă/);
+    await as(developer, 'select public.developer_delete_past_confession_booking($1)', [booking]);
+    expect((await db.query('select 1 from public.confession_bookings where id = $1', [booking])).rows).toHaveLength(0);
+  });
+
+  it('ștergerea calendarului elimină programările și asignarea, dar nu conturile', async () => {
+    const slot = await slotAt(-3);
+    await book(slot, parishioner);
+    await as(priest, "select public.mark_confession_attendance($1, 1, 'prezent')", [slot]);
+    await db.query("update public.profiles set confession_priest_key = 'alexandru_gherasim' where id = $1", [parishioner]);
+    await as(developer, 'select public.developer_delete_confession_calendar($1)', ['alexandru_gherasim']);
+    expect((await db.query('select 1 from public.confession_slots where id = $1', [slot])).rows).toHaveLength(0);
+    expect((await db.query('select 1 from public.confession_bookings where profile_id = $1', [parishioner])).rows).toHaveLength(0);
+    expect((await db.query('select confession_priest_key from public.profiles where id = $1', [parishioner])).rows)
+      .toEqual([{ confession_priest_key: null }]);
+  });
+
   it('programatorul arată și locurile trecute, marcate ca trecute, cu prezența pentru cine vede numele', async () => {
     const past = await slotAt(-3);
     await book(past, parishioner);

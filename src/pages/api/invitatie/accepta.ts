@@ -18,6 +18,12 @@ export const POST: APIRoute = async ({ request, locals, redirect }) => {
   if (!isInvitationToken(token)) return redirect('/invitatie?eroare=expirata', 303);
   const back = (code: string) => redirect(`/invitatie?token=${encodeURIComponent(token)}&eroare=${code}`, 303);
 
+  const requiredFields = ['nume', 'nume_familie', 'prenume', 'parola', 'confirmare'];
+  if (requiredFields.every((name) => {
+    const value = form?.get(name);
+    return typeof value !== 'string' || value.trim() === '';
+  })) return back('gol');
+
   const name = parseDisplayName(form?.get('nume'));
   if (!name.ok) return back('nume');
   const lastName = parseRequiredPersonName(form?.get('nume_familie'), 'Numele de familie');

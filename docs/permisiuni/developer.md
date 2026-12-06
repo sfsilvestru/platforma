@@ -10,6 +10,7 @@ Implicit **toate** funcțiile din [functii.md](functii.md) (de bază, moderare, 
 | --- | --- | --- |
 | `dezvoltator.panou` | Acces la consola /admin/developer | activ |
 | `dezvoltator.privilegii` | Matrice utilizatori × funcții, rol de bază și titlu de administrator | activ |
+| `dezvoltator.spovedanie` | Administrare calendare și istoric spovedanie | activ |
 | `dezvoltator.functii` | Activare și dezactivare globală a funcțiilor | activ |
 | `dezvoltator.componente` | Afișarea sau ascunderea globală a componentelor vizuale | activ |
 | `dezvoltator.corespondenta` | Configurare corespondență: domeniu, căsuțe, membri, redirecționări, șabloane | activ |
@@ -22,15 +23,18 @@ Funcții folosite din consolă (implicite pentru developer):
 | `utilizatori.creare_manuala` | Creare manuală de conturi, cu orice rol de bază; lista, suspendarea și ștergerea oricărui cont non-developer | activ |
 | `utilizatori.invitare` | Invitare utilizatori prin e-mail, cu orice rol de bază | activ |
 | `utilizatori.stergere` | Ștergerea oricărui cont (în afară de developeri), chiar fără cerere | activ |
-| `grupuri.aprobare` | Aprobare grupuri sociale, cote de membri și adăugări | activ |
+| `grupuri.aprobare` | Aprobare grupuri sociale și membri | activ |
 | `familie.acordare` | Acordarea dreptului de administrare a familiei | activ |
+| `grupuri.gestionare` | Administrare globală familie și grupuri sociale (doar explicit) | activ |
 
 ## Consola developer
 
+Pagina `/grupuri/gestionare` este disponibilă preoților și enoriașilor cărora developerul le acordă explicit `grupuri.gestionare` din matricea de privilegii. Funcția nu este implicită pentru administratori.
+
 Instrumentele sunt grupate pe taburi (`/admin/developer?tab=…`):
 
-- **Creare și administrare utilizatori** (`creare`, primul tab și cel implicit): formular comun (nume vizual, nume de familie, prenume, telefon, e-mail, rol de bază, cote inițiale de membri de familie/social și parolă inițială) – o cotă de familie pozitivă acordă automat `familie.administrare`; cu e-mail se rezervă ID-ul și se pregătește invitația (parola se dezactivează, cu excepție explicită pentru un cont activ cu parolă), fără e-mail sunt obligatorii numele vizual și parola; lista tuturor utilizatorilor (fără developeri) cu ID, nume, nume vizual, e-mail, starea invitației și butoanele „Trimite invitația”, „Suspendă” și „Șterge”; jurnalul operațiilor (cine a creat, invitat, suspendat sau șters pe cine);
-- **Utilizatori și privilegii** (`privilegii`): matricea utilizatori × funcții, rolul de bază, titlul de administrator și asocierea calendarelor de spovedanie cu profilurile preoților;
+- **Creare și administrare utilizatori** (`creare`, primul tab și cel implicit): formular comun (nume vizual, nume de familie, prenume, telefon, e-mail, rol de bază, parolă inițială și bifa pentru profil fără acces propriu) – cu e-mail se rezervă ID-ul și se pregătește invitația (parola se dezactivează, cu excepție explicită pentru un cont activ cu parolă), fără e-mail sunt obligatorii numele vizual și parola dacă nu este bifat „Fără acces propriu”; lista tuturor utilizatorilor (fără developeri) cu ID, nume, nume vizual, e-mail, starea invitației și butoanele „Trimite invitația”, „Suspendă” și „Șterge”; jurnalul operațiilor (cine a creat, invitat, suspendat sau șters pe cine);
+- **Utilizatori și privilegii** (`privilegii`): matricea utilizatori × funcții, rolul de bază, titlul de administrator și crearea, redenumirea, ștergerea și asocierea calendarelor de spovedanie cu profilurile preoților; ștergerea unui calendar elimină datele asociate și dezleagă enoriașii asignați, fără a șterge conturile;
 - **Funcții platformă** (`functii`): afișarea/ascunderea componentelor vizuale (capitolele din antet, nota de informare privind datele personale pe pagina de autentificare și în profil) și activarea/dezactivarea globală a funcțiilor;
 - **Integrări** (`integrari`): configurările OAuth, Cloudinary și R2 (foto);
 - **Corespondență** (`corespondenta`): domeniul și recepția, furnizorul de trimitere (Brevo, Cloudflare; test de conexiune și e-mail de test), adaptorul DNS / Email Routing, stocarea .eml, modul de redirecționare, căsuțele, redirecționările și șabloanele;

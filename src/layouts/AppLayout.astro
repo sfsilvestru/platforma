@@ -39,6 +39,7 @@ const sectionIcons = {
   '/abonamente': ReceiptText,
   '/corespondenta': Mail,
   '/grupuri': UsersRound,
+  '/grupuri/gestionare': UsersRound,
   '/utilizatori': UserCog,
 } as const;
 const grantedCount = [...functions].filter((key) => {
@@ -73,7 +74,9 @@ const grantedCount = [...functions].filter((key) => {
               <li>
                 <a href={section.href} aria-current={current === section.href ? 'page' : undefined}>
                   <Icon size={18} stroke-width={1.9} aria-hidden="true" />
-                  <span>{section.label}</span>
+                  <span>{section.href === '/grupuri'
+                    ? (profile?.role === 'preot' || functions.has('familie.administrare') ? 'Familie și grupuri sociale' : 'Familie și grup social')
+                    : section.label}</span>
                 </a>
               </li>
             );

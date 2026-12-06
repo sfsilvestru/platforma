@@ -27,13 +27,12 @@ const createProfile = (
   email: string | null = null,
   phone: string | null = null,
   [lastName, firstName]: [string | null, string | null] = [null, null],
-  familyQuota = 0,
-  socialQuota = 0,
+  withoutAccess = false,
 ) =>
   asUser(db, actor, async (tx) =>
     (await tx.query<{ profile_id: string; account_id: string }>(
-      'select * from public.create_profile($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)',
-      [...sealed(name), sealOptional(lastName), sealOptional(firstName), ...sealed(email), ...sealed(phone), role, familyQuota, socialQuota],
+      'select * from public.create_profile($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)',
+      [...sealed(name), sealOptional(lastName), sealOptional(firstName), ...sealed(email), ...sealed(phone), role, withoutAccess],
     )).rows[0],
   );
 
@@ -42,14 +41,14 @@ const enroll = (
   email: string,
   name: string | null = null,
   role = 'enorias',
-  extra: { lastName?: string; firstName?: string; phone?: string; familyMemberQuota?: number; socialMemberQuota?: number } = {},
+  extra: { lastName?: string; firstName?: string; phone?: string } = {},
 ) =>
   asUser(db, actor, async (tx) =>
     (await tx.query<{ profile_id: string; account_id: string }>(
-      'select * from public.create_enrollment($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)',
+      'select * from public.create_enrollment($1, $2, $3, $4, $5, $6, $7, $8, $9)',
       [
         seal(email), lookup(email), ...sealed(name), sealOptional(extra.lastName ?? null), sealOptional(extra.firstName ?? null),
-        ...sealed(extra.phone ?? null), role, extra.familyMemberQuota ?? 0, extra.socialMemberQuota ?? 0,
+        ...sealed(extra.phone ?? null), role,
       ],
     )).rows[0],
   );
@@ -116,29 +115,26 @@ describe('creare manuală', () => {
     expect(Number(created.account_id)).toBeGreaterThan(100000);
   });
 
-  it('salvează cotele alocate și acordă administrarea familiei doar pentru o cotă pozitivă', async () => {
-    const created = await createProfile(developer, 'Administrator Familie', 'enorias', null, null, [null, null], 2, 3);
-    const row = (await db.query<{ family_member_quota: number; social_member_quota: number }>(
-      'select family_member_quota, social_member_quota from public.profiles where id = $1', [created.profile_id],
+  it('creează profil fără acces fără cont tehnic', async () => {
+    const created = await createProfile(developer, 'Utilizator Orfan', 'enorias', null, null, [null, null], true);
+    const row = (await db.query<{ auth_user_id: string | null; is_active: boolean }>(
+      'select auth_user_id, is_active from public.profiles where id = $1', [created.profile_id],
     )).rows[0];
-    expect(row).toEqual({ family_member_quota: 2, social_member_quota: 3 });
-    expect((await db.query('select 1 from public.user_functions where user_id = $1 and function_key = $2', [created.profile_id, 'familie.administrare'])).rows)
-      .toHaveLength(1);
-    await expect(createProfile(developer, 'Cote Preot', 'preot', null, null, [null, null], 1, 0)).rejects.toThrow(/Cotă/);
+    expect(row).toEqual({ auth_user_id: null, is_active: true });
   });
 
   it('refuză datele personale necriptate sau fără index', async () => {
     await expect(asUser(db, developer, (tx) =>
-      tx.query(`select * from public.create_profile('Ion Clar', $1, null, null, null, null, null, null, 'enorias', 0, 0)`, [lookup('Ion Clar')]),
+      tx.query(`select * from public.create_profile('Ion Clar', $1, null, null, null, null, null, null, 'enorias', false)`, [lookup('Ion Clar')]),
     )).rejects.toThrow(/necriptate/);
     await expect(asUser(db, developer, (tx) =>
-      tx.query(`select * from public.create_profile($1, null, null, null, null, null, null, null, 'enorias', 0, 0)`, [seal('Ion')]),
+      tx.query(`select * from public.create_profile($1, null, null, null, null, null, null, null, 'enorias', false)`, [seal('Ion')]),
     )).rejects.toThrow(/necriptate/);
     await expect(asUser(db, developer, (tx) =>
-      tx.query(`select * from public.create_profile($1, $2, null, null, $3, null, null, null, 'enorias', 0, 0)`, [seal('Ion'), lookup('Ion'), seal('ion@example.test')]),
+      tx.query(`select * from public.create_profile($1, $2, null, null, $3, null, null, null, 'enorias', false)`, [seal('Ion'), lookup('Ion'), seal('ion@example.test')]),
     )).rejects.toThrow(/necriptate/);
     await expect(asUser(db, developer, (tx) =>
-      tx.query(`select * from public.create_profile($1, $2, 'Popescu', null, null, null, null, null, 'enorias', 0, 0)`, [seal('Ion'), lookup('Ion')]),
+      tx.query(`select * from public.create_profile($1, $2, 'Popescu', null, null, null, null, null, 'enorias', false)`, [seal('Ion'), lookup('Ion')]),
     )).rejects.toThrow(/necriptate/);
   });
 
@@ -154,7 +150,7 @@ describe('creare manuală', () => {
 
   it('fără funcție nu se pot crea profiluri', async () => {
     await expect(createProfile(enorias, 'Cineva Nou')).rejects.toThrow(/Neautorizat/);
-    await expect(asUser(db, null, (tx) => tx.query(`select * from public.create_profile('X', 'y', null, null, null, null, null, null, 'enorias', 0, 0)`))).rejects.toThrow();
+    await expect(asUser(db, null, (tx) => tx.query(`select * from public.create_profile('X', 'y', null, null, null, null, null, null, 'enorias', false)`))).rejects.toThrow();
   });
 
   it('respinge duplicate de nume, e-mail sau telefon (după indexul HMAC)', async () => {
@@ -175,18 +171,6 @@ describe('creare manuală', () => {
 });
 
 describe('înrolare', () => {
-  it('stochează cotele înrolate și acordă administrarea familiei la activare', async () => {
-    const enrollment = await enroll(developer, 'cote@example.test', 'Utilizator Cotă', 'enorias', {
-      familyMemberQuota: 1,
-      socialMemberQuota: 2,
-    });
-    expect((await db.query<{ family_member_quota: number; social_member_quota: number }>(
-      'select family_member_quota, social_member_quota from public.profiles where id = $1', [enrollment.profile_id],
-    )).rows[0]).toEqual({ family_member_quota: 1, social_member_quota: 2 });
-    expect((await db.query('select 1 from public.user_functions where user_id = $1 and function_key = $2', [enrollment.profile_id, 'familie.administrare'])).rows)
-      .toHaveLength(1);
-  });
-
   it('adăugarea rezervă ID-ul într-un profil inactiv; numele este opțional', async () => {
     const { profile_id, account_id } = await enroll(developer, 'rezervat@example.test');
     expect(Number(account_id)).toBeGreaterThan(100000);
@@ -224,7 +208,7 @@ describe('înrolare', () => {
   it('respinge e-mailuri existente, e-mail lipsă și actori fără drept; doar developerul înrolează preoți', async () => {
     await db.query('update public.profiles set email = $2, email_lookup = $3 where id = $1', [enorias, seal('existent@example.test'), lookup('existent@example.test')]);
     await expect(enroll(developer, 'existent@example.test')).rejects.toThrow();
-    await expect(asUser(db, developer, (tx) => tx.query(`select * from public.create_enrollment(null, null, null, null, null, null, null, null, 'enorias', 0, 0)`))).rejects.toThrow(/necriptate/);
+    await expect(asUser(db, developer, (tx) => tx.query(`select * from public.create_enrollment(null, null, null, null, null, null, null, null, 'enorias')`))).rejects.toThrow(/necriptate/);
     await expect(enroll(moderator, 'oricine@example.test')).rejects.toThrow(/Neautorizat/);
     await db.query(`insert into public.user_functions (user_id, function_key) values ($1, 'utilizatori.invitare')`, [enorias]);
     await expect(enroll(enorias, 'preot@example.test', null, 'preot')).rejects.toThrow(/Neautorizat/);
