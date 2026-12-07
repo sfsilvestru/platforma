@@ -3,6 +3,12 @@
   padding: 1.25rem;
 }
 
+@media (max-width: 520px) {
+  .dev-block {
+    padding: 1rem 0.85rem;
+  }
+}
+
 .dev-block h2 {
   margin: 0 0 1rem;
   font-size: 1.2rem;

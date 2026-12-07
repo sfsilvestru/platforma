@@ -2,7 +2,7 @@
 import AppLayout from '../../layouts/AppLayout.astro';
 import SectionHeading from '../../components/SectionHeading.astro';
 import ManagedGroupCard from '../../components/groups/ManagedGroupCard.astro';
-import { FolderInput } from '@lucide/astro';
+import { FolderInput, GripVertical, Plus, UserMinus } from '@lucide/astro';
 import { revealRows } from '../../lib/personal-data/cipher';
 
 const { supabase, personalData, readOnly } = Astro.locals;
@@ -133,7 +133,7 @@ const fullNameLabel = (person: { first_name: string | null; last_name: string | 
 ---
 
 <AppLayout title="Familii și grupuri sociale">
-  <div class="manage-page" data-group-management>
+  <div class="manage-page" data-group-management data-readonly={readOnly ? '1' : '0'}>
     <header class="page-heading">
       <SectionHeading title="Familii și grupuri sociale" icon="users" />
       <p class="muted">Administrare centralizată a familiilor, grupurilor și apartenențelor.</p>
@@ -215,21 +215,27 @@ const fullNameLabel = (person: { first_name: string | null; last_name: string | 
         <div class="group-list">
           {families.map((group) => <ManagedGroupCard group={{ ...group, members: group.members.map((member) => ({ ...member, full_label: fullNameLabel(member) })) }} />)}
         </div>
-        <p class="drop-hint">Trage un enoriaș aici pentru a crea o familie nouă.</p>
+        <div class="drop-zone" data-drop-new="familie">
+          <span class="zone-idle">Trage un enoriaș aici pentru o familie nouă</span>
+          <span class="zone-active"><Plus size={16} aria-hidden="true" />Familie nouă</span>
+        </div>
       </section>
 
-      <section class="column users-column" data-users-column aria-labelledby="users-title">
+      <section class="column users-column" data-users-column data-drop-remove aria-labelledby="users-title">
         <div class="column-heading"><div><h2 id="users-title">Enoriași</h2><span class="muted">{users.length}</span></div></div>
         <label class="filter-field"><span class="sr-only">Caută enoriaș</span><input class="input" type="search" placeholder="Caută enoriaș" data-filter="user" /></label>
-        <div class="user-list" data-drop-users>
+        <div class="user-list">
           {users.map((user) => (
             <div
               class:list={['user-entry', `user-${userColor(user)}`]}
-              draggable="true"
+              data-drag-source
               data-user-entry
               data-profile={user.profile_id}
               data-search-value={`${user.display_name} ${user.first_name ?? ''} ${user.last_name ?? ''} ${user.email ?? ''} ${user.account_id}`.toLocaleLowerCase('ro-RO')}
             >
+              <span class="drag-handle" data-drag-handle title="Trage într-o familie sau un grup" aria-hidden="true">
+                <GripVertical size={16} />
+              </span>
               <button
                 type="button"
                 class="user-chip"
@@ -259,7 +265,10 @@ const fullNameLabel = (person: { first_name: string | null; last_name: string | 
             </div>
           ))}
         </div>
-        <p class="drop-hint">Trage aici un membru pentru a-l scoate din grup.</p>
+        <div class="drop-zone remove-zone">
+          <span class="zone-idle">Trage aici un membru pentru a-l scoate din grup</span>
+          <span class="zone-active"><UserMinus size={16} aria-hidden="true" />Scoate din grup</span>
+        </div>
       </section>
 
       <section class="column groups-column" data-kind="social" aria-labelledby="social-title">
@@ -271,7 +280,10 @@ const fullNameLabel = (person: { first_name: string | null; last_name: string | 
         <div class="group-list">
           {socialGroups.map((group) => <ManagedGroupCard group={{ ...group, members: group.members.map((member) => ({ ...member, full_label: fullNameLabel(member) })) }} />)}
         </div>
-        <p class="drop-hint">Trage un enoriaș aici pentru a crea un grup social.</p>
+        <div class="drop-zone" data-drop-new="social">
+          <span class="zone-idle">Trage un enoriaș aici pentru un grup social nou</span>
+          <span class="zone-active"><Plus size={16} aria-hidden="true" />Grup social nou</span>
+        </div>
       </section>
     </div>
 
@@ -347,7 +359,6 @@ const fullNameLabel = (person: { first_name: string | null; last_name: string | 
   const users = [...(page?.querySelectorAll<HTMLButtonElement>('[data-user-card]') ?? [])];
   const createDialog = page?.querySelector<HTMLDialogElement>('[data-create-dialog]');
   const moveDialog = page?.querySelector<HTMLDialogElement>('[data-move-dialog]');
-  let dragging: { profileId: string; groupId?: string; kind?: string; familyGroup?: string; socialGroup?: string } | null = null;
   let moveTarget: { groupId: string; profileId: string } | null = null;
 
   function message(text: string, error = false) {
@@ -433,6 +444,9 @@ const fullNameLabel = (person: { first_name: string | null; last_name: string | 
       });
     });
   }
+  function removeMember(groupId: string, profileId: string) {
+    void send('membru', { groupId, profileId, inGroup: false, isAdmin: false, move: false });
+  }
   for (const button of page?.querySelectorAll<HTMLButtonElement>('[data-remove-member]') ?? []) {
     button.addEventListener('click', () => {
       const sole = isSoleAdmin(button.dataset.group, button.dataset.removeMember);
@@ -441,7 +455,7 @@ const fullNameLabel = (person: { first_name: string | null; last_name: string | 
         : `Îl scoateți pe ${button.dataset.name ?? 'enoriaș'} din grup?`;
       if (!window.confirm(question)) return;
       button.disabled = true;
-      void send('membru', { groupId: button.dataset.group, profileId: button.dataset.removeMember, inGroup: false, isAdmin: false, move: false });
+      removeMember(button.dataset.group ?? '', button.dataset.removeMember ?? '');
     });
   }
   for (const button of page?.querySelectorAll<HTMLButtonElement>('[data-delete-group]') ?? []) {
@@ -532,20 +546,6 @@ const fullNameLabel = (person: { first_name: string | null; last_name: string | 
   function addToGroup(groupId: string, profileId: string, move: boolean) {
     void send('membru', { groupId, profileId, inGroup: true, isAdmin: false, move });
   }
-  for (const group of groups) {
-    group.addEventListener('dragover', (event) => {
-      event.preventDefault();
-      group.classList.add('drop-over');
-    });
-    group.addEventListener('dragleave', (event) => {
-      if (!group.contains(event.relatedTarget as Node | null)) group.classList.remove('drop-over');
-    });
-    group.addEventListener('drop', (event) => {
-      event.preventDefault();
-      group.classList.remove('drop-over');
-      if (dragging) placeOnGroup(group, dragging);
-    });
-  }
   for (const choice of page?.querySelectorAll<HTMLButtonElement>('[data-move-choice]') ?? []) {
     choice.addEventListener('click', () => {
       if (moveTarget) addToGroup(moveTarget.groupId, moveTarget.profileId, choice.dataset.moveChoice === 'move');
@@ -601,38 +601,201 @@ const fullNameLabel = (person: { first_name: string | null; last_name: string | 
     const group = groups.find((item) => item.dataset.group === target);
     if (group) placeOnGroup(group, { profileId });
   });
-  for (const target of page?.querySelectorAll<HTMLElement>('[data-drop-users]') ?? []) {
-    target.addEventListener('dragover', (event) => event.preventDefault());
-    target.addEventListener('drop', (event) => {
+
+  // Tragere cu pointer (mouse, atingere, stylus): mouse – după câțiva pixeli; atingere – imediat pe mâner sau prin apăsare lungă.
+  interface DragSource { profileId: string; groupId?: string; kind?: string }
+  interface PendingDrag { element: HTMLElement; pointerId: number; pointerType: string; startX: number; startY: number; x: number; y: number; handle: boolean; timer?: number }
+  interface ActiveDrag { source: DragSource; element: HTMLElement; ghost: HTMLElement; pointerId: number; offsetX: number; offsetY: number; x: number; y: number; zone: HTMLElement | null; frame: number }
+  const LONG_PRESS_MS = 320;
+  const ZONE_SELECTOR = '[data-group-card], [data-drop-new], [data-drop-remove]';
+  const zones = [...(page?.querySelectorAll<HTMLElement>(ZONE_SELECTOR) ?? [])];
+  let pending: PendingDrag | null = null;
+  let drag: ActiveDrag | null = null;
+
+  const userButton = (profileId: string) => users.find((user) => user.dataset.profile === profileId);
+  function currentGroupOfKind(profileId: string, kind: string | undefined) {
+    const user = userButton(profileId);
+    return kind === 'familie' ? user?.dataset.familyGroup : user?.dataset.socialGroup;
+  }
+  function accepts(zone: HTMLElement, source: DragSource) {
+    if (zone.dataset.dropRemove !== undefined) return Boolean(source.groupId);
+    if (zone.dataset.dropNew) return true;
+    const groupId = zone.dataset.group;
+    return Boolean(groupId) && groupId !== source.groupId && currentGroupOfKind(source.profileId, zone.dataset.kind) !== groupId;
+  }
+
+  function cancelPending() {
+    if (pending?.timer) window.clearTimeout(pending.timer);
+    pending = null;
+  }
+
+  function beginDrag() {
+    if (!pending || !page) return;
+    const { element, pointerId, pointerType, x, y } = pending;
+    cancelPending();
+    const rect = element.getBoundingClientRect();
+    const ghost = element.cloneNode(true) as HTMLElement;
+    ghost.classList.add('drag-ghost');
+    ghost.removeAttribute('data-drag-source');
+    ghost.setAttribute('aria-hidden', 'true');
+    ghost.inert = true;
+    for (const node of ghost.querySelectorAll('[id]')) node.removeAttribute('id');
+    ghost.style.width = `${rect.width}px`;
+    page.append(ghost);
+    const source = { profileId: element.dataset.profile ?? '', groupId: element.dataset.group, kind: element.dataset.kind };
+    drag = { source, element, ghost, pointerId, offsetX: x - rect.left, offsetY: y - rect.top, x, y, zone: null, frame: 0 };
+    element.classList.add('is-drag-source');
+    page.classList.add('is-dragging');
+    for (const zone of zones) {
+      if (accepts(zone, source)) {
+        zone.classList.add('drop-target');
+        if (zone.dataset.groupCard !== undefined) zone.dataset.dropLabel = currentGroupOfKind(source.profileId, zone.dataset.kind) ? 'Mută aici' : 'Adaugă aici';
+      } else if (zone.dataset.groupCard !== undefined) {
+        zone.classList.add('drop-blocked');
+      }
+    }
+    hideName();
+    window.getSelection()?.removeAllRanges();
+    if (pointerType !== 'mouse') navigator.vibrate?.(8);
+    moveGhost();
+    drag.frame = window.requestAnimationFrame(autoScroll);
+  }
+
+  function moveGhost() {
+    if (!drag) return;
+    drag.ghost.style.transform = `translate3d(${drag.x - drag.offsetX}px, ${drag.y - drag.offsetY}px, 0) rotate(1.2deg)`;
+    const hit = document.elementFromPoint(drag.x, drag.y)?.closest<HTMLElement>(ZONE_SELECTOR) ?? null;
+    const zone = hit?.classList.contains('drop-target') ? hit : null;
+    if (zone === drag.zone) return;
+    drag.zone?.classList.remove('drop-over');
+    zone?.classList.add('drop-over');
+    drag.zone = zone;
+  }
+
+  /** Derulare automată lângă marginile tăvii de sub pointer sau ale ferestrei (pe mobil coloanele sunt una sub alta). */
+  function autoScroll() {
+    if (!drag) return;
+    const { x, y } = drag;
+    const step = (ratio: number) => Math.round(3 + 19 * Math.min(1, Math.max(0, ratio)) ** 2);
+    let scrolled = false;
+    const tray = document.elementFromPoint(x, y)?.closest<HTMLElement>('.group-list, .user-list');
+    if (tray) {
+      const rect = tray.getBoundingClientRect();
+      const edge = Math.min(48, rect.height / 4);
+      if (y < rect.top + edge && tray.scrollTop > 0) {
+        tray.scrollTop -= step((rect.top + edge - y) / edge);
+        scrolled = true;
+      } else if (y > rect.bottom - edge && tray.scrollTop + tray.clientHeight < tray.scrollHeight - 1) {
+        tray.scrollTop += step((y - rect.bottom + edge) / edge);
+        scrolled = true;
+      }
+    }
+    if (!scrolled) {
+      const edge = Math.min(80, window.innerHeight / 6);
+      const before = window.scrollY;
+      if (y < edge) window.scrollBy(0, -step((edge - y) / edge));
+      else if (y > window.innerHeight - edge) window.scrollBy(0, step((y - window.innerHeight + edge) / edge));
+      scrolled = window.scrollY !== before;
+    }
+    if (scrolled) moveGhost();
+    drag.frame = window.requestAnimationFrame(autoScroll);
+  }
+
+  function suppressNextClick() {
+    const block = (event: Event) => {
       event.preventDefault();
-      if (!dragging?.groupId) return;
-      void send('membru', { groupId: dragging.groupId, profileId: dragging.profileId, inGroup: false, isAdmin: false, move: false });
-    });
+      event.stopPropagation();
+    };
+    window.addEventListener('click', block, { capture: true, once: true });
+    window.setTimeout(() => window.removeEventListener('click', block, { capture: true }), 400);
   }
-  for (const chip of page?.querySelectorAll<HTMLElement>('[data-profile][draggable="true"]') ?? []) {
-    chip.addEventListener('dragstart', (event) => {
-      dragging = {
-        profileId: chip.dataset.profile ?? '',
-        groupId: chip.dataset.group,
-        kind: chip.dataset.kind,
-        familyGroup: users.find((user) => user.dataset.profile === chip.dataset.profile)?.dataset.familyGroup,
-        socialGroup: users.find((user) => user.dataset.profile === chip.dataset.profile)?.dataset.socialGroup,
-      };
-      event.dataTransfer?.setData('text/plain', dragging.profileId);
-    });
-    chip.addEventListener('dragend', () => {
-      dragging = null;
-      for (const group of groups) group.classList.remove('drop-over');
-    });
+
+  function endDrag(commit: boolean) {
+    if (!drag || !page) return;
+    const { source, element, ghost, zone, frame } = drag;
+    drag = null;
+    window.cancelAnimationFrame(frame);
+    ghost.remove();
+    element.classList.remove('is-drag-source');
+    page.classList.remove('is-dragging');
+    for (const item of zones) {
+      item.classList.remove('drop-target', 'drop-blocked', 'drop-over');
+      delete item.dataset.dropLabel;
+    }
+    suppressNextClick();
+    if (!commit || !zone) return;
+    if (zone.dataset.dropRemove !== undefined && source.groupId) {
+      const name = userButton(source.profileId)?.dataset.name ?? 'Enoriașul';
+      if (isSoleAdmin(source.groupId, source.profileId)
+        && !window.confirm(`${name} este singurul administrator: grupul va fi șters. Continuați?`)) return;
+      removeMember(source.groupId, source.profileId);
+    } else if (zone.dataset.dropNew) {
+      openCreate(zone.dataset.dropNew, source.profileId);
+    } else {
+      placeOnGroup(zone, source);
+    }
   }
-  for (const column of page?.querySelectorAll<HTMLElement>('.groups-column') ?? []) {
-    column.addEventListener('dragover', (event) => event.preventDefault());
-    column.addEventListener('drop', (event) => {
-      if ((event.target as HTMLElement).closest('[data-group-card]')) return;
+
+  page?.addEventListener('pointerdown', (event) => {
+    if (drag || pending || page?.dataset.readonly === '1' || !event.isPrimary) return;
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    const target = event.target as HTMLElement;
+    const element = target.closest<HTMLElement>('[data-drag-source]');
+    if (!element) return;
+    const handle = Boolean(target.closest('[data-drag-handle]'));
+    if (!handle && target.closest('select, input, .place-btn, .chip-action')) return;
+    if (handle) event.preventDefault();
+    pending = {
+      element, pointerId: event.pointerId, pointerType: event.pointerType, handle,
+      startX: event.clientX, startY: event.clientY, x: event.clientX, y: event.clientY,
+    };
+    if (!handle && event.pointerType !== 'mouse') pending.timer = window.setTimeout(beginDrag, LONG_PRESS_MS);
+  });
+  window.addEventListener('pointermove', (event) => {
+    if (drag && event.pointerId === drag.pointerId) {
       event.preventDefault();
-      if (dragging) openCreate(column.dataset.kind ?? 'social', dragging.profileId);
-    });
-  }
+      drag.x = event.clientX;
+      drag.y = event.clientY;
+      moveGhost();
+      return;
+    }
+    if (!pending || event.pointerId !== pending.pointerId) return;
+    pending.x = event.clientX;
+    pending.y = event.clientY;
+    const distance = Math.hypot(pending.x - pending.startX, pending.y - pending.startY);
+    if (pending.handle || pending.pointerType === 'mouse') {
+      if (distance > 4) beginDrag();
+    } else if (distance > 8) {
+      // Degetul s-a mișcat înainte de apăsarea lungă: este derulare, nu tragere.
+      cancelPending();
+    }
+  }, { passive: false });
+  window.addEventListener('pointerup', (event) => {
+    if (drag && event.pointerId === drag.pointerId) endDrag(true);
+    else if (pending?.pointerId === event.pointerId) cancelPending();
+  });
+  window.addEventListener('pointercancel', () => {
+    cancelPending();
+    endDrag(false);
+  });
+  window.addEventListener('blur', () => {
+    cancelPending();
+    endDrag(false);
+  });
+  window.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && drag) {
+      event.preventDefault();
+      endDrag(false);
+    }
+  });
+  // În timpul tragerii pe ecran tactil pagina nu se mai derulează sub deget (derularea o face autoScroll).
+  document.addEventListener('touchmove', (event) => {
+    if (drag || pending?.handle) event.preventDefault();
+  }, { passive: false });
+  page?.addEventListener('contextmenu', (event) => {
+    if (drag || pending) event.preventDefault();
+  });
+  page?.addEventListener('dragstart', (event) => event.preventDefault());
 
   for (const button of page?.querySelectorAll<HTMLButtonElement>('[data-request-approve], [data-request-reject]') ?? []) {
     button.addEventListener('click', () => void send('cerere', {
@@ -754,9 +917,28 @@ const fullNameLabel = (person: { first_name: string | null; last_name: string | 
     background: color-mix(in srgb, var(--tone) 22%, var(--surface));
     box-shadow: var(--raised);
     cursor: grab;
-    transition: transform .12s, box-shadow .12s;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    transition: transform .12s, box-shadow .12s, opacity .15s;
   }
-  .user-entry:hover { transform: translateY(-1px); box-shadow: 0 2px 4px rgb(0 0 0 / .3), 0 6px 14px rgb(0 0 0 / .18); }
+  @media (hover: hover) {
+    .user-entry:hover { transform: translateY(-1px); box-shadow: 0 2px 4px rgb(0 0 0 / .3), 0 6px 14px rgb(0 0 0 / .18); }
+    .is-dragging .user-entry:hover { transform: none; }
+  }
+  .drag-handle {
+    display: inline-grid;
+    flex: none;
+    place-items: center;
+    align-self: stretch;
+    width: 1.5rem;
+    margin-left: -.1rem;
+    border-radius: .35rem;
+    color: color-mix(in srgb, var(--text) 55%, transparent);
+    cursor: grab;
+    touch-action: none;
+  }
+  .drag-handle:hover { background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--text); }
   .user-green { --tone: #3f9a5a; }
   .user-yellow { --tone: #d8a400; }
   .user-red { --tone: #d64b42; }
@@ -769,7 +951,51 @@ const fullNameLabel = (person: { first_name: string | null; last_name: string | 
   .place-btn { display: inline-grid; flex: none; place-items: center; width: 2.1rem; height: 2.1rem; padding: 0; border: 1px solid var(--border); border-radius: .4rem; background: var(--surface); color: var(--text); cursor: pointer; }
   .place-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
   .place-btn:disabled { opacity: .5; cursor: not-allowed; }
-  .drop-hint { margin: .55rem 0 0; color: var(--text-muted); font-size: .78rem; }
+  /* Zone de plasare: discrete în repaus, conturate doar după prinderea unui enoriaș (aceeași înălțime, fără salturi de layout). */
+  .drop-zone {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 2.6rem;
+    margin-top: .6rem;
+    padding: .3rem .6rem;
+    border: 2px dashed transparent;
+    border-radius: .55rem;
+    color: var(--text-muted);
+    font-size: .78rem;
+    text-align: center;
+    transition: border-color .15s, background-color .15s, color .15s;
+  }
+  .zone-active { display: none; align-items: center; gap: .4rem; font-size: .88rem; font-weight: 700; }
+  .drop-zone.drop-target,.users-column.drop-target .remove-zone {
+    border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+    background: color-mix(in srgb, var(--accent) 7%, transparent);
+    color: var(--text);
+  }
+  .drop-zone.drop-target .zone-idle,.users-column.drop-target .zone-idle { display: none; }
+  .drop-zone.drop-target .zone-active,.users-column.drop-target .zone-active { display: inline-flex; }
+  .drop-zone.drop-over,.users-column.drop-over .remove-zone {
+    border-style: solid;
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 18%, transparent);
+    color: var(--accent-strong);
+  }
+  .users-column.drop-target { outline: 2px dashed color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 3px; }
+  .users-column.drop-over { outline: 2px solid var(--accent); }
+  .is-dragging, .is-dragging :global(*) { cursor: grabbing !important; }
+  .manage-page :global(.is-drag-source) { opacity: .35; }
+  .manage-page :global(.drag-ghost) {
+    position: fixed;
+    top: 0;
+    left: 0;
+    z-index: 1100;
+    margin: 0;
+    pointer-events: none;
+    box-shadow: 0 12px 28px rgb(0 0 0 / .38), 0 0 0 2px var(--accent);
+    opacity: .97;
+    transition: none;
+    will-change: transform;
+  }
   .name-tip { position: fixed; z-index: 1000; max-width: min(20rem, calc(100vw - 8px)); padding: .3rem .55rem; border-radius: .35rem; background: var(--text); color: var(--bg); font-size: .8rem; font-weight: 600; box-shadow: var(--shadow); pointer-events: none; }
   [hidden] { display: none !important; }
   .dialog { width: min(30rem, calc(100vw - 2rem)); padding: 1rem; border: 1px solid var(--border); border-radius: .7rem; background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
@@ -784,13 +1010,19 @@ const fullNameLabel = (person: { first_name: string | null; last_name: string | 
   @media (max-width: 900px) {
     .columns { grid-template-columns: 1fr; }
     .group-list { max-height: 24rem; }
-    .drop-hint { display: none; }
+  }
+  @media (pointer: coarse) {
+    .drag-handle { width: 2rem; }
+    .place-btn { width: 2.5rem; height: 2.5rem; }
+    .priest-select { min-height: 2.5rem; }
+    .user-entry { min-height: 3.1rem; }
   }
   @media (max-width: 520px) {
     .attention { padding: .75rem; }
     .column { padding: .6rem; }
+    .group-list,.user-list { max-height: 60vh; }
   }
-  @media (max-width: 360px) {
+  @media (max-width: 400px) {
     .user-entry { flex-wrap: wrap; }
     .priest-select { flex: 1 1 100%; order: 3; }
   }
