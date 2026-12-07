@@ -347,6 +347,7 @@ const fullNameLabel = (person: { first_name: string | null; last_name: string | 
       </form>
     </dialog>
     <div class="name-tip" role="tooltip" hidden data-name-tip></div>
+    <div class="drag-layer" aria-hidden="true" data-drag-layer></div>
   </div>
 </AppLayout>
 
@@ -605,8 +606,9 @@ const fullNameLabel = (person: { first_name: string | null; last_name: string | 
   // Tragere cu pointer (mouse, atingere, stylus): mouse – după câțiva pixeli; atingere – imediat pe mâner sau prin apăsare lungă.
   interface DragSource { profileId: string; groupId?: string; kind?: string }
   interface PendingDrag { element: HTMLElement; pointerId: number; pointerType: string; startX: number; startY: number; x: number; y: number; handle: boolean; timer?: number }
-  interface ActiveDrag { source: DragSource; element: HTMLElement; ghost: HTMLElement; pointerId: number; offsetX: number; offsetY: number; x: number; y: number; zone: HTMLElement | null; frame: number }
+  interface ActiveDrag { source: DragSource; element: HTMLElement; ghost: HTMLElement; pointerId: number; offsetX: number; offsetY: number; x: number; y: number; zone: HTMLElement | null; frame: number; lastFrame: number; maxScroll: number }
   const LONG_PRESS_MS = 320;
+  const dragLayer = page?.querySelector<HTMLElement>('[data-drag-layer]');
   const ZONE_SELECTOR = '[data-group-card], [data-drop-new], [data-drop-remove]';
   const zones = [...(page?.querySelectorAll<HTMLElement>(ZONE_SELECTOR) ?? [])];
   let pending: PendingDrag | null = null;
@@ -630,7 +632,7 @@ const fullNameLabel = (person: { first_name: string | null; last_name: string | 
   }
 
   function beginDrag() {
-    if (!pending || !page) return;
+    if (!pending || !page || !dragLayer) return;
     const { element, pointerId, pointerType, x, y } = pending;
     cancelPending();
     const rect = element.getBoundingClientRect();
@@ -641,9 +643,12 @@ const fullNameLabel = (person: { first_name: string | null; last_name: string | 
     ghost.inert = true;
     for (const node of ghost.querySelectorAll('[id]')) node.removeAttribute('id');
     ghost.style.width = `${rect.width}px`;
-    page.append(ghost);
+    dragLayer.append(ghost);
     const source = { profileId: element.dataset.profile ?? '', groupId: element.dataset.group, kind: element.dataset.kind };
-    drag = { source, element, ghost, pointerId, offsetX: x - rect.left, offsetY: y - rect.top, x, y, zone: null, frame: 0 };
+    drag = {
+      source, element, ghost, pointerId, offsetX: x - rect.left, offsetY: y - rect.top, x, y, zone: null, frame: 0, lastFrame: 0,
+      maxScroll: Math.max(0, document.documentElement.scrollHeight - viewportHeight()),
+    };
     element.classList.add('is-drag-source');
     page.classList.add('is-dragging');
     for (const zone of zones) {
@@ -672,29 +677,33 @@ const fullNameLabel = (person: { first_name: string | null; last_name: string | 
     drag.zone = zone;
   }
 
+  const viewportHeight = () => window.visualViewport?.height ?? window.innerHeight;
+
   /** Derulare automată lângă marginile tăvii de sub pointer sau ale ferestrei (pe mobil coloanele sunt una sub alta). */
-  function autoScroll() {
+  function autoScroll(time: number) {
     if (!drag) return;
+    // Viteza depinde de timp, nu de cadre: ecranele de 120 Hz ar derula altfel de două ori mai repede.
+    const elapsed = drag.lastFrame ? Math.min(48, time - drag.lastFrame) : 16;
+    drag.lastFrame = time;
     const { x, y } = drag;
-    const step = (ratio: number) => Math.round(3 + 19 * Math.min(1, Math.max(0, ratio)) ** 2);
+    const step = (ratio: number) => Math.max(1, Math.round((60 + 640 * Math.min(1, Math.max(0, ratio)) ** 2) * elapsed / 1000));
     let scrolled = false;
     const tray = document.elementFromPoint(x, y)?.closest<HTMLElement>('.group-list, .user-list');
     if (tray) {
       const rect = tray.getBoundingClientRect();
       const edge = Math.min(48, rect.height / 4);
-      if (y < rect.top + edge && tray.scrollTop > 0) {
-        tray.scrollTop -= step((rect.top + edge - y) / edge);
-        scrolled = true;
-      } else if (y > rect.bottom - edge && tray.scrollTop + tray.clientHeight < tray.scrollHeight - 1) {
-        tray.scrollTop += step((y - rect.bottom + edge) / edge);
-        scrolled = true;
-      }
+      const before = tray.scrollTop;
+      if (y < rect.top + edge) tray.scrollTop -= step((rect.top + edge - y) / edge);
+      else if (y > rect.bottom - edge) tray.scrollTop += step((y - rect.bottom + edge) / edge);
+      scrolled = tray.scrollTop !== before;
     }
     if (!scrolled) {
-      const edge = Math.min(80, window.innerHeight / 6);
+      const height = viewportHeight();
+      const edge = Math.min(72, height / 6);
+      const max = Math.min(drag.maxScroll, document.documentElement.scrollHeight - height);
       const before = window.scrollY;
-      if (y < edge) window.scrollBy(0, -step((edge - y) / edge));
-      else if (y > window.innerHeight - edge) window.scrollBy(0, step((y - window.innerHeight + edge) / edge));
+      if (y < edge && before > 0) window.scrollTo(0, Math.max(0, before - step((edge - y) / edge)));
+      else if (y > height - edge && before < max) window.scrollTo(0, Math.min(max, before + step((y - height + edge) / edge)));
       scrolled = window.scrollY !== before;
     }
     if (scrolled) moveGhost();
@@ -984,11 +993,12 @@ const fullNameLabel = (person: { first_name: string | null; last_name: string | 
   .users-column.drop-over { outline: 2px solid var(--accent); }
   .is-dragging, .is-dragging :global(*) { cursor: grabbing !important; }
   .manage-page :global(.is-drag-source) { opacity: .35; }
+  /* Stratul decupează copia trasă la ecran, ca să nu poată mări zona derulabilă a paginii. */
+  .drag-layer { position: fixed; inset: 0; z-index: 1100; overflow: hidden; pointer-events: none; contain: strict; }
   .manage-page :global(.drag-ghost) {
-    position: fixed;
+    position: absolute;
     top: 0;
     left: 0;
-    z-index: 1100;
     margin: 0;
     pointer-events: none;
     box-shadow: 0 12px 28px rgb(0 0 0 / .38), 0 0 0 2px var(--accent);
