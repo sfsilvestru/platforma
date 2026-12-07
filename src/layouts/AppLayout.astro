@@ -70,13 +70,14 @@ const grantedCount = [...functions].filter((key) => {
         <ul>
           {nav.map((section) => {
             const Icon = sectionIcons[section.href as keyof typeof sectionIcons] ?? PanelsTopLeft;
+            // Cei cu administrare globală intră întâi în pagina managerială.
+            const groupsManager = section.href === '/grupuri' && functions.has('grupuri.gestionare');
+            const isCurrent = section.href === '/grupuri' ? current === '/grupuri' || current.startsWith('/grupuri/') : current === section.href;
             return (
               <li>
-                <a href={section.href} aria-current={current === section.href ? 'page' : undefined}>
+                <a href={groupsManager ? '/grupuri/gestionare' : section.href} aria-current={isCurrent ? 'page' : undefined}>
                   <Icon size={18} stroke-width={1.9} aria-hidden="true" />
-                  <span>{section.href === '/grupuri'
-                    ? (profile?.role === 'preot' || functions.has('familie.administrare') || functions.has('grupuri.gestionare') ? 'Familie și grupuri sociale' : 'Familie și grup social')
-                    : section.label}</span>
+                  <span>{groupsManager ? 'Familii și grupuri sociale' : section.label}</span>
                 </a>
               </li>
             );

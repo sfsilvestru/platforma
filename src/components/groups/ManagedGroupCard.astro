@@ -1,4 +1,6 @@
 ---
+import { ToggleLeft, ToggleRight, X } from '@lucide/astro';
+
 interface Member {
   profile_id: string;
   display_name: string;
@@ -33,37 +35,78 @@ const { group } = Astro.props;
     <button type="button" class="icon-action danger" data-delete-group={group.group_id} data-name={group.name} aria-label={`Șterge ${group.name}`} title="Șterge grupul">Șterge</button>
   </header>
   <div class="group-members" data-drop-group={group.group_id} data-kind={group.kind}>
-    {group.members.map((member) => (
-      <div class="member-chip" draggable="true" data-group-member data-profile={member.profile_id} data-group={group.group_id} data-kind={group.kind} data-admin={member.is_admin ? '1' : '0'}>
-        <span>{member.display_name}</span>
-        <button
-          type="button"
-          class="admin-mark"
-          data-manager-admin={member.profile_id}
+    {group.members.length === 0 && <p class="empty-drop">Trageți aici un enoriaș.</p>}
+    {group.members.map((member) => {
+      const canPromote = member.has_own_access && member.consented && member.approved;
+      const toggleTitle = member.is_admin ? 'Fă-l membru'
+        : !member.has_own_access ? 'Fără acces propriu: nu poate fi administrator'
+          : !member.consented || !member.approved ? 'Așteaptă acceptarea invitației' : 'Fă-l administrator';
+      return (
+        <div
+          class:list={['member-chip', { pending: !member.consented || !member.approved }]}
+          draggable="true"
+          data-group-member
+          data-profile={member.profile_id}
           data-group={group.group_id}
-          data-enabled={member.is_admin ? '1' : '0'}
+          data-kind={group.kind}
           data-admin={member.is_admin ? '1' : '0'}
-          aria-pressed={member.is_admin}
-          disabled={!member.has_own_access || !member.consented || !member.approved}
-          title={member.is_admin ? 'Revocă administrarea' : 'Fă administrator'}
-          aria-label={member.is_admin ? `Revocă administrarea lui ${member.display_name}` : `Fă-l administrator pe ${member.display_name}`}
-        >{member.is_admin ? 'A' : 'M'}</button>
-      </div>
-    ))}
+          title={!member.consented || !member.approved ? 'Așteaptă acceptarea invitației' : undefined}
+        >
+          <span class:list={['role-mark', { member: !member.is_admin }]} title={member.is_admin ? 'Administrator' : 'Membru'}>
+            <span aria-hidden="true">{member.is_admin ? 'A' : 'M'}</span>
+            <span class="sr-only">{member.is_admin ? 'Administrator' : 'Membru'}</span>
+          </span>
+          <span class="member-name">{member.display_name}</span>
+          <button
+            type="button"
+            class="chip-action"
+            data-manager-admin={member.profile_id}
+            data-group={group.group_id}
+            data-enabled={member.is_admin ? '1' : '0'}
+            role="switch"
+            aria-checked={member.is_admin ? 'true' : 'false'}
+            disabled={!member.is_admin && !canPromote}
+            title={toggleTitle}
+            aria-label={`Administrator: ${member.display_name}`}
+          >
+            {member.is_admin ? <ToggleRight size={18} aria-hidden="true" /> : <ToggleLeft size={18} aria-hidden="true" />}
+          </button>
+          <button
+            type="button"
+            class="chip-action remove"
+            data-remove-member={member.profile_id}
+            data-group={group.group_id}
+            data-name={member.display_name}
+            title="Scoate din grup"
+            aria-label={`Scoate-l pe ${member.display_name} din grup`}
+          >
+            <X size={15} aria-hidden="true" />
+          </button>
+        </div>
+      );
+    })}
   </div>
 </article>
 
 <style>
-  .group-card { min-width: 0; border: 1px solid var(--border); border-radius: .45rem; background: var(--surface-2); }
-  .group-card-heading { display: flex; align-items: center; gap: .55rem; flex-wrap: wrap; padding: .55rem; border-bottom: 1px solid var(--border); }
+  .group-card { min-width: 0; border: 1px solid var(--border); border-radius: .6rem; background: var(--surface-2); overflow: hidden; transition: border-color .15s, box-shadow .15s; }
+  .group-card.drop-over { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent); }
+  .group-card-heading { display: flex; align-items: center; gap: .45rem; flex-wrap: wrap; padding: .5rem .6rem; border-bottom: 1px solid var(--border); }
   .group-card-heading h3 { flex: 1; min-width: 5rem; margin: 0; font-size: .98rem; overflow-wrap: anywhere; }
   .group-status { color: var(--success, #238636); font-size: .76rem; }
   .group-status.disabled { color: var(--danger, #c62828); }
-  .icon-action { min-height: 2rem; padding: .22rem .4rem; border: 1px solid var(--border); background: transparent; color: inherit; cursor: pointer; }
+  .icon-action { min-height: 2rem; padding: .22rem .45rem; border: 1px solid var(--border); border-radius: .4rem; background: transparent; color: inherit; font-size: .8rem; cursor: pointer; }
   .icon-action.danger { color: var(--danger, #c62828); }
   .group-members { display: flex; flex-wrap: wrap; align-content: start; gap: .35rem; min-height: 2.8rem; padding: .5rem; }
-  .member-chip { display: inline-flex; align-items: center; gap: .35rem; width: fit-content; max-width: 100%; padding: .3rem .5rem; border: 1px solid var(--border); background: var(--surface-1); color: var(--text); overflow-wrap: anywhere; cursor: grab; }
-  .admin-mark { display: inline-grid; place-items: center; width: 1.2rem; aspect-ratio: 1; border: 0; border-radius: 50%; background: #238636; color: white; font-size: .72rem; font-weight: 700; cursor: pointer; }
-  .admin-mark[aria-pressed="false"] { background: #d39e00; color: #1d1d1d; }
-  .admin-mark:disabled { opacity: .8; cursor: not-allowed; }
+  .empty-drop { margin: 0; color: var(--text-muted); font-size: .8rem; }
+  .member-chip { display: inline-flex; align-items: center; gap: .3rem; max-width: 100%; padding: .2rem .25rem .2rem .3rem; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-1); color: var(--text); cursor: grab; }
+  .member-chip.pending { border-style: dashed; }
+  .member-name { min-width: 0; overflow-wrap: anywhere; font-size: .88rem; }
+  .role-mark { display: inline-grid; flex: none; place-items: center; width: 1.3rem; aspect-ratio: 1; border-radius: 50%; background: #238636; color: #fff; font-size: .72rem; font-weight: 700; }
+  .role-mark.member { background: #e0b000; color: #1d1d1d; }
+  .chip-action { display: inline-grid; flex: none; place-items: center; min-width: 1.9rem; min-height: 1.9rem; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--text-muted); cursor: pointer; }
+  .chip-action[aria-checked="true"] { color: #238636; }
+  .chip-action:hover:not(:disabled),.chip-action:focus-visible { background: var(--surface-2); color: var(--text); }
+  .chip-action.remove:hover { color: var(--danger, #c62828); }
+  .chip-action:disabled { opacity: .45; cursor: not-allowed; }
 </style>

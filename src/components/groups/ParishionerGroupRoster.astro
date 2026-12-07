@@ -25,18 +25,26 @@ interface Group {
 interface Props {
   group: Group;
   readOnly: boolean;
+  forwardNotifications?: boolean;
 }
 
-const { group, readOnly } = Astro.props;
+const { group, readOnly, forwardNotifications = false } = Astro.props;
 const viewer = group.people.find((person) => person.is_me);
 const canAdminister = Boolean(viewer?.is_admin && viewer.consented && viewer.approved && !readOnly && group.is_active);
 const admins = group.people.filter((person) => person.is_admin && person.consented && person.approved);
 ---
 
-<section class="roster" data-group={group.groupId} data-kind={group.kind}>
+<section class="roster" data-roster data-group={group.groupId} data-kind={group.kind}>
   <h3>{group.name}</h3>
+  <p class="alert" role="status" aria-live="polite" hidden data-roster-feedback></p>
   {group.status === 'in_asteptare' && <p class="muted">Grupul așteaptă aprobarea parohiei.</p>}
   {!group.is_active && group.status === 'aprobat' && <p class="muted">Grup dezactivat sau fără administrator activ.</p>}
+  {canAdminister && (
+    <label class="option-check forward-check">
+      <input type="checkbox" checked={forwardNotifications} data-forward-notifications />
+      <span>Primesc și notificările membrilor (de exemplu chemarea la spovedanie), pe dispozitivele mele cu notificări activate.</span>
+    </label>
+  )}
   <ul class="roster-list">
     {group.people.map((person) => (
       <li class="roster-person" data-person={person.profile_id}>
@@ -48,7 +56,7 @@ const admins = group.people.filter((person) => person.is_admin && person.consent
         </div>
         <div class="member-options">
           <label class="option-check">
-            <input type="checkbox" checked={person.is_admin} disabled={!canAdminister} data-admin={person.profile_id} />
+            <input type="checkbox" checked={person.is_admin} disabled={!canAdminister || (!person.is_admin && (!person.has_own_access || !person.consented || !person.approved))} data-admin={person.profile_id} />
             <span>Administrator de grup</span>
           </label>
           {!person.has_own_access ? (
@@ -84,7 +92,20 @@ const admins = group.people.filter((person) => person.is_admin && person.consent
       </li>
     ))}
   </ul>
-  <form class="member-request" data-member-request novalidate>
+  {canAdminister && (
+    <form class="member-request" data-invite>
+      <h4>Adaugă un enoriaș cu cont</h4>
+      <p class="muted">
+        E-mailul, numele vizual exact, telefonul sau ID-ul contului. Persoana acceptă invitația din pagina „Familie și grup social”{group.kind === 'social' && ', iar parohia aprobă'}.
+      </p>
+      <label class="field"><span>Identificator</span><input class="input" name="identifier" required maxlength="254" autocomplete="off" /></label>
+      <button class="btn btn-primary small-btn" type="submit">Trimite invitația</button>
+    </form>
+  )}
+  {group.status === 'in_asteptare' ? (
+    <p class="muted">Cererile pentru membri noi se pot trimite după aprobarea grupului.</p>
+  ) : (
+  <form class="member-request" data-member-request>
     <h4>Cere adăugarea unui membru</h4>
     <input type="hidden" name="groupId" value={group.groupId} />
     <input type="hidden" name="kind" value={group.kind} />
@@ -96,7 +117,9 @@ const admins = group.people.filter((person) => person.is_admin && person.consent
       <label class="field"><span>Telefon</span><input class="input" name="phone" type="tel" maxlength="20" /></label>
     </div>
     <button class="btn btn-primary small-btn" type="submit" disabled={readOnly || !group.is_active}>Trimite cererea</button>
+    <p class="muted">Cererea apare la cei care administrează familiile și grupurile parohiei.</p>
   </form>
+  )}
   {viewer && !viewer.is_admin && (
     <form method="post" action="/api/cont/grupuri" data-confirm="Părăsiți grupul? Membrii fără acces pot rămâne fără administrator.">
       <input type="hidden" name="grup" value={group.groupId} />
@@ -104,6 +127,101 @@ const admins = group.people.filter((person) => person.is_admin && person.consent
     </form>
   )}
 </section>
+
+<script>
+  import { postJson } from '../../lib/client/post-json';
+
+  for (const roster of document.querySelectorAll<HTMLElement>('[data-roster]')) {
+    const groupId = roster.dataset.group ?? '';
+    const feedback = roster.querySelector<HTMLElement>('[data-roster-feedback]');
+    const show = (text: string, error = false) => {
+      if (!feedback) return;
+      feedback.textContent = text;
+      feedback.classList.toggle('alert-error', error);
+      feedback.hidden = false;
+    };
+    async function act(payload: Record<string, unknown>, control?: HTMLInputElement | HTMLButtonElement | HTMLSelectElement) {
+      if (control) control.disabled = true;
+      const result = await postJson('/api/grupuri', { groupId, ...payload });
+      if (!result.ok) {
+        show(result.error, true);
+        if (control) control.disabled = false;
+        return false;
+      }
+      window.location.reload();
+      return true;
+    }
+
+    for (const box of roster.querySelectorAll<HTMLInputElement>('[data-admin]')) {
+      box.addEventListener('change', async () => {
+        const others = [...roster.querySelectorAll<HTMLInputElement>('[data-admin]')].filter((item) => item !== box && item.checked);
+        if (!box.checked && others.length === 0
+          && !window.confirm('Este singurul administrator: grupul va fi șters. Continuați?')) {
+          box.checked = true;
+          return;
+        }
+        if (!(await act({ action: 'administrator', profileId: box.dataset.admin, enabled: box.checked }, box))) box.checked = !box.checked;
+      });
+    }
+    for (const box of roster.querySelectorAll<HTMLInputElement>('[data-delegate-all]')) {
+      box.addEventListener('change', async () => {
+        if (!(await act({ action: 'delegare-toti', profileId: box.dataset.delegateAll, enabled: box.checked }, box))) box.checked = !box.checked;
+      });
+    }
+    const delegationSelect = roster.querySelector<HTMLSelectElement>('[data-delegation-select]');
+    roster.querySelector<HTMLButtonElement>('[data-delegation-add]')?.addEventListener('click', (event) => {
+      if (!delegationSelect?.value) return;
+      void act({ action: 'delegare', profileId: delegationSelect.value, enabled: true }, event.currentTarget as HTMLButtonElement);
+    });
+    for (const button of roster.querySelectorAll<HTMLButtonElement>('[data-delegation-remove]')) {
+      button.addEventListener('click', () => void act({ action: 'delegare', profileId: button.dataset.delegationRemove, enabled: false }, button));
+    }
+
+    const forward = roster.querySelector<HTMLInputElement>('[data-forward-notifications]');
+    forward?.addEventListener('change', async () => {
+      forward.disabled = true;
+      const result = await postJson('/api/grupuri', { action: 'notificari', groupId, enabled: forward.checked });
+      forward.disabled = false;
+      if (!result.ok) {
+        forward.checked = !forward.checked;
+        show(result.error, true);
+        return;
+      }
+      show(forward.checked ? 'Veți primi și notificările membrilor.' : 'Nu mai primiți notificările membrilor.');
+    });
+
+    const inviteForm = roster.querySelector<HTMLFormElement>('[data-invite]');
+    inviteForm?.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const identifier = String(new FormData(inviteForm).get('identifier') ?? '').trim();
+      const submit = inviteForm.querySelector<HTMLButtonElement>('button[type="submit"]');
+      if (submit) submit.disabled = true;
+      const result = await postJson('/api/grupuri', { action: 'invita', groupId, identifier });
+      if (!result.ok) {
+        show(result.error, true);
+        if (submit) submit.disabled = false;
+        return;
+      }
+      window.location.reload();
+    });
+
+    const requestForm = roster.querySelector<HTMLFormElement>('[data-member-request]');
+    requestForm?.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const data = Object.fromEntries([...new FormData(requestForm).entries()].map(([key, value]) => [key, String(value).trim()]));
+      const submit = requestForm.querySelector<HTMLButtonElement>('button[type="submit"]');
+      if (submit) submit.disabled = true;
+      const result = await postJson('/api/grupuri/cereri', data);
+      if (submit) submit.disabled = false;
+      if (!result.ok) {
+        show(result.error, true);
+        return;
+      }
+      requestForm.reset();
+      show('Cererea a fost trimisă și așteaptă aprobarea parohiei.');
+    });
+  }
+</script>
 
 <style>
   .roster { display: grid; gap: .65rem; min-width: 0; padding-block: .7rem; border-bottom: 1px solid var(--border); }
@@ -114,6 +232,7 @@ const admins = group.people.filter((person) => person.is_admin && person.consent
   .person-name { font-weight: 600; }
   .admin-mark { display: inline-grid; place-items: center; width: 1.2rem; aspect-ratio: 1; border-radius: 50%; background: #238636; color: white; font-size: .72rem; font-weight: 700; }
   .option-check { display: inline-flex; align-items: flex-start; gap: .35rem; font-size: .85rem; }
+  .forward-check { padding: .55rem .7rem; border: 1px solid var(--border); border-radius: .5rem; background: var(--surface-2); }
   .delegation-editor { display: grid; gap: .35rem; width: 100%; font-size: .85rem; }
   .delegation-add select { flex: 1; }
   .delegation-tag { display: inline-flex; align-items: center; gap: .3rem; padding: .2rem .4rem; border: 1px solid var(--border); background: var(--surface-2); }

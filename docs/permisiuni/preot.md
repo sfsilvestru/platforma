@@ -13,7 +13,7 @@ Implicit, aceleași funcții de bază ca un [enoriaș](enorias.md):
 | `cateheza_copii.vizualizare` | Acces la Cateheza copii | activ |
 | `cateheza_adulti.vizualizare` | Acces la Cateheza adulți | planificat |
 | `pomelnic.trimitere` | Trimitere formular pomelnic | planificat |
-| `grupuri_sociale.solicitare` | Solicitare grupuri sociale (doar conturile de enoriaș pot crea grupuri) | activ |
+| `grupuri_sociale.solicitare` | Solicitare grup social sau familie (așteaptă aprobarea parohiei) și cereri de membri noi | activ |
 | `abonamente.vizualizare` | Abonamente proprii și situația plăților | activ |
 | `corespondenta.mesaje` | Căsuța personală de e-mail, căsuțele asignate și mesajele interne | activ |
 

@@ -8,6 +8,9 @@ import '../../styles/developer.css';
 const { supabase, personalData, readOnly, profile, functions } = Astro.locals;
 const result = readOnly ? { data: [], error: null } : await supabase.rpc('my_group_people');
 if (result.error) console.error('Grupurile nu au putut fi încărcate', { code: result.error.code });
+const notificationResult = readOnly ? { data: [], error: null } : await supabase.rpc('group_notification_settings');
+const forwardedGroups = new Set(((notificationResult.data ?? []) as { group_id: string; forward_notifications: boolean }[])
+  .filter((row) => row.forward_notifications).map((row) => row.group_id));
 
 interface GroupPerson {
   group_id: string;
@@ -48,8 +51,7 @@ const familyGroups = groups.filter((group) => group.kind === 'familie');
 const socialGroups = groups.filter((group) => group.kind === 'social');
 const invitations = rows.filter((person) => person.is_me && !person.consented);
 const canManageAll = functions.has('grupuri.gestionare');
-const isAdminViewer = profile?.role === 'preot' || functions.has('familie.administrare') || rows.some((person) => person.is_me && person.is_admin);
-const title = isAdminViewer ? 'Familie și grupuri sociale' : 'Familie și grup social';
+const title = 'Familie și grup social';
 const isCommunityProfile = profile?.role === 'enorias' || profile?.role === 'preot';
 const canRequestSocialGroup = isCommunityProfile && functions.has('grupuri_sociale.solicitare') && socialGroups.length === 0;
 const canCreateFamily = profile?.role === 'enorias' && functions.has('familie.administrare') && familyGroups.length === 0;
@@ -92,7 +94,7 @@ const statusText = status === 'grup-accepta' ? 'Ați intrat în grup.'
       <section class="member-column" aria-labelledby="familie-title">
         <header><h2 id="familie-title">Familie</h2></header>
         {familyGroups.length === 0 && !canCreateFamily && !canRequestFamily && <p class="muted">Nu faceți parte dintr-o familie.</p>}
-        {familyGroups.map((group) => <ParishionerGroupRoster group={group} readOnly={readOnly} />)}
+        {familyGroups.map((group) => <ParishionerGroupRoster group={group} readOnly={readOnly} forwardNotifications={forwardedGroups.has(group.groupId)} />)}
         {canCreateFamily && (
           <form class="create-form" data-action="creeaza-familie">
             <label class="field"><span>Numele familiei</span><input class="input" name="name" required minlength="2" maxlength="80" /></label>
@@ -110,7 +112,7 @@ const statusText = status === 'grup-accepta' ? 'Ați intrat în grup.'
       <section class="member-column" aria-labelledby="social-title">
         <header><h2 id="social-title">Grup social</h2></header>
         {socialGroups.length === 0 && !canRequestSocialGroup && <p class="muted">Nu faceți parte dintr-un grup social.</p>}
-        {socialGroups.map((group) => <ParishionerGroupRoster group={group} readOnly={readOnly} />)}
+        {socialGroups.map((group) => <ParishionerGroupRoster group={group} readOnly={readOnly} forwardNotifications={forwardedGroups.has(group.groupId)} />)}
         {canRequestSocialGroup && (
           <form class="create-form" data-action="solicita-grup">
             <label class="field"><span>Numele grupului</span><input class="input" name="name" required minlength="2" maxlength="80" /></label>

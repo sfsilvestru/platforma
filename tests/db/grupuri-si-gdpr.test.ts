@@ -404,6 +404,31 @@ describe('administrarea globală a familiei și grupurilor sociale', () => {
     expect(await as<{ is_active: boolean }>(
       priestApplicant, 'select is_active from public.my_groups() where group_id = $1', [group],
     )).toEqual([{ is_active: true }]);
+    const request = (await as<{ id: string }>(priestApplicant,
+      'select public.request_group_member($1, $2, null, $3, $4, null, null, null, null, null, null) as id',
+      ['familie', group, seal('Membru Cerut De Preot'), lookup('Membru Cerut De Preot')],
+    ))[0].id;
+    expect((await as<{ request_id: string }>(
+      developer, `select item->>'request_id' as request_id from jsonb_array_elements(public.group_management_snapshot()->'requests') item`,
+    ))).toEqual([{ request_id: request }]);
+  });
+
+  it('primul membru cu acces propriu adăugat de manager devine automat administrator', async () => {
+    const family = (await as<{ id: string }>(developer,
+      'select public.group_management_create_group($1, $2) as id', ['familie', seal('Familia Automată')],
+    ))[0].id;
+    const noAccess = (await as<{ profile_id: string }>(developer,
+      `select * from public.create_profile($1, $2, null, null, null, null, null, null, 'enorias', true)`,
+      [seal('Copil Fără Acces'), lookup('Copil Fără Acces')],
+    ))[0].profile_id;
+    await as(developer, 'select public.group_management_set_member($1, $2, true, false, false)', [family, noAccess]);
+    await as(developer, 'select public.group_management_set_member($1, $2, true, false, false)', [family, relative]);
+    await as(developer, 'select public.group_management_set_member($1, $2, true, false, false)', [family, stranger]);
+    expect((await db.query<{ profile_id: string; is_admin: boolean }>(
+      'select profile_id, is_admin from public.group_members where group_id = $1 order by added_at, is_admin desc', [family],
+    )).rows.map((row) => [row.profile_id, row.is_admin])).toEqual(expect.arrayContaining([
+      [noAccess, false], [relative, true], [stranger, false],
+    ]));
   });
 
   it('protejează snapshot-ul, mută apartenențele și procesează cereri cu sau fără e-mail', async () => {

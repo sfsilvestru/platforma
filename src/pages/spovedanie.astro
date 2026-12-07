@@ -143,7 +143,8 @@ const assignment = ((assignmentResult.data ?? []) as {
   minimum_booking_interval_days: number | null;
   upcoming_other_bookings: number;
 }[])[0];
-const alternateGroupCalendars = groupCalendarOptions.filter((entry) => entry.priest_key !== assignment?.assigned_priest_key);
+const alternateGroupCalendars = groupCalendarOptions.filter((entry) => entry.priest_key !== assignment?.assigned_priest_key
+  && !priests.some((priest) => priest.priest_key === entry.priest_key && priest.can_manage));
 if (Astro.locals.profile?.role === 'enorias' && !assignmentResult.error && !assignment?.assigned_priest_key) {
   return Astro.redirect('/profil?stare=duhovnic-neales');
 }
@@ -159,6 +160,8 @@ const selected = assignmentResult.error && Astro.locals.profile?.role === 'enori
       ?? priests.find((priest) => priest.can_manage)
       ?? priests[0];
 const isDeveloper = Boolean(Astro.locals.profile?.is_developer) && !Astro.locals.readOnly;
+// Pe calendarul duhovnicului unui membru, administratorul grupului programează doar membrii.
+const personalBookingAllowed = Astro.locals.profile?.role !== 'enorias' || selected?.priest_key === assignment?.assigned_priest_key;
 const connectSrc = selected ? realtimeConnectSrc(Astro.locals) : null;
 if (connectSrc) Astro.csp?.insertDirective(connectSrc);
 const requestedDate = Astro.url.searchParams.get('de_la');
@@ -342,23 +345,19 @@ const notices: Record<string, string> = {
         </div>
       )}
       {alternateGroupCalendars.length > 0 && (
-        <nav class="group-calendar-links" aria-label="Calendare ale membrilor delegați">
+        <nav class="group-calendar-links" aria-label="Calendarele membrilor pe care îi puteți programa">
+          {Astro.locals.profile?.role === 'enorias' && assignment?.assigned_priest_key && selected?.priest_key !== assignment.assigned_priest_key && (
+            <a class="btn group-calendar-link own" href={`/spovedanie?preot=${encodeURIComponent(assignment.assigned_priest_key)}&de_la=${startDate}`}>
+              <span>← {assignment.assigned_priest_name ?? 'Calendarul meu'}</span>
+              <small>(calendarul meu)</small>
+            </a>
+          )}
           {alternateGroupCalendars.map((entry) => (
             <a
               class="btn group-calendar-link"
               href={`/spovedanie?preot=${encodeURIComponent(entry.priest_key)}&de_la=${startDate}`}
               aria-current={selected?.priest_key === entry.priest_key ? 'page' : undefined}
             >
-              <span>{entry.priest_name}</span>
-              <small>({entry.members.join(', ')})</small>
-            </a>
-          ))}
-        </nav>
-      )}
-      {alternateGroupCalendars.length > 0 && (
-        <nav class="group-calendar-links" aria-label="Calendare ale membrilor delegați">
-          {alternateGroupCalendars.map((entry) => (
-            <a class="btn group-calendar-link" href={`/spovedanie?preot=${encodeURIComponent(entry.priest_key)}&de_la=${startDate}`}>
               <span>{entry.priest_name}</span>
               <small>({entry.members.join(', ')})</small>
             </a>
@@ -577,7 +576,7 @@ const notices: Record<string, string> = {
                 <fieldset class="holder-choice">
                   <legend data-choice-legend>Pentru cine este programarea?</legend>
                   <div class="holder-options">
-                    <label class="holder-option"><input type="radio" name="pentru" value="personal" checked /><span>PERSONAL</span></label>
+                    {personalBookingAllowed && <label class="holder-option"><input type="radio" name="pentru" value="personal" checked /><span>PERSONAL</span></label>}
                     {members.map((member) => (
                       <label class="holder-option"><input type="radio" name="pentru" value={member.profile_id} /><span>{member.display_name}</span></label>
                     ))}
@@ -796,9 +795,6 @@ const notices: Record<string, string> = {
   .schedule-tools { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.6rem; }
   .schedule-tools:empty { display: none; }
   .requests-toggle { gap: 0.45rem; }
-  .group-calendar-links { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; }
-  .group-calendar-link { display: inline-flex; align-items: baseline; gap: .3rem; min-height: 2rem; padding: .25rem .55rem; font-size: .82rem; }
-  .group-calendar-link small { color: var(--text-muted); font-size: .72rem; }
   .count-badge.pulse { border-color: var(--danger); background: var(--danger); color: #fff; animation: badge-pulse 1.6s ease-out infinite; }
   .count-badge[hidden] { display: none; }
   @keyframes badge-pulse {
@@ -837,8 +833,9 @@ const notices: Record<string, string> = {
   }
   .count-badge { min-width: 1.5rem; padding: 0 0.4rem; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); font-size: 0.8rem; text-align: center; }
   .count-badge.unseen { border-color: var(--danger); background: var(--danger); color: var(--surface); }
-  .group-calendar-links { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; }
-  .group-calendar-link { display: inline-flex; align-items: baseline; gap: .3rem; min-height: 2rem; padding: .25rem .55rem; font-size: .82rem; }
+  .group-calendar-links { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: .45rem; margin-top: .6rem; }
+  .group-calendar-link { display: inline-flex; flex-wrap: wrap; justify-content: center; align-items: baseline; gap: .1rem .3rem; min-height: 2rem; padding: .25rem .6rem; font-size: .82rem; font-weight: 500; }
+  .group-calendar-link[aria-current='page'] { border-color: var(--accent); }
   .group-calendar-link small { color: var(--text-muted); font-size: .72rem; }
   .my-requests { display: grid; gap: 0.5rem; padding: 0.75rem 0.9rem; border: 1px solid var(--border); border-radius: 0.45rem; background: var(--surface); }
   .my-requests h2 { margin: 0; font-size: 1.05rem; }
@@ -1345,6 +1342,7 @@ const notices: Record<string, string> = {
         radio.disabled = radio.value === 'personal' && restricted && current !== 'personal';
         radio.checked = booked ? radio.value === current : radio.value === 'personal' && !radio.disabled;
       }
+      if (!booked && holderRadios.length === 1 && holderRadios[0].value !== 'personal') holderRadios[0].checked = true;
       if (personalNote) personalNote.hidden = !(restricted && current !== 'personal');
       if (choiceLegend) choiceLegend.textContent = booked ? 'Titularul locului' : 'Pentru cine este programarea?';
       if (dialogSubmit) {
