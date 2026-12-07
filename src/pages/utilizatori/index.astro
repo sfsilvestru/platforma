@@ -18,7 +18,8 @@ import '../../styles/developer.css';
 </AppLayout>
 
 <style>
-  .users-page { display: grid; gap: 1.25rem; }
+  /* Fără minmax(0, …) tabelele late ar lărgi coloana grilei peste lățimea ecranului. */
+  .users-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; }
   header :global(.section-heading) { justify-content: flex-start; margin-bottom: 0.25rem; }
   header p { margin: 0; }
 </style>

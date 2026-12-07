@@ -334,19 +334,19 @@ function sendBlocked(row: ManagedUser, kind: SendKind): string | undefined {
                         {fullName(row) && <span class="muted sub">{fullName(row)}</span>}
                         {!isDeveloper && row.role !== 'enorias' && <span class="role-badge">{ROLE_LABELS[row.role]}</span>}
                       </td>
-                      <td class="contact">
+                      <td class="contact" data-label="Contact">
                         {row.email && <span>{row.email}</span>}
                         {row.phone && <span class="muted sub">{row.phone}</span>}
                         {!row.email && !row.phone && <span class="muted">—</span>}
                       </td>
                       {isDeveloper && (
-                        <td>
+                        <td data-label="Rol">
                           <span class:list={['role-badge', `role-${row.role}`]}>{ROLE_LABELS[row.role]}</span>
                           {row.is_admin && <span class="role-badge role-admin">Administrator</span>}
                         </td>
                       )}
                       {isDeveloper && (
-                        <td class="switch-col">
+                        <td class="switch-col" data-label="Familii și grupuri">
                           {row.profile_id && (
                             <label class="switch-label">
                               <input
@@ -364,7 +364,7 @@ function sendBlocked(row: ManagedUser, kind: SendKind): string | undefined {
                         </td>
                       )}
                       {isDeveloper && (
-                        <td class="switch-col">
+                        <td class="switch-col" data-label="Creare utilizatori">
                           {row.profile_id && (
                             <label class="switch-label">
                               <input
@@ -381,8 +381,8 @@ function sendBlocked(row: ManagedUser, kind: SendKind): string | undefined {
                           )}
                         </td>
                       )}
-                      <td><span class:list={['state-pill', `state-${stateTone(row)}`]}>{state}</span></td>
-                      <td>
+                      <td data-label="Stare"><span class:list={['state-pill', `state-${stateTone(row)}`]}>{state}</span></td>
+                      <td class="actions-cell">
                         <div class="row-actions">
                           {row.profile_id ? (
                             <>
@@ -586,6 +586,7 @@ function sendBlocked(row: ManagedUser, kind: SendKind): string | undefined {
 <style>
   .users-admin {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 1.5rem;
   }
 
@@ -770,6 +771,58 @@ function sendBlocked(row: ManagedUser, kind: SendKind): string | undefined {
   .log-toolbar [data-log-delete] { margin-left: auto; }
   .log-head { display: inline-flex; align-items: center; gap: .45rem; white-space: nowrap; }
   .log-filter { display: block; width: min(100%, 11rem); min-width: 6.5rem; min-height: 2rem; margin-top: .3rem; padding-block: .15rem; font-size: .82rem; font-weight: 400; }
+
+  /* Pe ecrane înguste fiecare utilizator devine un card; filtrele pe coloane sunt înlocuite de căutarea generală. */
+  @media (max-width: 760px) {
+    .users-wrap { max-height: none; overflow: visible; border: 0; border-radius: 0; }
+    .users-table, .users-table tbody { display: block; }
+    .users-table thead { display: none; }
+    .users-table tbody { display: grid; gap: .65rem; }
+    .users-table tbody tr {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: .55rem .75rem;
+      padding: .75rem .8rem;
+      border: 1px solid var(--border);
+      border-radius: .7rem;
+      background: var(--surface-2);
+    }
+    .users-table tbody tr.editing { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--surface)); }
+    .users-table tbody tr > th[scope='row'],
+    .users-table tbody tr > td,
+    .users-table tbody tr:hover > *,
+    .users-table tbody tr.editing > * {
+      position: static;
+      grid-column: 1 / -1;
+      min-width: 0;
+      padding: 0;
+      border: 0;
+      background: transparent;
+    }
+    .users-table tbody tr > th[scope='row'] { display: flex; align-items: baseline; gap: .5rem; color: var(--text-muted); font-size: .8rem; font-weight: 600; }
+    .account-id::before { content: 'ID '; font-weight: 500; }
+    .users-table .tag { display: inline; }
+    .users-table tbody tr > td.switch-col { grid-column: auto; display: flex; flex-direction: column; gap: .3rem; text-align: left; }
+    .users-table tbody tr > td.switch-col:not(:has(.switch)) { display: none; }
+    .users-table td[data-label]::before {
+      content: attr(data-label);
+      display: block;
+      margin-bottom: .15rem;
+      color: var(--text-muted);
+      font-size: .72rem;
+      font-weight: 600;
+      letter-spacing: .03em;
+      text-transform: uppercase;
+    }
+    .users-table .user-name { font-size: 1.02rem; }
+    .users-table tbody tr > td.actions-cell { padding-top: .6rem; border-top: 1px solid var(--border); }
+    .row-actions .btn { flex: 1 1 auto; }
+  }
+
+  @media (max-width: 520px) {
+    .actions .btn { flex: 1 1 auto; }
+    .list-search { flex-basis: 100%; max-width: none; }
+  }
 </style>
 
 <script>
