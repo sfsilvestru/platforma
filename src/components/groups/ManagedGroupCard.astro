@@ -8,6 +8,7 @@ interface Member {
   is_admin: boolean;
   consented: boolean;
   approved: boolean;
+  full_label?: string;
 }
 
 interface Group {
@@ -56,7 +57,7 @@ const { group } = Astro.props;
             <span aria-hidden="true">{member.is_admin ? 'A' : 'M'}</span>
             <span class="sr-only">{member.is_admin ? 'Administrator' : 'Membru'}</span>
           </span>
-          <span class="member-name">{member.display_name}</span>
+          <span class="member-name" data-fullname={member.full_label} tabindex="0">{member.display_name}</span>
           <button
             type="button"
             class="chip-action"
@@ -89,24 +90,46 @@ const { group } = Astro.props;
 </article>
 
 <style>
-  .group-card { min-width: 0; border: 1px solid var(--border); border-radius: .6rem; background: var(--surface-2); overflow: hidden; transition: border-color .15s, box-shadow .15s; }
-  .group-card.drop-over { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent); }
-  .group-card-heading { display: flex; align-items: center; gap: .45rem; flex-wrap: wrap; padding: .5rem .6rem; border-bottom: 1px solid var(--border); }
-  .group-card-heading h3 { flex: 1; min-width: 5rem; margin: 0; font-size: .98rem; overflow-wrap: anywhere; }
-  .group-status { color: var(--success, #238636); font-size: .76rem; }
-  .group-status.disabled { color: var(--danger, #c62828); }
-  .icon-action { min-height: 2rem; padding: .22rem .45rem; border: 1px solid var(--border); border-radius: .4rem; background: transparent; color: inherit; font-size: .8rem; cursor: pointer; }
-  .icon-action.danger { color: var(--danger, #c62828); }
-  .group-members { display: flex; flex-wrap: wrap; align-content: start; gap: .35rem; min-height: 2.8rem; padding: .5rem; }
+  .group-card {
+    min-width: 0;
+    border: 1px solid color-mix(in srgb, var(--text) 18%, var(--border));
+    border-radius: .65rem;
+    background: var(--surface);
+    box-shadow: var(--raised, 0 1px 2px rgb(0 0 0 / .28), 0 3px 8px rgb(0 0 0 / .14));
+    overflow: hidden;
+    transition: border-color .15s, box-shadow .15s;
+  }
+  .group-card.drop-over { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 40%, transparent); }
+  .group-card-heading { display: flex; align-items: center; gap: .45rem; flex-wrap: wrap; padding: .5rem .6rem; border-bottom: 1px solid var(--border); background: var(--surface-2); }
+  .group-card-heading h3 { flex: 1; min-width: 5rem; margin: 0; color: var(--text); font-size: 1rem; overflow-wrap: anywhere; }
+  .group-status { color: var(--success); font-size: .76rem; font-weight: 600; }
+  .group-status.disabled { color: var(--danger); }
+  .icon-action { min-height: 2rem; padding: .22rem .45rem; border: 1px solid var(--border); border-radius: .4rem; background: var(--surface); color: var(--text); font-size: .8rem; cursor: pointer; }
+  .icon-action:hover { border-color: var(--accent); }
+  .icon-action.danger { color: var(--danger); }
+  .group-members { display: flex; flex-wrap: wrap; align-content: start; gap: .4rem; min-height: 2.8rem; padding: .55rem; }
   .empty-drop { margin: 0; color: var(--text-muted); font-size: .8rem; }
-  .member-chip { display: inline-flex; align-items: center; gap: .3rem; max-width: 100%; padding: .2rem .25rem .2rem .3rem; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-1); color: var(--text); cursor: grab; }
+  .member-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: .3rem;
+    max-width: 100%;
+    padding: .2rem .25rem .2rem .3rem;
+    border: 1px solid color-mix(in srgb, var(--text) 22%, var(--border));
+    border-radius: 999px;
+    background: var(--surface-2);
+    color: var(--text);
+    box-shadow: 0 1px 2px rgb(0 0 0 / .2);
+    cursor: grab;
+  }
   .member-chip.pending { border-style: dashed; }
-  .member-name { min-width: 0; overflow-wrap: anywhere; font-size: .88rem; }
-  .role-mark { display: inline-grid; flex: none; place-items: center; width: 1.3rem; aspect-ratio: 1; border-radius: 50%; background: #238636; color: #fff; font-size: .72rem; font-weight: 700; }
-  .role-mark.member { background: #e0b000; color: #1d1d1d; }
+  .member-name { min-width: 0; overflow-wrap: anywhere; color: var(--text); font-size: .9rem; font-weight: 650; cursor: help; }
+  .member-name:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: .2rem; }
+  .role-mark { display: inline-grid; flex: none; place-items: center; width: 1.35rem; aspect-ratio: 1; border-radius: 50%; background: #1f7a35; color: #fff; font-size: .72rem; font-weight: 800; }
+  .role-mark.member { background: #e3b100; color: #1d1d1d; }
   .chip-action { display: inline-grid; flex: none; place-items: center; min-width: 1.9rem; min-height: 1.9rem; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--text-muted); cursor: pointer; }
-  .chip-action[aria-checked="true"] { color: #238636; }
-  .chip-action:hover:not(:disabled),.chip-action:focus-visible { background: var(--surface-2); color: var(--text); }
-  .chip-action.remove:hover { color: var(--danger, #c62828); }
+  .chip-action[aria-checked="true"] { color: var(--success); }
+  .chip-action:hover:not(:disabled),.chip-action:focus-visible { background: var(--surface); color: var(--text); }
+  .chip-action.remove:hover { color: var(--danger); }
   .chip-action:disabled { opacity: .45; cursor: not-allowed; }
 </style>

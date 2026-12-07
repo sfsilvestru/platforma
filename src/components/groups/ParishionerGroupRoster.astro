@@ -262,9 +262,9 @@ const notifyReason = (person: GroupPerson) => groupLock ?? pendingReason(person)
   .roster { display: grid; gap: .65rem; min-width: 0; padding-block: .7rem; border-bottom: 1px solid var(--border); }
   .roster h3 { margin: 0; font-size: 1rem; }
   .roster-list { display: grid; gap: .45rem; margin: 0; padding: 0; list-style: none; }
-  .roster-person { display: grid; gap: .45rem; padding: .55rem; border: 1px solid var(--border); background: var(--surface-1); }
+  .roster-person { display: grid; gap: .45rem; padding: .6rem; border: 1px solid var(--border); border-radius: .55rem; background: var(--surface); box-shadow: 0 1px 2px rgb(0 0 0 / .2); }
   .person-name,.member-options,.member-actions,.delegation-add,.delegation-tags { display: flex; align-items: center; gap: .45rem; flex-wrap: wrap; }
-  .person-name { font-weight: 600; }
+  .person-name { color: var(--text); font-weight: 650; }
   .admin-mark { display: inline-grid; place-items: center; width: 1.2rem; aspect-ratio: 1; border-radius: 50%; background: #238636; color: white; font-size: .72rem; font-weight: 700; }
   .option-check { display: inline-flex; align-items: flex-start; gap: .35rem; font-size: .85rem; }
   .option-check:has(input[aria-disabled="true"]) { color: var(--text-muted); cursor: help; }
