@@ -7,7 +7,7 @@ import { loadHiddenComponents } from '../lib/ui/components';
 const { profile, readOnly, personalData } = Astro.locals;
 const isParishioner = profile?.role === 'enorias';
 const hasDatabaseProfile = Boolean(profile && !readOnly);
-const [optionsResult, assignmentResult, personalInfoResult, deletionResult, hiddenComponents] = await Promise.all([
+const [optionsResult, assignmentResult, personalInfoResult, hiddenComponents] = await Promise.all([
   Astro.locals.supabase.rpc('confession_priest_options'),
   isParishioner
     ? Astro.locals.supabase.rpc('confession_my_assignment')
@@ -18,9 +18,6 @@ const [optionsResult, assignmentResult, personalInfoResult, deletionResult, hidd
       .select('display_name, last_name, first_name, email, phone, account_id, is_env_developer')
       .eq('id', profile.id)
       .maybeSingle()
-    : Promise.resolve({ data: null, error: null }),
-  hasDatabaseProfile && profile
-    ? Astro.locals.supabase.rpc('account_deletion_requested_at', { p_profile: profile.id })
     : Promise.resolve({ data: null, error: null }),
   hasDatabaseProfile ? loadHiddenComponents(Astro.locals.supabase) : Promise.resolve(new Set<string>()),
 ]);
@@ -43,8 +40,6 @@ const personalInfo = storedInfo && {
 };
 const canEditPersonalData = Boolean(hasDatabaseProfile && personalInfo && personalData);
 
-const deletionRequestedAt = typeof deletionResult.data === 'string' ? new Date(deletionResult.data) : null;
-const dateFormat = new Intl.DateTimeFormat('ro-RO', { dateStyle: 'long', timeZone: 'Europe/Bucharest' });
 const priests = await revealRows(personalData, (optionsResult.data ?? []) as { priest_key: string; display_name: string }[], 'display_name', 'display_name', { sort: true });
 const [assignment] = await revealRows(personalData, (assignmentResult.data ?? []) as {
   assigned_priest_key: string | null;
@@ -56,8 +51,6 @@ const feedback = Astro.url.searchParams.get('stare');
 const cancelledRaw = Astro.url.searchParams.get('anulate') ?? '';
 const cancelledCount = /^\d+$/.test(cancelledRaw) ? Number(cancelledRaw) : 0;
 const NOTICES: Record<string, { text: string; error?: boolean }> = {
-  'stergere-cerere': { text: 'Cererea de ștergere a contului a fost înregistrată. Parohia o va procesa și vă va contacta dacă este nevoie.' },
-  'stergere-anulare': { text: 'Cererea de ștergere a fost anulată.' },
   'eroare-cont': { text: 'Operația nu a putut fi efectuată. Încercați din nou.', error: true },
   'date-salvate': { text: 'Datele personale au fost actualizate.' },
   'date-nume': { text: 'Numele vizual trebuie să aibă 2–80 de caractere, să conțină litere și să nu fie un e-mail.', error: true },
@@ -223,7 +216,7 @@ const notice = feedback ? NOTICES[feedback] : undefined;
           <p class="eyebrow">Protecția datelor</p>
           <SectionHeading id="data-rights-title" level="h2" title="Datele mele" icon="shield" />
           <p class="muted">
-            Puteți descărca toate datele asociate contului sau puteți cere ștergerea lui.
+            Puteți descărca toate datele asociate contului{isParishioner && ' sau puteți șterge contul'}.
             {!hiddenComponents.has('nota_date.profil') && (
               <>Detalii în <a href="/confidentialitate">nota de informare</a>.</>
             )}
@@ -231,23 +224,19 @@ const notice = feedback ? NOTICES[feedback] : undefined;
         </div>
         <div class="group-actions">
           <a class="btn" href="/api/cont/export" download>Descarcă datele mele (JSON)</a>
-          {deletionRequestedAt ? (
-            <form method="post" action="/api/cont/stergere">
-              <button class="btn" type="submit" name="actiune" value="anulare">Anulează cererea de ștergere</button>
-            </form>
-          ) : (
+          {isParishioner && (
             <form
               method="post"
               action="/api/cont/stergere"
-              data-confirm="Cereți ștergerea definitivă a contului și a tuturor datelor asociate (inclusiv programările)? Cererea poate fi anulată până la procesare."
+              data-confirm="Ștergeți contul? Veți fi deconectat imediat, iar contul nu mai poate fi folosit. Datele se șterg definitiv după 30 de zile; până atunci contul poate fi reactivat doar la cererea către parohie."
             >
-              <button class="btn danger-btn" type="submit" name="actiune" value="cerere">Cere ștergerea contului</button>
+              <button class="btn danger-btn" type="submit" name="actiune" value="sterge">Șterge contul</button>
             </form>
           )}
         </div>
-        {deletionRequestedAt && (
-          <p class="alert" role="status">Cerere de ștergere trimisă la {dateFormat.format(deletionRequestedAt)}; așteaptă procesarea.</p>
-        )}
+        {isParishioner
+          ? <p class="muted">După ștergere, numele de utilizator, e-mailul și telefonul rămân rezervate 30 de zile.</p>
+          : <p class="muted">Pentru ștergerea acestui cont contactați developerul platformei.</p>}
       </section>
     )}
   </section>

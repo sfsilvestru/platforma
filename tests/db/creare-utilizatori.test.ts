@@ -250,7 +250,7 @@ describe('înrolare', () => {
       .toEqual(['inrolare', 'invitatie', 'acceptare', 'stergere']);
   });
 
-  it('cine are drept de creare vede toți utilizatorii (fără developeri) și gestionează enoriașii', async () => {
+  it('cine are drept de creare (fără a fi developer) vede doar enoriașii și îi gestionează', async () => {
     const priest = await createUser(db, 'Pr. Invitator');
     const admin = await createUser(db, 'Pr. Administrator');
     await db.query(`update public.profiles set role = 'preot' where id = any($1::uuid[])`, [[priest, admin]]);
@@ -260,10 +260,11 @@ describe('înrolare', () => {
     const fromPriest = await invite(priest, 'preot@example.test', '1'.repeat(64));
 
     const visible = await listAll(priest);
-    expect(visible.map((row) => row.profile_id)).toEqual(expect.arrayContaining([fromDeveloper.profile_id, fromPriest.profile_id, enorias, moderator, admin]));
+    expect(visible.map((row) => row.profile_id)).toEqual(expect.arrayContaining([fromDeveloper.profile_id, fromPriest.profile_id, enorias, moderator]));
     expect(visible.map((row) => row.profile_id)).not.toContain(developer);
-    expect(visible.find((row) => row.profile_id === admin)?.can_manage).toBe(false);
+    expect(visible.map((row) => row.profile_id)).not.toContain(admin);
     expect(visible.find((row) => row.profile_id === fromDeveloper.profile_id)?.can_manage).toBe(true);
+    expect((await listAll(developer)).map((row) => row.profile_id)).toContain(admin);
 
     await suspend(priest, fromDeveloper.profile_id);
     await send(developer, fromPriest.profile_id, '6'.repeat(64));
@@ -378,6 +379,53 @@ describe('invitația pentru conturile create cu parolă', () => {
 });
 
 describe('jurnalul administrării utilizatorilor', () => {
+  it('modificarea datelor unui enoriaș din listă; non-developerul nu poate modifica preoți', async () => {
+    const priest = await createUser(db, 'Pr. Modificat');
+    await db.query(`update public.profiles set role = 'preot' where id = $1`, [priest]);
+    const update = (actor: string, target: string, name: string, phone: string | null) => asUser(db, actor, (tx) => tx.query(
+      'select public.managed_update_profile($1, $2, $3, $4, $5, null, null, $6, $7)',
+      [target, ...sealed(name), seal('Popescu'), seal('Ion'), ...sealed(phone)],
+    ));
+    await update(moderator, enorias, 'Enoriaș Modificat', '+40722000111');
+    const row = (await db.query<{ display_name: string; phone_lookup: string; last_name: string }>(
+      'select display_name, phone_lookup, last_name from public.profiles where id = $1', [enorias],
+    )).rows[0];
+    expect(row).toEqual({ display_name: seal('Enoriaș Modificat'), phone_lookup: lookup('+40722000111'), last_name: seal('Popescu') });
+    await expect(update(moderator, priest, 'Pr. Alt Nume', null)).rejects.toThrow(/Neautorizat/);
+    await expect(update(moderator, moderator, 'Eu Însumi', null)).rejects.toThrow(/invalid/);
+    await expect(update(moderator, enorias, 'Dezvoltator', null)).rejects.toThrow();
+    await update(developer, priest, 'Pr. Alt Nume', null);
+    expect((await asUser(db, developer, async (tx) => (await tx.query<{ action: string }>(
+      'select action from public.developer_user_admin_log_list(10) where target_account_id is not null',
+    )).rows)).map((entry) => entry.action)).toContain('modificare');
+  });
+
+  it('enoriașul își șterge contul: inactiv 30 de zile, numele rămâne rezervat, developerul îl reactivează sau îl șterge', async () => {
+    await asUser(db, enorias, (tx) => tx.query('select public.delete_own_account($1)', [enorias]));
+    expect((await db.query<{ is_active: boolean }>('select is_active from public.profiles where id = $1', [enorias])).rows)
+      .toEqual([{ is_active: false }]);
+    await expect(createProfile(moderator, 'Enoriaș Test')).rejects.toThrow();
+    expect((await listAll(moderator)).map((row) => row.profile_id)).not.toContain(enorias);
+    await expect(asUser(db, moderator, (tx) => tx.query('select * from public.developer_deleted_accounts()'))).rejects.toThrow(/Neautorizat/);
+    expect((await asUser(db, developer, async (tx) => (await tx.query<{ profile_id: string }>(
+      'select profile_id from public.developer_deleted_accounts()',
+    )).rows))).toEqual([{ profile_id: enorias }]);
+
+    await asUser(db, developer, (tx) => tx.query('select public.developer_reactivate_account($1)', [enorias]));
+    expect((await db.query<{ is_active: boolean }>('select is_active from public.profiles where id = $1', [enorias])).rows)
+      .toEqual([{ is_active: true }]);
+
+    await asUser(db, enorias, (tx) => tx.query('select public.delete_own_account($1)', [enorias]));
+    await db.query(`update public.profiles set self_deleted_at = now() - interval '31 days' where id = $1`, [enorias]);
+    const purged = await asServer(db, async (tx) => (await tx.query<{ auth_user_id: string }>(
+      'select * from public.purge_self_deleted_accounts(10)',
+    )).rows);
+    expect(purged).toHaveLength(1);
+    expect((await db.query('select 1 from public.profiles where id = $1', [enorias])).rows).toEqual([]);
+    await expect(asUser(db, moderator, (tx) => tx.query('select public.delete_own_account($1)', [developer])))
+      .rejects.toThrow(/Neautorizat/);
+  });
+
   it('developerul gestionează accesul global la grupuri și șterge doar intrările selectate din jurnal', async () => {
     await asUser(db, developer, (tx) => tx.query(
       "select public.set_user_function($1, 'grupuri.gestionare', true)", [enorias],

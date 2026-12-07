@@ -1,6 +1,6 @@
 import type { APIRoute } from 'astro';
 import { isSameOrigin, jsonResponse, personalDataUnavailableResponse, rpcErrorResponse } from '../../../lib/http';
-import { sealWithLookup, sealedIdentityParams } from '../../../lib/personal-data/cipher';
+import { GROUP_NAME_TAKEN_CODE, sealWithLookup, sealedIdentityParams } from '../../../lib/personal-data/cipher';
 
 interface LegacyRow {
   source: 'profil' | 'invitatie';
@@ -58,5 +58,20 @@ export const POST: APIRoute = async ({ request, url, locals }) => {
     }
   }
 
-  return jsonResponse({ ok: true, profiles, invitations, conflicts });
+  let groups = 0;
+  const groupConflicts: string[] = [];
+  const { data: groupRows, error: groupsError } = await locals.supabase.rpc('developer_groups_missing_name_lookup', { p_limit: 500 });
+  if (groupsError) return rpcErrorResponse(groupsError);
+  for (const group of (groupRows ?? []) as { group_id: string; name: string }[]) {
+    const name = await cipher.open('group_name', group.name);
+    const { error: lookupError } = await locals.supabase.rpc('developer_set_group_name_lookup', {
+      p_group: group.group_id,
+      p_name_lookup: await cipher.lookup('group_name', name),
+    });
+    if (lookupError?.code === GROUP_NAME_TAKEN_CODE) groupConflicts.push(name);
+    else if (lookupError) return rpcErrorResponse(lookupError);
+    else groups += 1;
+  }
+
+  return jsonResponse({ ok: true, profiles, invitations, conflicts, groups, groupConflicts });
 };

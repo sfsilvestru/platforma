@@ -15,7 +15,7 @@ Rol de bază pentru membrii comunității. Contul se creează doar prin invitaț
 | `abonamente.vizualizare` | Abonamente proprii și situația plăților | activ |
 | `corespondenta.mesaje` | Mesaje interne cu preoții și căsuțele de e-mail asignate | activ |
 
-Poate primi de la un preot cu `familie.acordare` (sau de la developer):
+Poate primi de la developer:
 
 | Cheie | Funcție | Stare |
 | --- | --- | --- |
@@ -28,7 +28,7 @@ Developerul îi poate acorda explicit și funcția `grupuri.gestionare` pentru p
 - Vede doar propriul profil; nu vede lista celorlalți utilizatori.
 - Pagina „Familie și grup social” (`/grupuri`) are două coloane: familia și grupul social. Fără familie, poate solicita una: familia apare imediat cu mesajul că așteaptă aprobarea parohiei și ajunge în „Cereri și atenționări” la utilizatorii cu `grupuri.gestionare`. Poate administra familia sau grupul din care face parte ca administrator; grupul se șterge când nu mai are administratori. Poate cere adăugarea unui membru din `/grupuri` (după aprobarea grupului); cererile se aprobă de utilizatorii cu `grupuri.gestionare`. Ca administrator poate invita un enoriaș cu cont după e-mail, numele vizual exact, telefon sau ID (`public.invite_existing_to_group`, `public.invite_existing_to_group_by_lookup`) și poate alege, pentru fiecare membru, să primească și notificările acestuia (`public.set_group_member_notifications`). Opțiunile pe care nu le poate schimba își arată motivul la trecerea cursorului sau la atingere. Utilizatorii existenți acceptă invitația din aceeași pagină; cei adăugați de un utilizator cu `grupuri.gestionare` intră direct. Un enoriaș poate face parte dintr-o singură familie și dintr-un singur grup social.
 - Ca administrator de grup, dacă un membru l-a delegat și are alt duhovnic, vede în `/spovedanie`, sub numele calendarului propriu, butoane mai mici cu calendarul acelui duhovnic și, în paranteză, membrii pentru care îl folosește; acolo programează doar membrii.
-- Din profil își poate descărca datele (JSON) și poate cere ștergerea contului.
+- Din profil își poate descărca datele (JSON) și își poate șterge contul: devine inactiv imediat, numele de utilizator, e-mailul și telefonul rămân rezervate 30 de zile (timp în care doar developerul îl poate reactiva), apoi datele se șterg definitiv. La fel poate șterge contul unui membru fără acces propriu pe care îl reprezintă.
 - Din profil își modifică datele personale (nume vizual, nume de familie, prenume, telefon, e-mail); schimbarea numelui vizual, a e-mailului sau a telefonului (identificatori de autentificare) cere parola curentă.
 - În `/abonamente` cere abonarea la serviciile parohiei (de exemplu ziarul „Lumina”) și vede, pentru abonamentele proprii, până când sunt plătite, restanța și istoricul plăților. Plățile se înregistrează de parohie.
 - În `/cateheza-copii` se înscrie pe sine sau, dacă administrează o familie ori un grup social, înscrie membrii reprezentați la o grupă de cateheză; vede apoi, pentru fiecare copil, următoarea întâlnire a fiecărei grupe. Ca membru al grupului din care a fost ales un copil, vede înscrierea și primește notificarea la publicarea întâlnirilor; poate renunța la aceste notificări, de la toți membrii sau doar de la cei aleși.

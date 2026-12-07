@@ -132,8 +132,9 @@
     </ol>
     <h3>6.4 Sarcina programată</h3>
     <p>
-      Cron Trigger-ul din <code>wrangler.jsonc</code> (la 5 minute) trimite în fundal anunțurile prin e-mail (câte 40) și șterge din R2
-      originalele mesajelor șterse definitiv. Local: <code>npx wrangler dev --test-scheduled</code>, apoi <code>/__scheduled</code>.
+      Cron Trigger-ele din <code>wrangler.jsonc</code>: la 5 minute trimite în fundal anunțurile prin e-mail (câte 40) și șterge din R2
+      originalele mesajelor șterse definitiv; zilnic (03:30 UTC) șterge definitiv conturile șterse de utilizatori de peste 30 de zile.
+      Local: <code>npx wrangler dev --test-scheduled</code>, apoi <code>/__scheduled</code> (cu <code>?cron=30+3+*+*+*</code> pentru ștergerea conturilor).
     </p>
   </details>
 

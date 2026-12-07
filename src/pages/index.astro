@@ -11,6 +11,7 @@ const ERRORS: Record<string, string> = {
   blocat: 'Prea multe încercări eșuate. Autentificarea de pe această conexiune este blocată temporar; reîncercați peste 10 minute.',
 };
 const error = ERRORS[Astro.url.searchParams.get('eroare') ?? ''];
+const accountDeleted = Astro.url.searchParams.get('stare') === 'cont-sters';
 
 const [oauthResult, hiddenComponents] = await Promise.all([
   Astro.locals.supabase.rpc('enabled_oauth_providers'),
@@ -46,6 +47,15 @@ const visibleProviders = providers.filter((provider) => enabledProviders.has(pro
         error && (
           <p class="alert alert-error" role="alert">
             {error}
+          </p>
+        )
+      }
+
+      {
+        accountDeleted && (
+          <p class="alert" role="status">
+            Contul a fost șters și nu mai poate fi folosit. Datele se elimină definitiv după 30 de zile; până atunci contul
+            poate fi reactivat doar la cererea către parohie.
           </p>
         )
       }

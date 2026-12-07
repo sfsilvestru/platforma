@@ -47,7 +47,19 @@ const notifyReason = (person: GroupPerson) => groupLock ?? pendingReason(person)
 ---
 
 <section class="roster" data-roster data-group={group.groupId} data-kind={group.kind}>
-  <h3>{group.name}</h3>
+  <div class="roster-title">
+    <h3>{group.name}</h3>
+    {viewerIsAdmin && !readOnly && <button type="button" class="btn small-btn" data-rename-toggle aria-expanded="false">Redenumește</button>}
+  </div>
+  {viewerIsAdmin && !readOnly && (
+    <form class="rename-form" data-rename-form hidden>
+      <label class="field"><span>Noul nume {group.kind === 'familie' ? 'al familiei' : 'al grupului'}</span><input class="input" name="name" required minlength="2" maxlength="80" value={group.name} /></label>
+      <div class="member-actions">
+        <button class="btn btn-primary small-btn" type="submit">Salvează</button>
+        <button class="btn small-btn" type="button" data-rename-cancel>Renunță</button>
+      </div>
+    </form>
+  )}
   <p class="alert" role="status" aria-live="polite" hidden data-roster-feedback></p>
   {group.status === 'in_asteptare' && <p class="muted">Grupul așteaptă aprobarea parohiei.</p>}
   {!group.is_active && group.status === 'aprobat' && <p class="muted">Grup dezactivat sau fără administrator activ.</p>}
@@ -94,7 +106,7 @@ const notifyReason = (person: GroupPerson) => groupLock ?? pendingReason(person)
               <label for={`delegare-${group.groupId}`}>Poți fi programat la spovedanie de către:</label>
               <div class="delegation-add">
                 <select class="input" id={`delegare-${group.groupId}`} data-delegation-select disabled={readOnly || !group.is_active}>
-                  <option value="">Alege administrator</option>
+                  <option value="" data-placeholder>Alege dintre administratorii de grup</option>
                   {admins.filter((admin) => admin.profile_id !== person.profile_id && !person.delegated_admins.includes(admin.profile_id)).map((admin) => (
                     <option value={admin.profile_id}>{admin.display_name}</option>
                   ))}
@@ -121,7 +133,7 @@ const notifyReason = (person: GroupPerson) => groupLock ?? pendingReason(person)
     <form class="member-request" data-invite>
       <h4>Adaugă un enoriaș cu cont</h4>
       <p class="muted">
-        E-mailul, numele vizual exact, telefonul sau ID-ul contului. Persoana acceptă invitația din pagina „Familie și grup social”{group.kind === 'social' && ', iar parohia aprobă'}.
+        E-mailul, numele vizual exact, telefonul sau ID-ul contului. Persoana acceptă invitația din pagina „Familie și grup social”.
       </p>
       <label class="field"><span>Identificator</span><input class="input" name="identifier" required maxlength="254" autocomplete="off" /></label>
       <button class="btn btn-primary small-btn" type="submit">Trimite invitația</button>
@@ -194,6 +206,14 @@ const notifyReason = (person: GroupPerson) => groupLock ?? pendingReason(person)
       });
     }
     const delegationSelect = roster.querySelector<HTMLSelectElement>('[data-delegation-select]');
+    const placeholder = delegationSelect?.querySelector<HTMLOptionElement>('[data-placeholder]');
+    const fitPlaceholder = () => {
+      if (delegationSelect && placeholder) {
+        placeholder.textContent = delegationSelect.clientWidth < 320 ? 'Alege' : 'Alege dintre administratorii de grup';
+      }
+    };
+    fitPlaceholder();
+    if (delegationSelect) new ResizeObserver(fitPlaceholder).observe(delegationSelect);
     roster.querySelector<HTMLButtonElement>('[data-delegation-add]')?.addEventListener('click', (event) => {
       if (!delegationSelect?.value) return;
       void act({ action: 'delegare', profileId: delegationSelect.value, enabled: true }, event.currentTarget as HTMLButtonElement);
@@ -224,6 +244,30 @@ const notifyReason = (person: GroupPerson) => groupLock ?? pendingReason(person)
         show(box.checked ? 'Veți primi și notificările acestui membru.' : 'Nu mai primiți notificările acestui membru.');
       });
     }
+
+    const renameToggle = roster.querySelector<HTMLButtonElement>('[data-rename-toggle]');
+    const renameForm = roster.querySelector<HTMLFormElement>('[data-rename-form]');
+    const setRenameOpen = (open: boolean) => {
+      if (!renameForm || !renameToggle) return;
+      renameForm.hidden = !open;
+      renameToggle.setAttribute('aria-expanded', String(open));
+      if (open) renameForm.querySelector<HTMLInputElement>('[name="name"]')?.focus();
+    };
+    renameToggle?.addEventListener('click', () => setRenameOpen(Boolean(renameForm?.hidden)));
+    roster.querySelector<HTMLButtonElement>('[data-rename-cancel]')?.addEventListener('click', () => setRenameOpen(false));
+    renameForm?.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const name = String(new FormData(renameForm).get('name') ?? '').trim();
+      const submit = renameForm.querySelector<HTMLButtonElement>('button[type="submit"]');
+      if (submit) submit.disabled = true;
+      const result = await postJson('/api/grupuri', { action: 'redenumeste', groupId, name });
+      if (!result.ok) {
+        show(result.error, true);
+        if (submit) submit.disabled = false;
+        return;
+      }
+      window.location.reload();
+    });
 
     const inviteForm = roster.querySelector<HTMLFormElement>('[data-invite]');
     inviteForm?.addEventListener('submit', async (event) => {
@@ -261,6 +305,8 @@ const notifyReason = (person: GroupPerson) => groupLock ?? pendingReason(person)
 <style>
   .roster { display: grid; gap: .65rem; min-width: 0; padding-block: .7rem; border-bottom: 1px solid var(--border); }
   .roster h3 { margin: 0; font-size: 1rem; }
+  .roster-title { display: flex; align-items: center; justify-content: space-between; gap: .5rem; flex-wrap: wrap; }
+  .rename-form { display: grid; gap: .5rem; max-width: 26rem; }
   .roster-list { display: grid; gap: .45rem; margin: 0; padding: 0; list-style: none; }
   .roster-person { display: grid; gap: .45rem; padding: .6rem; border: 1px solid var(--border); border-radius: .55rem; background: var(--surface); box-shadow: 0 1px 2px rgb(0 0 0 / .2); }
   .person-name,.member-options,.member-actions,.delegation-add,.delegation-tags { display: flex; align-items: center; gap: .45rem; flex-wrap: wrap; }

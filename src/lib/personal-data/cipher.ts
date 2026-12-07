@@ -18,7 +18,7 @@ export type PersonalField =
   | 'push_subscription'
   | 'confession_request'
   | 'catechesis_coordinator';
-export type LookupField = 'display_name' | 'email' | 'phone' | 'push_endpoint';
+export type LookupField = 'display_name' | 'email' | 'phone' | 'push_endpoint' | 'group_name';
 
 export interface PersonalDataCipher {
   seal(field: PersonalField, plaintext: string): Promise<string>;
@@ -45,6 +45,8 @@ export function normalizeForLookup(field: LookupField, value: string): string {
   const trimmed = value.normalize('NFC').trim();
   if (field === 'display_name') return trimmed.replace(/\s+/g, ' ').toLowerCase();
   if (field === 'email') return trimmed.toLowerCase();
+  // Numele de grup sunt unice indiferent de majuscule, diacritice, spații, puncte, cratime sau underscore.
+  if (field === 'group_name') return trimmed.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[\s._-]+/g, '');
   return trimmed;
 }
 
@@ -151,7 +153,16 @@ export async function sealWithLookup(
   return { value, lookup };
 }
 
-/** Parametrii RPC pentru numele, e-mailul și telefonul unui profil, criptate și cu indexurile de căutare. */
+/** Parametrii RPC pentru numele unui grup nou (criptat + indexul de unicitate). */
+export async function sealedGroupNameParams(cipher: PersonalDataCipher, name: string) {
+  const sealed = await sealWithLookup(cipher, 'group_name', name);
+  return { p_name: sealed.value, p_name_lookup: sealed.lookup };
+}
+
+/** Codul SQL pentru un nume de familie sau grup social deja folosit în platformă. */
+export const GROUP_NAME_TAKEN_CODE = 'GN001';
+export const GROUP_NAME_TAKEN_MESSAGE =
+  'Există deja în platformă o familie sau un grup social cu acest nume (nu contează majusculele, diacriticele, spațiile, punctele, cratimele sau underscore-urile). Alegeți alt nume.';
 export async function sealedIdentityParams(
   cipher: PersonalDataCipher,
   input: { displayName: string | null; email?: string | null; phone?: string | null },

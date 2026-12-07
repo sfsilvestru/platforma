@@ -14,6 +14,7 @@ const { POST: sendInvitation } = await import('../src/pages/api/utilizatori/invi
 const { POST: sendNotice } = await import('../src/pages/api/utilizatori/anunt');
 const { POST: deleteJournal } = await import('../src/pages/api/developer/jurnal');
 const { POST: groupManagement } = await import('../src/pages/api/grupuri/gestionare');
+const { POST: updateUser } = await import('../src/pages/api/utilizatori/modificare');
 
 // Cheie fictivă, doar pentru teste.
 const cipher = createPersonalDataCipher(Buffer.alloc(32, 3).toString('base64'));
@@ -30,6 +31,33 @@ function jsonContext(path: string, body: unknown, locals: Record<string, unknown
 }
 
 describe('endpointuri cu date personale', () => {
+  it('modificarea unui utilizator criptează datele și calculează indexurile', async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: null, error: null });
+    const locals = { supabase: { rpc }, personalData: cipher };
+    const profileId = '00000000-0000-4000-8000-000000000001';
+    const response = await updateUser(jsonContext('/api/utilizatori/modificare', {
+      profileId, displayName: 'Utilizator Fictiv', lastName: 'Popescu', firstName: 'Ana', email: 'fictiv@example.test', phone: '',
+    }, locals));
+    expect(response.status).toBe(200);
+    const [name, params] = rpc.mock.calls[0] as [string, Record<string, string | null>];
+    expect(name).toBe('managed_update_profile');
+    expect(params.p_profile).toBe(profileId);
+    expect(await cipher.open('display_name', params.p_display_name as string)).toBe('Utilizator Fictiv');
+    expect(params.p_email_lookup).toBe(await cipher.lookup('email', 'fictiv@example.test'));
+    expect(params.p_phone).toBeNull();
+    expect((await updateUser(jsonContext('/api/utilizatori/modificare', { profileId: 'x' }, locals))).status).toBe(400);
+  });
+
+  it('redenumirea unui grup trimite numele criptat și indexul de unicitate', async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: null, error: null });
+    const locals = { supabase: { rpc }, personalData: cipher };
+    const groupId = '00000000-0000-4000-8000-000000000002';
+    expect((await groupAction(jsonContext('/api/grupuri', { action: 'redenumeste', groupId, name: 'Familia Nouă' }, locals))).status).toBe(200);
+    expect((await groupManagement(jsonContext('/api/grupuri/gestionare', { action: 'redenumeste-grup', groupId, name: 'Grupul Nou' }, locals))).status).toBe(200);
+    expect(rpc.mock.calls.map(([name]) => name)).toEqual(['rename_group', 'group_management_rename_group']);
+    expect(rpc.mock.calls[0][1].p_name_lookup).toBe(await cipher.lookup('group_name', 'familia noua'));
+  });
+
   it('salvează criptat numele unui calendar de spovedanie', async () => {
     const rpc = vi.fn().mockResolvedValue({ data: null, error: null });
     const locals = { supabase: { rpc }, personalData: cipher };
@@ -84,9 +112,11 @@ describe('endpointuri cu date personale', () => {
     const rpc = vi.fn().mockResolvedValue({ data: 'g1', error: null });
     const locals = { supabase: { rpc }, personalData: cipher };
     expect((await groupAction(jsonContext('/api/grupuri', { action: 'creeaza-familie', name: 'Familia Test' }, locals))).status).toBe(200);
-    const [name, params] = rpc.mock.calls[0] as [string, { p_name: string }];
+    const [name, params] = rpc.mock.calls[0] as [string, { p_name: string; p_name_lookup: string }];
     expect(name).toBe('create_family_group');
     expect(await cipher.open('group_name', params.p_name)).toBe('Familia Test');
+    expect(params.p_name_lookup).toBe(await cipher.lookup('group_name', 'familia-test.'));
+    expect(await cipher.lookup('group_name', 'Ștefănescu Ana')).toBe(await cipher.lookup('group_name', 'stefanescu_ana'));
 
     const invalid = await groupAction(jsonContext('/api/grupuri', { action: 'invita', groupId: '00000000-0000-4000-8000-000000000000', accountId: '12' }, locals));
     expect(invalid.status).toBe(400);

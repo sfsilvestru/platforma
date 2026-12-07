@@ -2,6 +2,9 @@
 const { supabase, readOnly, personalData } = Astro.locals;
 const result = readOnly || !personalData ? null : await supabase.rpc('personal_data_legacy_rows', { p_limit: 200 });
 const noticeResult = readOnly ? null : await supabase.rpc('app_content_get', { p_keys: ['nota_date.personal'] });
+const groupsResult = readOnly || !personalData ? null : await supabase.rpc('developer_groups_missing_name_lookup', { p_limit: 500 });
+if (groupsResult?.error) console.error('Indexul numelor de grup nu a putut fi verificat', { code: groupsResult.error.code });
+const pendingGroups = ((groupsResult?.data ?? []) as unknown[]).length;
 if (result?.error) console.error('Starea criptării nu a putut fi încărcată', { code: result.error.code });
 if (noticeResult?.error) console.error('Nota de informare nu a putut fi încărcată', { code: noticeResult.error.code });
 const pending = (result?.data ?? []) as { source: string }[];
@@ -26,17 +29,22 @@ const notice = (noticeResult?.data as { body: string; updated_at: string }[] | n
   )}
   {result?.error && <p class="alert alert-error dev-feedback" role="alert">Starea nu a putut fi încărcată.</p>}
   {personalData && !result?.error && !readOnly && (
-    pending.length === 0 ? (
+    pending.length === 0 && pendingGroups === 0 ? (
       <p class="alert alert-success dev-feedback" role="status">Toate datele personale sunt criptate.</p>
     ) : (
       <p class="alert dev-feedback" role="status">
-        Rânduri necriptate: {pendingProfiles}{pendingProfiles === 200 ? '+' : ''} profiluri, {pendingInvitations} invitații.
-        Până la criptare, crearea conturilor și invitațiile sunt oprite, iar aceste conturi se pot autentifica doar cu ID-ul contului.
+        {pending.length > 0 && (
+          <>
+            Rânduri necriptate: {pendingProfiles}{pendingProfiles === 200 ? '+' : ''} profiluri, {pendingInvitations} invitații.
+            Până la criptare, crearea conturilor și invitațiile sunt oprite, iar aceste conturi se pot autentifica doar cu ID-ul contului.
+          </>
+        )}
+        {pendingGroups > 0 && ` Familii/grupuri fără index de unicitate a numelui: ${pendingGroups}.`}
       </p>
     )
   )}
   <p class="alert dev-feedback" role="status" aria-live="polite" hidden data-feedback></p>
-  <button type="button" class="btn btn-primary" data-seal disabled={readOnly || !personalData || pending.length === 0}>
+  <button type="button" class="btn btn-primary" data-seal disabled={readOnly || !personalData || (pending.length === 0 && pendingGroups === 0)}>
     Criptează datele existente
   </button>
   <p class="muted dev-note">
@@ -94,9 +102,11 @@ const notice = (noticeResult?.data as { body: string; updated_at: string }[] | n
       return;
     }
     const conflicts = (result.data.conflicts as number[] | undefined) ?? [];
-    feedback.textContent = `Criptate: ${String(result.data.profiles)} profiluri, ${String(result.data.invitations)} invitații.`
-      + (conflicts.length ? ` Conflicte de nume/e-mail/telefon (după normalizare) la conturile: ${conflicts.join(', ')}; corectați-le în SQL și reluați.` : '');
-    if (!conflicts.length) setTimeout(() => window.location.reload(), 2000);
+    const groupConflicts = (result.data.groupConflicts as string[] | undefined) ?? [];
+    feedback.textContent = `Criptate: ${String(result.data.profiles)} profiluri, ${String(result.data.invitations)} invitații; indexate: ${String(result.data.groups ?? 0)} familii/grupuri.`
+      + (conflicts.length ? ` Conflicte de nume/e-mail/telefon (după normalizare) la conturile: ${conflicts.join(', ')}; corectați-le în SQL și reluați.` : '')
+      + (groupConflicts.length ? ` Nume de familii/grupuri duplicate (rămân fără index până la ștergerea sau redenumirea unuia): ${groupConflicts.join(', ')}.` : '');
+    if (!conflicts.length && !groupConflicts.length) setTimeout(() => window.location.reload(), 2000);
   });
 
   const noticeForm = root?.querySelector<HTMLFormElement>('[data-notice-form]');

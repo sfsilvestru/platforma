@@ -1,6 +1,7 @@
 import type { APIRoute } from 'astro';
 import { isSameOrigin, isUuid, jsonResponse, personalDataUnavailableResponse, rpcErrorResponse } from '../../../lib/http';
 import { parseGroupName } from '../../../lib/users/validation';
+import { GROUP_NAME_TAKEN_CODE, GROUP_NAME_TAKEN_MESSAGE, sealedGroupNameParams } from '../../../lib/personal-data/cipher';
 import {
   generateInvitationToken,
   hashInvitationToken,
@@ -22,15 +23,29 @@ export const POST: APIRoute = async ({ request, url, locals }) => {
     const profileId = typeof body.profileId === 'string' && isUuid(body.profileId) ? body.profileId : null;
     const { data, error } = await locals.supabase.rpc('group_management_create_group_with_member', {
       p_kind: body.kind,
-      p_name: await locals.personalData.seal('group_name', name.value),
+      ...await sealedGroupNameParams(locals.personalData, name.value),
       p_profile: profileId,
       p_is_admin: profileId ? body.isAdmin !== false : false,
       p_move: body.move === true,
     });
+    if (error?.code === GROUP_NAME_TAKEN_CODE) return jsonResponse({ error: GROUP_NAME_TAKEN_MESSAGE }, 409);
     if (error) return rpcErrorResponse(error);
     const groupId = data as string | null;
     if (!groupId) return rpcErrorResponse(null);
     return jsonResponse({ ok: true, groupId });
+  }
+
+  if (action === 'redenumeste-grup') {
+    if (!locals.personalData) return personalDataUnavailableResponse();
+    if (!isUuid(body.groupId)) return jsonResponse({ error: 'Cerere invalidă.' }, 400);
+    const name = parseGroupName(body.name);
+    if (!name.ok) return jsonResponse({ error: name.error }, 400);
+    const { error } = await locals.supabase.rpc('group_management_rename_group', {
+      p_group: body.groupId,
+      ...await sealedGroupNameParams(locals.personalData, name.value),
+    });
+    if (error?.code === GROUP_NAME_TAKEN_CODE) return jsonResponse({ error: GROUP_NAME_TAKEN_MESSAGE }, 409);
+    return error ? rpcErrorResponse(error) : jsonResponse({ ok: true });
   }
 
   if (action === 'grup-activ') {

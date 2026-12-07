@@ -1,6 +1,7 @@
 import type { APIRoute } from 'astro';
 import { isSameOrigin, isUuid, jsonResponse, personalDataUnavailableResponse, rpcErrorResponse } from '../../../lib/http';
 import { parseGroupMemberIdentifier, parseGroupName } from '../../../lib/users/validation';
+import { GROUP_NAME_TAKEN_CODE, GROUP_NAME_TAKEN_MESSAGE, sealedGroupNameParams } from '../../../lib/personal-data/cipher';
 
 const MESSAGES: Record<string, Record<string, string>> = {
   '23505': {
@@ -30,8 +31,18 @@ export const POST: APIRoute = async ({ request, url, locals }) => {
       if (!locals.personalData) return personalDataUnavailableResponse();
       const name = parseGroupName(body.name);
       if (!name.ok) return jsonResponse({ error: name.error }, 400);
-      result = await locals.supabase.rpc(action === 'creeaza-familie' ? 'create_family_group' : 'request_social_group', {
-        p_name: await locals.personalData.seal('group_name', name.value),
+      result = await locals.supabase.rpc(action === 'creeaza-familie' ? 'create_family_group' : 'request_social_group',
+        await sealedGroupNameParams(locals.personalData, name.value));
+      break;
+    }
+    case 'redenumeste': {
+      if (!locals.personalData) return personalDataUnavailableResponse();
+      const name = parseGroupName(body.name);
+      if (!isUuid(body.groupId)) return jsonResponse({ error: 'Cerere invalidă.' }, 400);
+      if (!name.ok) return jsonResponse({ error: name.error }, 400);
+      result = await locals.supabase.rpc('rename_group', {
+        p_group: body.groupId,
+        ...await sealedGroupNameParams(locals.personalData, name.value),
       });
       break;
     }
@@ -104,6 +115,7 @@ export const POST: APIRoute = async ({ request, url, locals }) => {
   }
 
   if (result.error) {
+    if (result.error.code === GROUP_NAME_TAKEN_CODE) return jsonResponse({ error: GROUP_NAME_TAKEN_MESSAGE }, 409);
     const message = MESSAGES[result.error.code ?? '']?.[action];
     if (message) return jsonResponse({ error: message }, result.error.code === '22023' ? 400 : 409);
     return rpcErrorResponse(result.error);

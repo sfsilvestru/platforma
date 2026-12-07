@@ -9,13 +9,6 @@ export interface Section {
   hidden?: boolean;
 }
 
-const USERS_PAGE_FUNCTIONS: readonly FunctionKey[] = [
-  'utilizatori.invitare',
-  'utilizatori.creare_manuala',
-  'familie.acordare',
-  'grupuri.aprobare',
-  'utilizatori.stergere',
-];
 const GROUPS_FUNCTIONS: readonly FunctionKey[] = ['familie.administrare', 'grupuri_sociale.solicitare'];
 const USER_CREATION_FUNCTIONS: readonly FunctionKey[] = ['utilizatori.creare_manuala', 'utilizatori.invitare'];
 
@@ -44,7 +37,7 @@ export const SECTIONS: readonly Section[] = [
   { href: '/grupuri', label: 'Familie și grup social', requires: [...GROUPS_FUNCTIONS, 'grupuri.gestionare'] },
   { href: '/api/grupuri/cereri', label: 'API cereri grupuri', requires: GROUPS_FUNCTIONS, hidden: true },
   { href: '/api/grupuri', label: 'API grupuri', requires: GROUPS_FUNCTIONS, hidden: true },
-  { href: '/utilizatori', label: 'Utilizatori', requires: USERS_PAGE_FUNCTIONS },
+  { href: '/utilizatori', label: 'Utilizatori', requires: USER_CREATION_FUNCTIONS },
   { href: '/admin/developer', label: 'Developer', requires: 'dezvoltator.panou', hidden: true },
   { href: '/api/developer/calendar-preot', label: 'Administrare calendare spovedanie', requires: 'dezvoltator.spovedanie', hidden: true },
   { href: '/api/developer', label: 'API developer', requires: 'dezvoltator.panou', hidden: true },
@@ -53,10 +46,8 @@ export const SECTIONS: readonly Section[] = [
   { href: '/api/utilizatori/inrolare', label: 'Înrolare', requires: 'utilizatori.invitare', hidden: true },
   { href: '/api/utilizatori/anunt', label: 'Anunț cont creat', requires: 'utilizatori.invitare', hidden: true },
   { href: '/api/utilizatori/cont', label: 'Administrare conturi', requires: USER_CREATION_FUNCTIONS, hidden: true },
+  { href: '/api/utilizatori/modificare', label: 'Modificare utilizator', requires: USER_CREATION_FUNCTIONS, hidden: true },
   { href: '/api/utilizatori/invitatie-revocare', label: 'Revocare invitație', requires: 'utilizatori.invitare', hidden: true },
-  { href: '/api/utilizatori/administratori-familie', label: 'Administratori familie', requires: 'familie.acordare', hidden: true },
-  { href: '/api/utilizatori/aprobari', label: 'Aprobări grupuri', requires: 'grupuri.aprobare', hidden: true },
-  { href: '/api/utilizatori/stergere', label: 'Ștergere conturi', requires: 'utilizatori.stergere', hidden: true },
 ];
 
 /** Rutele accesibile fără autentificare. Orice altă rută cere un utilizator activ. */

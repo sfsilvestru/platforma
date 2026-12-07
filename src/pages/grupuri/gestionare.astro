@@ -110,6 +110,8 @@ const priests = await revealRows(
   { sort: true },
 );
 let requests = await revealRows(personalData, snapshot.requests, 'requester_name', 'display_name');
+let groupRequests = await revealRows(personalData, snapshot.group_requests, 'name', 'group_name');
+groupRequests = await revealRows(personalData, groupRequests, 'owner_name', 'display_name');
 requests = await revealRows(personalData, requests, 'group_name', 'group_name');
 requests = await revealRows(personalData, requests, 'display_name', 'display_name');
 requests = await revealRows(personalData, requests, 'last_name', 'last_name');
@@ -119,7 +121,7 @@ requests = await revealRows(personalData, requests, 'phone', 'phone');
 const families = groups.filter((group) => group.kind === 'familie');
 const socialGroups = groups.filter((group) => group.kind === 'social');
 const orphans = users.filter((user) => user.orphaned && !user.has_own_access);
-const attentionCount = snapshot.group_requests.length + requests.length + orphans.length;
+const attentionCount = groupRequests.length + requests.length + orphans.length;
 const dateFormat = new Intl.DateTimeFormat('ro-RO', { dateStyle: 'short', timeZone: 'Europe/Bucharest' });
 const formatDate = (value: string) => dateFormat.format(new Date(value));
 // Verde: fără grup; galben: doar familie; roșu: doar grup social; mov: ambele.
@@ -148,7 +150,7 @@ const fullNameLabel = (person: { first_name: string | null; last_name: string | 
       </div>
       {attentionCount === 0 && <p class="muted empty">Nu sunt cereri sau atenționări.</p>}
       <ul class="attention-list">
-        {snapshot.group_requests.map((request) => (
+        {groupRequests.map((request) => (
           <li class="attention-item kind-group">
             <span class="attention-tag">{request.kind === 'familie' ? 'Familie nouă' : 'Grup social nou'}</span>
             <div class="request-copy">
@@ -282,6 +284,17 @@ const fullNameLabel = (person: { first_name: string | null; last_name: string | 
         <div class="dialog-actions">
           <button type="button" class="btn" data-dialog-cancel>Anulează</button>
           <button type="submit" class="btn btn-primary">Creează</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog class="dialog" data-rename-dialog aria-labelledby="rename-title">
+      <form method="dialog" data-rename-form>
+        <h2 id="rename-title">Redenumește</h2>
+        <label class="field" for="rename-name"><span>Noul nume</span><input class="input" id="rename-name" name="name" required minlength="2" maxlength="80" /></label>
+        <div class="dialog-actions">
+          <button type="button" class="btn" data-rename-cancel>Anulează</button>
+          <button type="submit" class="btn btn-primary">Salvează</button>
         </div>
       </form>
     </dialog>
@@ -540,6 +553,27 @@ const fullNameLabel = (person: { first_name: string | null; last_name: string | 
       moveDialog?.close();
     });
   }
+
+  const renameDialog = page?.querySelector<HTMLDialogElement>('[data-rename-dialog]');
+  const renameInput = renameDialog?.querySelector<HTMLInputElement>('[name="name"]');
+  for (const button of page?.querySelectorAll<HTMLButtonElement>('[data-rename-group]') ?? []) {
+    button.addEventListener('click', () => {
+      if (!renameDialog || !renameInput) return;
+      renameDialog.dataset.group = button.dataset.renameGroup ?? '';
+      const title = renameDialog.querySelector<HTMLElement>('h2');
+      if (title) title.textContent = button.dataset.kind === 'familie' ? 'Redenumește familia' : 'Redenumește grupul social';
+      renameInput.value = button.dataset.name ?? '';
+      renameDialog.showModal();
+    });
+  }
+  renameDialog?.querySelector<HTMLButtonElement>('[data-rename-cancel]')?.addEventListener('click', () => renameDialog.close());
+  renameDialog?.querySelector<HTMLFormElement>('[data-rename-form]')?.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const groupId = renameDialog.dataset.group;
+    const name = renameInput?.value.trim() ?? '';
+    renameDialog.close();
+    if (groupId) void send('redenumeste-grup', { groupId, name });
+  });
 
   const placeDialog = page?.querySelector<HTMLDialogElement>('[data-place-dialog]');
   const placeSelect = placeDialog?.querySelector<HTMLSelectElement>('[name="target"]');

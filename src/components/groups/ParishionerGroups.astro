@@ -60,6 +60,7 @@ const status = Astro.url.searchParams.get('stare');
 const statusText = status === 'grup-accepta' ? 'Ați intrat în grup.'
   : status === 'grup-refuza' ? 'Invitația în grup a fost refuzată.'
     : status === 'grup-paraseste' ? 'Ați părăsit grupul.'
+      : status === 'membru-sters' ? 'Contul membrului a fost șters; se elimină definitiv după 30 de zile.'
       : status === 'eroare-cont' ? 'Acțiunea asupra grupului nu a putut fi efectuată.' : null;
 ---
 

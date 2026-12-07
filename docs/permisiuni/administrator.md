@@ -18,15 +18,12 @@ Toate funcțiile de [preot](preot.md), plus implicit toate funcțiile de moderar
 | `privilegii.delegare_moderare` | Delegare funcții de moderare către enoriași | planificat |
 | `familie.administrare` | Administrare familie (fără efect pentru preoți: familiile se creează de enoriași) | activ |
 | `abonamente.gestionare` | Gestionare servicii cu abonare, abonați și plăți | activ |
-| `familie.acordare` | Acordarea dreptului de administrare a familiei | activ |
-| `grupuri.aprobare` | Aprobare grupuri sociale și membri | activ |
-| `utilizatori.stergere` | Procesarea cererilor de ștergere a conturilor (doar enoriași) | activ |
 | `corespondenta.anunturi` | Anunțuri către toți enoriașii (intern și prin e-mail) | activ |
 
 ## Note
 
 - Vede lista tuturor utilizatorilor, toate invitațiile și jurnalul administrării utilizatorilor (cine a creat, invitat, suspendat sau șters pe cine).
-- Pagina `/utilizatori`: conturi noi și invitații, lista utilizatorilor (suspendarea și ștergerea enoriașilor), administratori de familie, aprobări pentru grupuri, cereri de ștergere.
+- Pagina `/utilizatori`: utilizator nou și lista enoriașilor (invitare, modificarea datelor).
 - Pagina `/abonamente/gestionare` (legătura „Gestionare servicii cu abonare” din `/abonamente`): servicii, cereri, abonați, plăți și reamintiri.
 - Poate acorda și retrage funcții de **moderare** doar enoriașilor (nu preoților și nu sieși).
 - Nu are acces la funcțiile de dezvoltare și nu poate schimba roluri sau titluri.

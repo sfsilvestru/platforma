@@ -30,6 +30,7 @@ const { group } = Astro.props;
   <header class="group-card-heading">
     <h3>{group.name}</h3>
     <span class:list={['group-status', { disabled: !group.is_enabled }]}>{group.is_enabled ? 'Activ' : 'Dezactivat'}</span>
+    <button type="button" class="icon-action" data-rename-group={group.group_id} data-name={group.name} data-kind={group.kind} aria-label={`Redenumește ${group.name}`} title="Redenumește">Redenumește</button>
     <button type="button" class="icon-action" data-toggle-enabled={group.group_id} data-enabled={group.is_enabled ? '1' : '0'} aria-label={`${group.is_enabled ? 'Dezactivează' : 'Activează'} ${group.name}`} title={`${group.is_enabled ? 'Dezactivează' : 'Activează'} grupul`}>
       {group.is_enabled ? 'Dezactivează' : 'Activează'}
     </button>
