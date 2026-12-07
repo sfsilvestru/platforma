@@ -45,10 +45,7 @@ export const APP_FUNCTIONS = [
 
   { key: 'utilizatori.invitare', title: 'Invitare utilizatori prin e-mail', section: 'Utilizatori', kind: 'administrare', status: 'activ' },
   { key: 'privilegii.delegare_moderare', title: 'Delegare funcții de moderare către enoriași', section: 'Privilegii', kind: 'administrare', status: 'planificat' },
-  { key: 'familie.acordare', title: 'Acordarea dreptului de administrare a familiei', section: 'Grupuri', kind: 'administrare', status: 'activ' },
-  { key: 'grupuri.aprobare', title: 'Aprobare grupuri sociale și membri', section: 'Grupuri', kind: 'administrare', status: 'activ' },
   { key: 'grupuri.gestionare', title: 'Administrare globală familie și grupuri sociale', section: 'Grupuri', kind: 'administrare', status: 'activ', adminImplicit: false },
-  { key: 'utilizatori.stergere', title: 'Procesarea cererilor de ștergere a conturilor', section: 'Utilizatori', kind: 'administrare', status: 'activ' },
   { key: 'corespondenta.anunturi', title: 'Anunțuri către toți enoriașii (intern și prin e-mail)', section: 'Corespondență', kind: 'administrare', status: 'activ' },
   { key: 'cateheza_copii.gestionare', title: 'Gestionare cateheză copii: programe, întâlniri, înscrieri', section: 'Cateheza copii', kind: 'administrare', status: 'activ', adminImplicit: false },
 

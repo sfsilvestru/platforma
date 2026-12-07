@@ -36,14 +36,13 @@ function localDate(offsetDays = 0): string {
   return `${values.year}-${values.month}-${values.day}`;
 }
 
-const [optionsResult, assignmentResult, sessionsResult, deletionResult] = member
+const [optionsResult, assignmentResult, sessionsResult] = member
   ? await Promise.all([
       supabase.rpc('confession_priest_options'),
       supabase.rpc('confession_assignment_for', { p_profile: memberId }),
       supabase.rpc('confession_sessions_for', { p_profile: memberId, p_from: localDate(), p_until: localDate(28) }),
-      member.has_own_access ? Promise.resolve({ data: null, error: null }) : supabase.rpc('account_deletion_requested_at', { p_profile: memberId }),
     ])
-  : [{ data: [], error: null }, { data: [], error: null }, { data: [], error: null }, { data: null, error: null }];
+  : [{ data: [], error: null }, { data: [], error: null }, { data: [], error: null }];
 const priests = await revealRows(personalData, (optionsResult.data ?? []) as { priest_key: string; display_name: string }[], 'display_name', 'display_name', { sort: true });
 const [assignment] = await revealRows(personalData, (assignmentResult.data ?? []) as {
   assigned_priest_key: string | null;
@@ -52,12 +51,10 @@ const [assignment] = await revealRows(personalData, (assignmentResult.data ?? []
   upcoming_other_bookings: number;
 }[], 'assigned_priest_name', 'display_name');
 const sessions = (sessionsResult.data ?? []) as Session[];
-const deletionRequestedAt = typeof deletionResult.data === 'string' ? new Date(deletionResult.data) : null;
 const loadError = optionsResult.error || assignmentResult.error || sessionsResult.error;
 if (loadError) console.error('Programarea în numele membrului nu a putut fi încărcată', { code: loadError.code });
 
 const dayFormat = new Intl.DateTimeFormat('ro-RO', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
-const dateFormat = new Intl.DateTimeFormat('ro-RO', { dateStyle: 'long', timeZone: 'Europe/Bucharest' });
 const time = (value: string) => value.slice(11, 16);
 function addMinutes(value: string, minutes: number): string {
   const date = new Date(`${value.replace(' ', 'T')}Z`);
@@ -83,8 +80,6 @@ const NOTICES: Record<string, { text: string; error?: boolean }> = {
   interzis: { text: 'Nu aveți permisiunea pentru această acțiune.', error: true },
   invalid: { text: 'Datele trimise nu sunt valide.', error: true },
   eroare: { text: 'Operația nu a putut fi efectuată. Încercați din nou.', error: true },
-  'stergere-cerere': { text: 'Cererea de ștergere a contului membrului a fost înregistrată.' },
-  'stergere-anulare': { text: 'Cererea de ștergere a fost anulată.' },
   'eroare-cont': { text: 'Operația nu a putut fi efectuată. Încercați din nou.', error: true },
 };
 const notice = NOTICES[Astro.url.searchParams.get('stare') ?? ''];
@@ -178,14 +173,11 @@ const notice = NOTICES[Astro.url.searchParams.get('stare') ?? ''];
             <p class="muted">Membrul nu are acces propriu; drepturile privind datele lui personale se exercită prin dumneavoastră.</p>
             <div class="actions">
               <a class="btn" href={`/api/cont/export?membru=${memberId}`} download>Descarcă datele (JSON)</a>
-              <form method="post" action="/api/cont/stergere" data-confirm={deletionRequestedAt ? undefined : 'Cereți ștergerea definitivă a contului membrului și a programărilor lui?'}>
+              <form method="post" action="/api/cont/stergere" data-confirm="Ștergeți contul membrului? Devine inactiv imediat și se șterge definitiv după 30 de zile; până atunci doar parohia îl poate reactiva.">
                 <input type="hidden" name="membru" value={memberId} />
-                {deletionRequestedAt
-                  ? <button class="btn" type="submit" name="actiune" value="anulare">Anulează cererea de ștergere</button>
-                  : <button class="btn danger-btn" type="submit" name="actiune" value="cerere">Cere ștergerea contului</button>}
+                <button class="btn danger-btn" type="submit" name="actiune" value="sterge">Șterge contul membrului</button>
               </form>
             </div>
-            {deletionRequestedAt && <p class="muted">Cerere trimisă la {dateFormat.format(deletionRequestedAt)}; așteaptă procesarea.</p>}
           </section>
         )}
       </>

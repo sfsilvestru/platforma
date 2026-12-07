@@ -21,7 +21,7 @@ Platformă web privată pentru comunitatea Parohiei Sfântul Silvestru din Bucur
 | Configurări OAuth, Brevo, Cloudinary și R2 în panoul developer, secrete criptate în DB | gata; necesită cheia master Worker; conexiunile OAuth și foto rămân de integrat |
 | Criptarea datelor personale (nume vizual, e-mail, telefon, nume de grupuri) în Worker, cu index HMAC pentru autentificare și unicitate | gata, testat pe PGlite; necesită `PERSONAL_DATA_ENCRYPTION_KEY` și criptarea datelor existente din consolă |
 | Grupuri Familie și Social: acord al membrilor, cote și aprobări, conturi noi cu sau fără acces propriu, programare la spovedanie în numele membrilor | gata, testat pe PGlite |
-| Pagina `/utilizatori` (invitații pentru preoții cu funcția, administratori de familie, aprobări, cereri de ștergere) | gata |
+| Pagina `/utilizatori` (utilizator nou și lista enoriașilor pentru cei cu acces acordat de developer) | gata |
 | Drepturi GDPR: export JSON al datelor proprii, cerere și procesare a ștergerii contului, notă de informare | gata; textul Markdown este stocat în baza de date și editat din consola developer → „Date personale”; conținutul trebuie aprobat de Parohie |
 | Avizier (structura paginii: anunțuri stânga, program liturgic dreapta) | doar structura |
 | Abonamente (`/abonamente`, gestionare în `/abonamente/gestionare`): servicii cu abonare (ex. ziarul „Lumina”), cereri și confirmare, plăți înregistrate manual pe perioade, restanțe, livrare la domiciliu cu adresă criptată, e-mail la confirmare și reamintiri de plată | gata, testat pe PGlite; e-mailurile netestate cu Brevo real |
@@ -91,7 +91,7 @@ Din consola developer, primul tab, **Creare și administrare utilizatori** (`/ad
 
 **Înregistrarea prin invitație** este validă doar cu numele vizual, numele de familie și prenumele completate (precompletate, dacă au fost introduse la creare, și modificabile); telefonul este opțional, iar parola se alege atunci. Profilul rezervat devine activ și autentificat automat. ID-urile nu se refolosesc. Dacă trimiterea e-mailului eșuează, invitația nouă este anulată.
 
-**Jurnalul** (`public.user_admin_log`) consemnează crearea, înrolarea, trimiterea invitațiilor, acceptarea, suspendarea, reactivarea și ștergerea (inclusiv procesarea cererilor de ștergere), cu ID-urile contului care a făcut operația și ale contului vizat. Ultimele 100 de operații se afișează sub listă, developerului și administratorilor. După ștergerea unui cont rămân în jurnal doar ID-urile.
+**Jurnalul** (`public.user_admin_log`) consemnează crearea, înrolarea, trimiterea invitațiilor, acceptarea, modificarea datelor, suspendarea, reactivarea, ștergerea și ștergerea făcută de utilizator, cu ID-urile contului care a făcut operația și ale contului vizat. Ultimele 500 de operații se afișează developerului, care le poate filtra și șterge. După ștergerea unui cont rămân în jurnal doar ID-urile.
 
 Regulile sunt aplicate în baza de date (`public.create_profile`, `public.create_enrollment`, `public.managed_users_list`, `public.send_enrollment_invitation`, `public.account_notice_target`, `public.set_account_suspended`, `public.delete_managed_account`, `public.user_admin_log_list`); rolul de preot poate fi ales doar de developer.
 
@@ -105,13 +105,13 @@ Pagina `/grupuri` pentru enoriași și administratori de grup; pagina `/grupuri/
 
 | | Familie | Grup social |
 | --- | --- | --- |
-| Cine îl creează | enoriaș cu `familie.administrare`, acordată de un preot cu `familie.acordare` (de la developer) sau de developer | enoriaș prin cerere (`grupuri_sociale.solicitare`), un singur grup social per persoană |
-| Aprobare grup | dreptul acordat ține loc de aprobare | administrator (`grupuri.aprobare`) sau developer |
-| Enoriaș existent adăugat (după ID, e-mail, nume vizual exact sau telefon) | cere acordul lui din `/grupuri` | cere acordul lui și aprobarea parohiei |
+| Cine îl creează | enoriaș cu `familie.administrare` (de la developer), direct; orice enoriaș sau preot prin cerere; managerul din `/grupuri/gestionare` | enoriaș sau preot prin cerere (`grupuri_sociale.solicitare`); managerul din `/grupuri/gestionare` |
+| Aprobare grup | cererile se aprobă de utilizatorii cu `grupuri.gestionare`; o cerere respinsă șterge grupul | la fel |
+| Enoriaș existent adăugat de administratorul grupului (după ID, e-mail, nume vizual exact sau telefon) | cere acordul lui din `/grupuri` | la fel |
 | Membru nou | cerere din pagina grupului; administratorul o aprobă și poate trimite invitația dacă există e-mail | la fel |
 | Apartenență | o singură familie pe persoană | un singur grup social pe persoană |
 
-Un grup poate avea mai mulți administratori; orice administrator poate adăuga și scoate membri și poate delega administrarea. Grupul este șters când rămâne fără administratori, iar conturile fără acces propriu rămân pe lista orfanilor. Conturile cu acces acceptă invitația în profil; proprietarul contului decide separat ce administratori îl pot programa la spovedanie. Membrii fără acces pot fi programați de toți administratorii când delegarea este activă. Pagina globală are trei coloane (Familii, Enoriași, Grupuri sociale), căutare, drag-and-drop, status de activare și panoul **Cereri și atenționări**. Duplicatele sociale istorice păstrează apartenența cea mai veche și sunt raportate pentru revizuire.
+Un grup poate avea mai mulți administratori; orice administrator poate adăuga și scoate membri și poate delega administrarea. Grupul este șters când rămâne fără administratori, iar conturile fără acces propriu rămân pe lista orfanilor. Conturile cu acces acceptă invitația în profil; proprietarul contului decide separat ce administratori îl pot programa la spovedanie. Membrii fără acces pot fi programați de toți administratorii când delegarea este activă. Pagina globală are trei coloane (Familii, Enoriași, Grupuri sociale), căutare, drag-and-drop, status de activare și panoul **Cereri și atenționări** (familii și grupuri noi, membri noi, orfani – fiecare pe card separat). Membrii adăugați de manager intră direct; managerul este avertizat înainte de mutarea cuiva care e deja într-un grup de același tip. O cerere de grup respinsă șterge grupul.
 
 ### Abonamente
 
@@ -295,7 +295,7 @@ Platforma prelucrează date care pot dezvălui convingeri religioase (programăr
 | Acord și retragerea lui | intrarea într-un grup (și reprezentarea) doar după acceptare din profil; părăsirea grupului oricând |
 | Acces și portabilitate (art. 15, 20) | Profil → „Descarcă datele mele (JSON)” (`/api/cont/export`) |
 | Rectificare (art. 16) | Profil → „Modifică datele personale” (parola curentă pentru identificatorii de autentificare) |
-| Ștergere (art. 17) | cerere din profil, procesată de un administrator (`utilizatori.stergere`) din `/utilizatori`; se șterg profilul, datele legate și contul tehnic |
+| Ștergere (art. 17) | enoriașul își șterge contul din profil: inactiv imediat, reactivabil de developer 30 de zile, apoi șters definitiv (profil, date legate, cont tehnic) de sarcina programată a Workerului |
 | Informare (art. 13) | `/confidentialitate` (publică), cu linkuri din autentificare, invitație și profil – **proiect**, de completat și aprobat |
 | Cookie-uri | doar strict necesare (sesiune, sesiune de urgență, temă); fără analiză sau marketing |
 

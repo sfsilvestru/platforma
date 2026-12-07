@@ -1,5 +1,6 @@
 import { handle } from '@astrojs/cloudflare/handler';
 import { createClient } from '@supabase/supabase-js';
+import { createSupabaseAuthProvider } from './lib/auth/supabase-provider';
 import { createEmailService, loadEmailProvider } from './lib/email/service';
 import { handleCloudflareEmail, runMailMaintenance, type CloudflareEmailMessage } from './lib/mail/cloudflare-inbound';
 import type { InboundDeps } from './lib/mail/inbound';
@@ -8,8 +9,8 @@ import { createPersonalDataCipher } from './lib/personal-data/cipher';
 
 /**
  * Punctul de intrare al Workerului: aplicația Astro (`fetch`), recepția e-mailurilor din Cloudflare Email Routing
- * (`email`) și sarcinile programate ale corespondenței (`scheduled`). Ultimele două nu au sesiune de utilizator și
- * folosesc cheia secretă Supabase.
+ * (`email`) și sarcinile programate (`scheduled`: întreținerea corespondenței și ștergerea definitivă a conturilor șterse
+ * de utilizatori de peste 30 de zile). Ultimele două nu au sesiune de utilizator și folosesc cheia secretă Supabase.
  */
 interface WorkerEnv extends MailWorkerEnv {
   SUPABASE_URL?: string;
@@ -42,6 +43,19 @@ async function mailDeps(env: WorkerEnv): Promise<InboundDeps> {
   };
 }
 
+async function purgeDeletedAccounts(deps: InboundDeps): Promise<void> {
+  const { data, error } = await deps.admin.rpc('purge_self_deleted_accounts', { p_limit: 20 });
+  if (error) throw new Error(`Conturile șterse nu au putut fi eliminate (${error.code})`);
+  const auth = createSupabaseAuthProvider(deps.admin, () => deps.admin);
+  for (const row of (data ?? []) as { auth_user_id: string }[]) {
+    await auth.deleteAccount(row.auth_user_id).catch((accountError: unknown) => console.error('Ștergerea contului tehnic a eșuat', {
+      message: accountError instanceof Error ? accountError.message : 'necunoscut',
+    }));
+  }
+}
+
+const ACCOUNT_PURGE_CRON = '30 3 * * *';
+
 export default {
   fetch: handle,
 
@@ -57,10 +71,11 @@ export default {
     await handleCloudflareEmail(message, deps);
   },
 
-  async scheduled(_controller: unknown, env: WorkerEnv, context: WaitUntilContext): Promise<void> {
+  async scheduled(controller: { cron?: string }, env: WorkerEnv, context: WaitUntilContext): Promise<void> {
+    const daily = controller.cron === ACCOUNT_PURGE_CRON;
     context.waitUntil(
       mailDeps(env)
-        .then((deps) => runMailMaintenance(deps))
+        .then((deps) => (daily ? purgeDeletedAccounts(deps) : runMailMaintenance(deps)))
         .catch((error: unknown) => console.error('Sarcina programată a eșuat', { message: error instanceof Error ? error.message : 'necunoscut' })),
     );
   },

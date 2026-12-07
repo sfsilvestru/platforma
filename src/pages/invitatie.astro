@@ -165,7 +165,8 @@ const error = ERRORS[errorCode];
               <p class="hint">
                 Datele introduse sunt prelucrate conform <a href={`/confidentialitate?retur=${encodeURIComponent(`/invitatie?token=${token}`)}`} data-privacy-link>notei de informare privind datele personale</a>.
               </p>
-              <button type="submit" class="btn btn-primary" data-create-account>Creează contul</button>
+              <button type="submit" class="btn btn-primary" data-create-account data-ready="false">Creează contul</button>
+              <p class="submit-hint" data-submit-hint>Butonul se aprinde după completarea corectă a câmpurilor obligatorii.</p>
             </form>
           </>
         )
@@ -255,6 +256,15 @@ const error = ERRORS[errorCode];
     text-align: center;
     font-size: 0.875rem;
   }
+
+  /* Butonul nu se dezactivează (completarea automată din iOS nu emite mereu evenimente); doar arată când formularul e gata. */
+  [data-create-account] { transition: opacity 0.2s, filter 0.2s, box-shadow 0.2s; }
+  [data-create-account][data-ready='false'] { opacity: 0.55; filter: saturate(0.35); box-shadow: none; }
+  [data-create-account][data-ready='true'] { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent); }
+  .submit-hint { margin: -0.4rem 0 0; color: var(--text-muted); font-size: 0.8rem; text-align: center; }
+  .submit-hint[hidden] { display: none; }
+  .invite-form input:-webkit-autofill { animation: invite-autofill 1ms; }
+  @keyframes invite-autofill { from { opacity: 1; } to { opacity: 1; } }
 </style>
 
 <script>
@@ -263,6 +273,7 @@ const error = ERRORS[errorCode];
   const form = document.querySelector<HTMLFormElement>('[data-invite-form]');
   const button = form?.querySelector<HTMLButtonElement>('[data-create-account]');
   const errorSummary = form?.querySelector<HTMLElement>('[data-form-error]');
+  const submitHint = form?.querySelector<HTMLElement>('[data-submit-hint]');
   const field = (name: string) => form?.elements.namedItem(name) as HTMLInputElement | null;
   const displayName = field('nume');
   const lastName = field('nume_familie');
@@ -299,6 +310,9 @@ const error = ERRORS[errorCode];
       if (status) status.textContent = met ? 'Îndeplinit' : 'Neîndeplinit';
     }
 
+    const ready = invalidFields().length === 0;
+    if (button) button.dataset.ready = String(ready);
+    if (submitHint) submitHint.hidden = ready;
   }
 
   function invalidFields() {
@@ -329,6 +343,10 @@ const error = ERRORS[errorCode];
     }
   });
   form?.addEventListener('change', updateForm);
+  // Completarea automată (iOS/Safari) poate sări peste `input`: reverificăm la ieșirea din câmp, la autofill și la revenire.
+  form?.addEventListener('focusout', updateForm);
+  form?.addEventListener('animationstart', updateForm);
+  window.addEventListener('pageshow', updateForm);
   updateForm();
 
   for (const toggle of form?.querySelectorAll<HTMLButtonElement>('[data-password-toggle]') ?? []) {

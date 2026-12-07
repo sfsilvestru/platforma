@@ -9,7 +9,9 @@ const canCreate = !readOnly && functions.has('utilizatori.creare_manuala');
 const canInvite = !readOnly && functions.has('utilizatori.invitare');
 const canManage = canCreate || canInvite;
 const canChooseRole = Boolean(profile?.is_developer);
-const canViewLog = !readOnly && Boolean(profile?.is_developer || profile?.is_admin);
+const isDeveloper = Boolean(profile?.is_developer);
+// Non-developerii au o pagină simplă: utilizator nou și lista enoriașilor (fără jurnal, suspendare sau ștergere).
+const canViewLog = !readOnly && isDeveloper;
 const emailConfigured = canInvite && (await email.isConfigured());
 
 interface ManagedUser {
@@ -20,6 +22,7 @@ interface ManagedUser {
   last_name: string | null;
   first_name: string | null;
   email: string | null;
+  phone: string | null;
   role: keyof typeof ROLE_LABELS;
   is_admin: boolean;
   pending: boolean;
@@ -35,6 +38,7 @@ interface ManagedUser {
 }
 
 interface LogEntry {
+  id?: number;
   created_at: string;
   action: keyof typeof LOG_ACTIONS;
   actor_account_id: number | null;
@@ -52,16 +56,31 @@ const LOG_ACTIONS = {
   suspendare: 'a suspendat contul',
   reactivare: 'a reactivat contul',
   stergere: 'a șters contul',
+  modificare: 'a modificat datele pentru',
+  autostergere: 'a șters contul (de utilizator) pentru',
 } as const;
-const LOG_LIMIT = 100;
+const LOG_LIMIT = 500;
 const LIST_LIMIT = 500;
+const USER_CREATION_KEYS = ['utilizatori.invitare', 'utilizatori.creare_manuala'];
 
-const [usersResult, logResult] = await Promise.all([
+interface DeletedAccount { profile_id: string; account_id: number; display_name: string; has_own_access: boolean; deleted_at: string; purge_at: string }
+
+const [usersResult, logResult, holdersResult, deletedResult] = await Promise.all([
   canManage ? supabase.rpc('managed_users_list') : Promise.resolve(null),
-  canViewLog ? supabase.rpc('user_admin_log_list', { p_limit: LOG_LIMIT }) : Promise.resolve(null),
+  canViewLog ? supabase.rpc('developer_user_admin_log_list', { p_limit: LOG_LIMIT }) : Promise.resolve(null),
+  isDeveloper && !readOnly
+    ? supabase.rpc('developer_function_holders', { p_keys: ['grupuri.gestionare', ...USER_CREATION_KEYS] })
+    : Promise.resolve(null),
+  isDeveloper && !readOnly ? supabase.rpc('developer_deleted_accounts') : Promise.resolve(null),
 ]);
 if (usersResult?.error) console.error('Lista utilizatorilor nu a putut fi încărcată', { code: usersResult.error.code });
 if (logResult?.error) console.error('Jurnalul nu a putut fi încărcat', { code: logResult.error.code });
+if (holdersResult?.error) console.error('Permisiunile nu au putut fi încărcate', { code: holdersResult.error.code });
+if (deletedResult?.error) console.error('Conturile șterse nu au putut fi încărcate', { code: deletedResult.error.code });
+const holders = (holdersResult?.data ?? []) as { profile_id: string; function_key: string }[];
+const groupManagerIds = new Set(holders.filter((row) => row.function_key === 'grupuri.gestionare').map((row) => row.profile_id));
+const userCreatorIds = new Set(holders.filter((row) => USER_CREATION_KEYS.includes(row.function_key)).map((row) => row.profile_id));
+const deletedAccounts = await revealRows(personalData, (deletedResult?.data ?? []) as DeletedAccount[], 'display_name', 'display_name');
 
 let users = (usersResult?.data ?? []) as ManagedUser[];
 for (const [key, field] of [
@@ -69,6 +88,7 @@ for (const [key, field] of [
   ['last_name', 'last_name'],
   ['first_name', 'first_name'],
   ['email', 'email'],
+  ['phone', 'phone'],
 ] as const) {
   users = await revealRows(personalData, users, key, field);
 }
@@ -86,7 +106,16 @@ function isOpen(row: ManagedUser): boolean {
 }
 
 function fullName(row: ManagedUser): string | null {
-  return [row.last_name, row.first_name].filter(Boolean).join(' ') || null;
+  return [row.first_name, row.last_name].filter(Boolean).join(' ') || null;
+}
+
+/** Tonul etichetei de stare: ok (acceptată/cont activ), wait (în așteptare), warn (expirată/suspendat), muted. */
+function stateTone(row: ManagedUser): 'ok' | 'wait' | 'warn' | 'muted' {
+  if (row.suspended) return 'warn';
+  if (row.pending) return row.expires_at && Date.parse(row.expires_at) <= now ? 'warn' : 'wait';
+  if (row.invitation_accepted_at) return 'ok';
+  if (!row.has_access) return 'muted';
+  return 'ok';
 }
 
 function invitationState(row: ManagedUser): string {
@@ -128,10 +157,10 @@ function sendBlocked(row: ManagedUser, kind: SendKind): string | undefined {
 }
 ---
 
-<div class="users-admin" data-create-users data-can-create={canCreate ? '1' : '0'} data-can-invite={canInvite ? '1' : '0'}>
-  <section class="card dev-block" aria-labelledby="titlu-utilizator-nou">
-    <h2 id="titlu-utilizator-nou">Utilizator nou</h2>
-    <p class="muted intro">
+<div class="users-admin" data-create-users data-can-create={canCreate ? '1' : '0'} data-can-invite={canInvite ? '1' : '0'} data-is-developer={isDeveloper ? '1' : '0'}>
+  <section class="card dev-block" aria-labelledby="titlu-utilizator-nou" data-form-section>
+    <h2 id="titlu-utilizator-nou" data-form-title>Utilizator nou</h2>
+    <p class="muted intro" data-create-intro>
       <strong>Cu e-mail</strong>, adresa este suficientă: contul primește un ID, iar invitația se pregătește în lista de
       mai jos, de unde se trimite (linkul este valabil {INVITATION_VALID_DAYS} zile). La înregistrare persoana completează
       cel puțin numele vizual, numele de familie și prenumele; câmpurile precompletate aici le poate modifica.
@@ -146,6 +175,10 @@ function sendBlocked(row: ManagedUser, kind: SendKind): string | undefined {
         </p>
       )
     }
+    <p class="alert edit-banner" hidden data-edit-banner>
+      Modificați datele contului <strong data-edit-label></strong>. Rolul se schimbă din matricea de privilegii, iar parola o
+      schimbă doar titularul contului.
+    </p>
     <div class="dev-feedback" hidden data-feedback-wrap="create">
       <p class="alert" role="status" aria-live="polite" data-feedback="create"></p>
       <button type="button" class="btn small-btn" hidden data-reload>Actualizează lista</button>
@@ -176,7 +209,7 @@ function sendBlocked(row: ManagedUser, kind: SendKind): string | undefined {
             <label for="creare-email">E-mail</label>
             <input class="input" id="creare-email" name="email" type="email" maxlength="254" autocomplete="off" />
           </div>
-          <div class="field">
+          <div class="field" data-role-field>
             <label for="creare-rol">Rol de bază</label>
             <select class="input" id="creare-rol" name="role" disabled={!canChooseRole}>
               {Object.entries(ROLE_LABELS).map(([value, label]) => <option value={value}>{label}</option>)}
@@ -200,7 +233,7 @@ function sendBlocked(row: ManagedUser, kind: SendKind): string | undefined {
         </label>
 
         <div class="row password-row">
-          <div class="field">
+          <div class="field" data-password-field>
             <label for="creare-parola">Parolă inițială <span data-password-mark>*</span></label>
             <input
               class="input"
@@ -216,6 +249,7 @@ function sendBlocked(row: ManagedUser, kind: SendKind): string | undefined {
             <span class="hint" id="creare-parola-hint" data-password-hint>Minim {MIN_PASSWORD_LENGTH} caractere, litere mici și mari, cifră și simbol.</span>
           </div>
           <div class="actions">
+            <button type="button" class="btn" hidden data-edit-cancel>Renunță la modificare</button>
             <button type="button" class="btn" data-generate-password>Generează parolă</button>
             <button type="submit" class="btn btn-primary" data-submit>Creează contul</button>
           </div>
@@ -238,95 +272,231 @@ function sendBlocked(row: ManagedUser, kind: SendKind): string | undefined {
       users.length === 0 ? (
         <p class="muted">{readOnly ? 'Indisponibil în modul doar citire.' : 'Nu există utilizatori.'}</p>
       ) : (
-        <div class="dev-table-wrap">
-          <table class="dev-table">
-            <thead>
-              <tr>
-                <th scope="col">ID cont</th>
-                <th scope="col">Nume</th>
-                <th scope="col">Nume vizual</th>
-                <th scope="col">E-mail</th>
-                <th scope="col">Invitație</th>
-                <th scope="col"><span class="sr-only">Acțiuni</span></th>
-              </tr>
-            </thead>
-            <tbody>
-              {users.map((row) => {
-                const who = row.display_name ?? fullName(row) ?? row.email ?? 'această persoană';
-                const kind = sendKind(row);
-                const blocked = sendBlocked(row, kind);
-                const resend = kind === 'invitatie' ? isOpen(row) : Boolean(row.notice_sent_at);
-                return (
-                  <tr data-user={row.profile_id ?? ''}>
-                    <th scope="row">
-                      {row.account_id ?? '—'}
-                      {row.pending && row.account_id && <span class="muted tag">rezervat</span>}
+        <>
+          <div class="list-toolbar">
+            <label class="list-search">
+              <span class="sr-only">Caută utilizatori</span>
+              <input class="input" type="search" placeholder="Caută după ID, nume, e-mail, telefon sau stare" data-users-search />
+            </label>
+            <span class="muted" data-users-count aria-live="polite">{users.length} utilizatori</span>
+          </div>
+          <div class="dev-table-wrap users-wrap">
+            <table class="dev-table users-table">
+              <thead>
+                <tr>
+                  <th scope="col">ID<input class="input col-filter" type="search" placeholder="Filtrează" aria-label="Filtrează după ID" data-users-filter="id" /></th>
+                  <th scope="col">Utilizator<input class="input col-filter" type="search" placeholder="Filtrează" aria-label="Filtrează după nume" data-users-filter="name" /></th>
+                  <th scope="col">Contact<input class="input col-filter" type="search" placeholder="Filtrează" aria-label="Filtrează după e-mail sau telefon" data-users-filter="contact" /></th>
+                  {isDeveloper && (
+                    <th scope="col">
+                      Rol
+                      <select class="input col-filter" aria-label="Filtrează după rol" data-users-filter="role">
+                        <option value="">Toate</option>
+                        {Object.entries(ROLE_LABELS).map(([value, label]) => <option value={value}>{label}</option>)}
+                      </select>
                     </th>
-                    <td>{fullName(row) ?? '—'}</td>
-                    <td>
-                      {row.display_name ?? '—'}
-                      {row.role === 'preot' && (
-                        <span class="muted"> · {row.is_admin ? `${ROLE_LABELS.preot} · Administrator` : ROLE_LABELS.preot}</span>
+                  )}
+                  {isDeveloper && <th scope="col" class="switch-col">Familii și grupuri</th>}
+                  {isDeveloper && <th scope="col" class="switch-col">Creare utilizatori</th>}
+                  <th scope="col">Stare<input class="input col-filter" type="search" placeholder="Filtrează" aria-label="Filtrează după stare" data-users-filter="state" /></th>
+                  <th scope="col"><span class="sr-only">Acțiuni</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                {users.map((row) => {
+                  const who = row.display_name ?? fullName(row) ?? row.email ?? 'această persoană';
+                  const kind = sendKind(row);
+                  const blocked = sendBlocked(row, kind);
+                  const resend = kind === 'invitatie' ? isOpen(row) : Boolean(row.notice_sent_at);
+                  const state = invitationState(row);
+                  return (
+                    <tr
+                      data-user={row.profile_id ?? ''}
+                      data-users-row
+                      data-f-id={String(row.account_id ?? '')}
+                      data-f-name={`${row.display_name ?? ''} ${fullName(row) ?? ''}`.toLocaleLowerCase('ro-RO')}
+                      data-f-contact={`${row.email ?? ''} ${row.phone ?? ''}`.toLocaleLowerCase('ro-RO')}
+                      data-f-role={row.role}
+                      data-f-state={state.toLocaleLowerCase('ro-RO')}
+                      data-display-name={row.display_name ?? ''}
+                      data-last-name={row.last_name ?? ''}
+                      data-first-name={row.first_name ?? ''}
+                      data-email={row.email ?? ''}
+                      data-phone={row.phone ?? ''}
+                      data-pending={row.pending ? '1' : '0'}
+                    >
+                      <th scope="row">
+                        <span class="account-id">{row.account_id ?? '—'}</span>
+                        {row.pending && row.account_id && <span class="muted tag">rezervat</span>}
+                      </th>
+                      <td>
+                        <span class="user-name">{row.display_name ?? '—'}</span>
+                        {fullName(row) && <span class="muted sub">{fullName(row)}</span>}
+                        {!isDeveloper && row.role !== 'enorias' && <span class="role-badge">{ROLE_LABELS[row.role]}</span>}
+                      </td>
+                      <td class="contact">
+                        {row.email && <span>{row.email}</span>}
+                        {row.phone && <span class="muted sub">{row.phone}</span>}
+                        {!row.email && !row.phone && <span class="muted">—</span>}
+                      </td>
+                      {isDeveloper && (
+                        <td>
+                          <span class:list={['role-badge', `role-${row.role}`]}>{ROLE_LABELS[row.role]}</span>
+                          {row.is_admin && <span class="role-badge role-admin">Administrator</span>}
+                        </td>
                       )}
-                    </td>
-                    <td class="email">{row.email ?? '—'}</td>
-                    <td class:list={[{ accepted: Boolean(row.invitation_accepted_at) }]}>{invitationState(row)}</td>
-                    <td>
-                      <div class="row-actions">
-                        {row.profile_id ? (
-                          <>
-                            <button
-                              type="button"
-                              class="btn btn-primary small-btn"
-                              data-send={kind ?? ''}
-                              disabled={Boolean(blocked)}
-                              title={blocked}
-                              aria-label={`${resend ? 'Retrimite' : 'Trimite'} invitația pentru ${who}`}
-                            >
-                              {resend ? 'Retrimite invitația' : 'Trimite invitația'}
+                      {isDeveloper && (
+                        <td class="switch-col">
+                          {row.profile_id && (
+                            <label class="switch-label">
+                              <input
+                                type="checkbox"
+                                role="switch"
+                                class="switch"
+                                data-function-switch="grupuri.gestionare"
+                                data-profile={row.profile_id}
+                                checked={groupManagerIds.has(row.profile_id)}
+                                aria-label={`Administrarea familiilor și grupurilor pentru ${who}`}
+                              />
+                              <span>{groupManagerIds.has(row.profile_id) ? 'Da' : 'Nu'}</span>
+                            </label>
+                          )}
+                        </td>
+                      )}
+                      {isDeveloper && (
+                        <td class="switch-col">
+                          {row.profile_id && (
+                            <label class="switch-label">
+                              <input
+                                type="checkbox"
+                                role="switch"
+                                class="switch"
+                                data-function-switch="creare"
+                                data-profile={row.profile_id}
+                                checked={userCreatorIds.has(row.profile_id)}
+                                aria-label={`Acces la pagina de creare a utilizatorilor pentru ${who}`}
+                              />
+                              <span>{userCreatorIds.has(row.profile_id) ? 'Da' : 'Nu'}</span>
+                            </label>
+                          )}
+                        </td>
+                      )}
+                      <td><span class:list={['state-pill', `state-${stateTone(row)}`]}>{state}</span></td>
+                      <td>
+                        <div class="row-actions">
+                          {row.profile_id ? (
+                            <>
+                              {row.can_manage && (
+                                <button type="button" class="btn small-btn" data-edit aria-label={`Modifică datele pentru ${who}`}>Modifică</button>
+                              )}
+                              <button
+                                type="button"
+                                class="btn btn-primary small-btn"
+                                data-send={kind ?? ''}
+                                disabled={Boolean(blocked)}
+                                title={blocked}
+                                aria-label={`${resend ? 'Retrimite' : 'Trimite'} invitația pentru ${who}`}
+                              >
+                                {resend ? 'Retrimite invitația' : 'Trimite invitația'}
+                              </button>
+                              {isDeveloper && (
+                                <>
+                                  <button
+                                    type="button"
+                                    class="btn small-btn"
+                                    data-suspend={row.suspended ? 'reactiveaza' : 'suspenda'}
+                                    disabled={!row.can_manage}
+                                    aria-label={`${row.suspended ? 'Reactivează' : 'Suspendă'} contul ${who}`}
+                                  >
+                                    {row.suspended ? 'Reactivează' : 'Suspendă'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    class="btn small-btn danger-btn"
+                                    data-delete={row.pending ? 'inrolare' : 'cont'}
+                                    data-name={who}
+                                    disabled={!row.can_manage}
+                                    aria-label={`Șterge contul ${who}`}
+                                  >
+                                    Șterge
+                                  </button>
+                                </>
+                              )}
+                            </>
+                          ) : (
+                            <button type="button" class="btn small-btn" data-revoke={row.invitation_id} aria-label={`Anulează invitația pentru ${who}`}>
+                              Anulează invitația
                             </button>
-                            <button
-                              type="button"
-                              class="btn small-btn"
-                              data-suspend={row.suspended ? 'reactiveaza' : 'suspenda'}
-                              disabled={!row.can_manage}
-                              aria-label={`${row.suspended ? 'Reactivează' : 'Suspendă'} contul ${who}`}
-                            >
-                              {row.suspended ? 'Reactivează' : 'Suspendă'}
-                            </button>
-                            <button
-                              type="button"
-                              class="btn small-btn danger-btn"
-                              data-delete={row.pending ? 'inrolare' : 'cont'}
-                              data-name={who}
-                              disabled={!row.can_manage}
-                              title={row.can_manage ? undefined : 'Nu puteți șterge acest cont.'}
-                              aria-label={`Șterge contul ${who}`}
-                            >
-                              Șterge
-                            </button>
-                          </>
-                        ) : (
-                          <button type="button" class="btn small-btn" data-revoke={row.invitation_id} aria-label={`Anulează invitația pentru ${who}`}>
-                            Anulează invitația
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </>
       )
     }
     <p class="muted dev-note">
-      Developerii nu apar în listă. ID-urile nu se refolosesc după ștergere. Un cont suspendat nu se poate autentifica și
-      nu poate accepta invitația; retrimiterea invalidează linkul anterior. Ștergerea elimină definitiv contul și datele
-      asociate. {users.length >= LIST_LIMIT && `Se afișează cele mai recente ${LIST_LIMIT} de conturi.`}
+      {isDeveloper
+        ? 'Developerii nu apar în listă. ID-urile nu se refolosesc după ștergere. Un cont suspendat nu se poate autentifica și nu poate accepta invitația; retrimiterea invalidează linkul anterior. Ștergerea elimină definitiv contul și datele asociate. Comutatorul „Creare utilizatori” acordă accesul la pagina Utilizatori (invitare și creare manuală).'
+        : 'Lista cuprinde enoriașii. Retrimiterea invitației invalidează linkul anterior.'}
+      {users.length >= LIST_LIMIT && ` Se afișează cele mai recente ${LIST_LIMIT} de conturi.`}
     </p>
   </section>
+
+  {
+    isDeveloper && !readOnly && (
+      <section class="card dev-block" aria-labelledby="titlu-conturi-sterse">
+        <h2 id="titlu-conturi-sterse">Conturi șterse de utilizatori</h2>
+        <p class="muted intro">
+          Enoriașii își pot șterge contul din profil (sau al membrilor fără acces pe care îi reprezintă). Contul devine inactiv,
+          numele de utilizator, e-mailul și telefonul rămân rezervate, iar după 30 de zile datele se șterg definitiv automat.
+          Până atunci contul poate fi reactivat de aici.
+        </p>
+        <p class="alert dev-feedback" role="status" aria-live="polite" hidden data-feedback="deleted"></p>
+        {deletedResult?.error && <p class="alert alert-error dev-feedback" role="alert">Lista nu a putut fi încărcată.</p>}
+        {deletedAccounts.length === 0 ? (
+          <p class="muted">Nu există conturi șterse în așteptare.</p>
+        ) : (
+          <div class="dev-table-wrap">
+            <table class="dev-table">
+              <thead>
+                <tr>
+                  <th scope="col">ID</th>
+                  <th scope="col">Nume vizual</th>
+                  <th scope="col">Șters la</th>
+                  <th scope="col">Ștergere definitivă</th>
+                  <th scope="col"><span class="sr-only">Acțiuni</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                {deletedAccounts.map((account) => (
+                  <tr>
+                    <th scope="row">{account.account_id}</th>
+                    <td>
+                      <span class="user-name">{account.display_name}</span>
+                      {!account.has_own_access && <span class="muted sub">fără acces propriu</span>}
+                    </td>
+                    <td>{formatDate(account.deleted_at)}</td>
+                    <td>{formatDate(account.purge_at)}</td>
+                    <td>
+                      <div class="row-actions">
+                        <button type="button" class="btn btn-primary small-btn" data-deleted-action="reactiveaza" data-profile={account.profile_id}>Reactivează</button>
+                        <button type="button" class="btn small-btn danger-btn" data-deleted-action="sterge" data-profile={account.profile_id} data-name={account.display_name}>Șterge acum</button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    )
+  }
 
   {
     canViewLog && (
@@ -337,6 +507,17 @@ function sendBlocked(row: ManagedUser, kind: SendKind): string | undefined {
             Jurnalul nu a putut fi încărcat.
           </p>
         )}
+        {log.length > 0 && (
+          <div class="log-toolbar">
+            <label class="log-search">
+              <span class="sr-only">Caută în jurnal</span>
+              <input class="input" type="search" placeholder="Caută în jurnal" data-log-search />
+            </label>
+            <span class="muted" data-log-count aria-live="polite">{log.length} înregistrări</span>
+            {isDeveloper && <button type="button" class="btn danger-btn small-btn" data-log-delete disabled>Șterge selectate</button>}
+          </div>
+        )}
+        <p class="alert dev-feedback" role="status" aria-live="polite" hidden data-feedback="log"></p>
         {log.length === 0 ? (
           <p class="muted">Nu există înregistrări.</p>
         ) : (
@@ -344,16 +525,40 @@ function sendBlocked(row: ManagedUser, kind: SendKind): string | undefined {
             <table class="dev-table">
               <thead>
                 <tr>
-                  <th scope="col">Data</th>
-                  <th scope="col">Cine</th>
-                  <th scope="col">Acțiune</th>
-                  <th scope="col">Cont</th>
+                  <th scope="col">
+                    <span class="log-head">
+                      {isDeveloper && <input type="checkbox" data-log-select-all aria-label="Selectează toate înregistrările vizibile" />}
+                      Data
+                    </span>
+                    <input class="input log-filter" type="search" placeholder="Filtrează" aria-label="Filtrează după dată" data-log-filter="date" />
+                  </th>
+                  <th scope="col">Cine<input class="input log-filter" type="search" placeholder="Filtrează" aria-label="Filtrează după cine a făcut operația" data-log-filter="actor" /></th>
+                  <th scope="col">
+                    Acțiune
+                    <select class="input log-filter" aria-label="Filtrează după acțiune" data-log-filter="action">
+                      <option value="">Toate</option>
+                      {Object.entries(LOG_ACTIONS).map(([key, label]) => <option value={key}>{label}</option>)}
+                    </select>
+                  </th>
+                  <th scope="col">Cont<input class="input log-filter" type="search" placeholder="Filtrează" aria-label="Filtrează după cont" data-log-filter="target" /></th>
                 </tr>
               </thead>
               <tbody>
                 {log.map((entry) => (
-                  <tr>
-                    <th scope="row">{formatDate(entry.created_at)}</th>
+                  <tr
+                    data-log-row
+                    data-log-date={formatDate(entry.created_at).toLocaleLowerCase('ro-RO')}
+                    data-log-actor={`${entry.actor_account_id ?? ''} ${entry.actor_display_name ?? ''}`.toLocaleLowerCase('ro-RO')}
+                    data-log-action={entry.action}
+                    data-log-action-label={(LOG_ACTIONS[entry.action] ?? entry.action).toLocaleLowerCase('ro-RO')}
+                    data-log-target={`${entry.target_account_id ?? ''} ${entry.target_display_name ?? ''}`.toLocaleLowerCase('ro-RO')}
+                  >
+                    <th scope="row">
+                      <span class="log-head">
+                        {isDeveloper && entry.id && <input type="checkbox" data-log-select={entry.id} aria-label={`Selectează înregistrarea din ${formatDate(entry.created_at)}`} />}
+                        {formatDate(entry.created_at)}
+                      </span>
+                    </th>
                     <td>
                       {entry.actor_account_id ?? '—'}
                       {entry.actor_display_name && <span class="muted"> · {entry.actor_display_name}</span>}
@@ -370,8 +575,8 @@ function sendBlocked(row: ManagedUser, kind: SendKind): string | undefined {
           </div>
         )}
         <p class="muted dev-note">
-          Ultimele {LOG_LIMIT} operații: creare, înrolare, invitații, suspendare și ștergere (inclusiv procesarea cererilor
-          de ștergere). Vizibil developerului și administratorilor; după ștergere rămân doar ID-urile conturilor.
+          Ultimele {LOG_LIMIT} operații: creare, înrolare, invitații, modificări, suspendare și ștergere (inclusiv conturile
+          șterse de utilizatori). Vizibil și editabil doar de developer. După ștergerea unui cont rămân doar ID-urile.
         </p>
       </section>
     )
@@ -382,6 +587,10 @@ function sendBlocked(row: ManagedUser, kind: SendKind): string | undefined {
   .users-admin {
     display: grid;
     gap: 1.5rem;
+  }
+
+  .users-admin [hidden] {
+    display: none !important;
   }
 
   .intro {
@@ -457,19 +666,88 @@ function sendBlocked(row: ManagedUser, kind: SendKind): string | undefined {
     font-weight: 500;
   }
 
+  .switch-label { display: inline-flex; align-items: center; gap: .45rem; white-space: nowrap; }
+  .switch-col { text-align: center; }
+
+  .list-toolbar { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; margin-bottom: .75rem; }
+  .list-search { flex: 1 1 16rem; max-width: 30rem; }
+  .list-search input { width: 100%; }
+  .col-filter { display: block; width: 100%; min-width: 6.5rem; min-height: 2rem; margin-top: .35rem; padding-block: .15rem; font-size: .82rem; font-weight: 400; }
+  .users-table tbody tr { transition: background-color .12s; }
+  .users-table tbody tr:hover > * { background: color-mix(in srgb, var(--accent) 6%, var(--surface)); }
+  .users-table tbody tr.editing > * { background: color-mix(in srgb, var(--accent) 14%, var(--surface)); }
+  .users-table td, .users-table th { vertical-align: top; }
+  .account-id { font-variant-numeric: tabular-nums; font-weight: 700; }
+  .user-name { display: block; color: var(--text); font-weight: 650; }
+  .sub { display: block; font-size: .8rem; }
+  .contact { overflow-wrap: anywhere; }
+  .contact span { display: block; }
+  .role-badge, .state-pill {
+    display: inline-block;
+    margin: .1rem .25rem .1rem 0;
+    padding: .1rem .5rem;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--surface-2);
+    color: var(--text);
+    font-size: .76rem;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .role-preot { border-color: color-mix(in srgb, var(--accent) 50%, var(--border)); }
+  .role-admin { border-color: color-mix(in srgb, var(--liturgic) 55%, var(--border)); }
+  .state-pill { white-space: normal; }
+  .state-ok { border-color: color-mix(in srgb, var(--success) 60%, var(--border)); background: color-mix(in srgb, var(--success) 14%, var(--surface)); }
+  .state-wait { border-color: color-mix(in srgb, #d8a400 60%, var(--border)); background: color-mix(in srgb, #d8a400 14%, var(--surface)); }
+  .state-warn { border-color: color-mix(in srgb, var(--danger) 60%, var(--border)); background: color-mix(in srgb, var(--danger) 12%, var(--surface)); }
+  .state-muted { color: var(--text-muted); }
+  .users-wrap { max-height: 34rem; }
+  .edit-banner { margin: 0 0 1rem; border-left: 4px solid var(--accent); }
+  [data-form-section].editing { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .dev-table input.switch {
+    appearance: none;
+    position: relative;
+    width: 2.3rem;
+    height: 1.3rem;
+    margin: 0;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--surface-2);
+    transition: background-color 0.15s;
+  }
+
+  .dev-table input.switch::after {
+    content: '';
+    position: absolute;
+    top: 0.12rem;
+    left: 0.12rem;
+    width: 0.95rem;
+    height: 0.95rem;
+    border-radius: 50%;
+    background: var(--text-muted);
+    transition: transform 0.15s;
+  }
+
+  .dev-table input.switch:checked {
+    border-color: var(--accent);
+    background: var(--accent);
+  }
+
+  .dev-table input.switch:checked::after {
+    background: var(--surface);
+    transform: translateX(1rem);
+  }
+
+  .dev-table input.switch:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
   .tag {
     display: block;
     font-size: 0.75rem;
     font-weight: 400;
-  }
-
-  .email {
-    overflow-wrap: anywhere;
-  }
-
-  .accepted {
-    color: var(--success);
-    font-weight: 600;
   }
 
   .row-actions {
@@ -485,6 +763,13 @@ function sendBlocked(row: ManagedUser, kind: SendKind): string | undefined {
   .log-wrap {
     max-height: 24rem;
   }
+
+  .log-toolbar { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; margin-bottom: .65rem; }
+  .log-search { flex: 1 1 14rem; max-width: 24rem; }
+  .log-search input { width: 100%; }
+  .log-toolbar [data-log-delete] { margin-left: auto; }
+  .log-head { display: inline-flex; align-items: center; gap: .45rem; white-space: nowrap; }
+  .log-filter { display: block; width: min(100%, 11rem); min-width: 6.5rem; min-height: 2rem; margin-top: .3rem; padding-block: .15rem; font-size: .82rem; font-weight: 400; }
 </style>
 
 <script>
@@ -518,6 +803,85 @@ function sendBlocked(row: ManagedUser, kind: SendKind): string | undefined {
   const generate = form?.querySelector<HTMLButtonElement>('[data-generate-password]');
   const submitButton = form?.querySelector<HTMLButtonElement>('[data-submit]');
   const reload = root?.querySelector<HTMLButtonElement>('[data-reload]');
+  const formSection = root?.querySelector<HTMLElement>('[data-form-section]');
+  const formTitle = root?.querySelector<HTMLElement>('[data-form-title]');
+  const createIntro = root?.querySelector<HTMLElement>('[data-create-intro]');
+  const editBanner = root?.querySelector<HTMLElement>('[data-edit-banner]');
+  const editLabel = root?.querySelector<HTMLElement>('[data-edit-label]');
+  const editCancel = root?.querySelector<HTMLButtonElement>('[data-edit-cancel]');
+  const passwordField = form?.querySelector<HTMLElement>('[data-password-field]');
+  const roleField = form?.querySelector<HTMLElement>('[data-role-field]');
+  const userRows = [...(root?.querySelectorAll<HTMLTableRowElement>('[data-users-row]') ?? [])];
+  let editingProfile: string | null = null;
+
+  const logRows = [...(root?.querySelectorAll<HTMLTableRowElement>('[data-log-row]') ?? [])];
+  const logSelectAll = root?.querySelector<HTMLInputElement>('[data-log-select-all]');
+  const logDelete = root?.querySelector<HTMLButtonElement>('[data-log-delete]');
+  const logSearch = root?.querySelector<HTMLInputElement>('[data-log-search]');
+  const logCount = root?.querySelector<HTMLElement>('[data-log-count]');
+  const logFilters = [...(root?.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-log-filter]') ?? [])];
+  const normalize = (value: string) => value.trim().toLocaleLowerCase('ro-RO');
+  const rowCheckbox = (row: HTMLTableRowElement) => row.querySelector<HTMLInputElement>('[data-log-select]');
+  // Se șterg doar înregistrările bifate care sunt vizibile cu filtrele curente.
+  const selectedLogIds = () => logRows
+    .filter((row) => !row.hidden && rowCheckbox(row)?.checked)
+    .map((row) => Number(rowCheckbox(row)?.dataset.logSelect))
+    .filter((id) => Number.isSafeInteger(id) && id > 0);
+
+  function filterLog() {
+    const term = normalize(logSearch?.value ?? '');
+    for (const row of logRows) {
+      const fields = {
+        date: row.dataset.logDate ?? '',
+        actor: row.dataset.logActor ?? '',
+        action: row.dataset.logAction ?? '',
+        target: row.dataset.logTarget ?? '',
+      };
+      const matchesFilters = logFilters.every((control) => {
+        const value = normalize(control.value);
+        if (!value) return true;
+        const key = control.dataset.logFilter as keyof typeof fields;
+        return key === 'action' ? fields.action === control.value : fields[key].includes(value);
+      });
+      const text = `${fields.date} ${fields.actor} ${row.dataset.logActionLabel ?? ''} ${fields.target}`;
+      row.hidden = !matchesFilters || Boolean(term && !text.includes(term));
+    }
+    const visible = logRows.filter((row) => !row.hidden);
+    const selected = selectedLogIds().length;
+    if (logCount) {
+      logCount.textContent = `${visible.length} din ${logRows.length} înregistrări${selected ? ` · ${selected} selectate` : ''}`;
+    }
+    if (logSelectAll) {
+      const visibleChecks = visible.map(rowCheckbox).filter((checkbox): checkbox is HTMLInputElement => Boolean(checkbox));
+      logSelectAll.checked = visibleChecks.length > 0 && visibleChecks.every((checkbox) => checkbox.checked);
+      logSelectAll.indeterminate = visibleChecks.some((checkbox) => checkbox.checked) && !logSelectAll.checked;
+    }
+    if (logDelete) logDelete.disabled = selected === 0;
+  }
+  for (const control of logFilters) control.addEventListener(control instanceof HTMLSelectElement ? 'change' : 'input', filterLog);
+  logSearch?.addEventListener('input', filterLog);
+  logSelectAll?.addEventListener('change', () => {
+    for (const row of logRows.filter((item) => !item.hidden)) {
+      const checkbox = rowCheckbox(row);
+      if (checkbox) checkbox.checked = logSelectAll.checked;
+    }
+    filterLog();
+  });
+  for (const checkbox of root?.querySelectorAll<HTMLInputElement>('[data-log-select]') ?? []) {
+    checkbox.addEventListener('change', filterLog);
+  }
+  logDelete?.addEventListener('click', async () => {
+    const ids = selectedLogIds();
+    if (ids.length === 0 || !window.confirm(`Ștergeți definitiv ${ids.length} ${ids.length === 1 ? 'înregistrare' : 'înregistrări'} din jurnal?`)) return;
+    logDelete.disabled = true;
+    const result = await postJson('/api/developer/jurnal', { ids });
+    if (!result.ok) {
+      feedback('log', result.error, false);
+      logDelete.disabled = false;
+      return;
+    }
+    window.location.reload();
+  });
 
   /** Cu e-mail: înrolare (fără parolă), cu excepția explicită; fără e-mail: cont creat cu parolă. */
   function mode(): 'manual' | 'inrolare' | 'fara-acces' {
@@ -527,6 +891,19 @@ function sendBlocked(row: ManagedUser, kind: SendKind): string | undefined {
   }
 
   function updateMode() {
+    for (const element of [passwordField, roleField, generate, createIntro]) {
+      if (element) element.hidden = Boolean(editingProfile);
+    }
+    if (editingProfile) {
+      if (noAccessWrap) noAccessWrap.hidden = true;
+      if (exceptionWrap) exceptionWrap.hidden = true;
+      if (displayNameInput) displayNameInput.required = false;
+      if (submitButton) {
+        submitButton.textContent = 'Salvează modificările';
+        submitButton.disabled = false;
+      }
+      return;
+    }
     const hasEmail = Boolean(emailInput?.value.trim());
     const isParishioner = !roleInput || roleInput.value === 'enorias';
     if (noAccessWrap) noAccessWrap.hidden = !canCreate || !isParishioner;
@@ -590,11 +967,68 @@ function sendBlocked(row: ManagedUser, kind: SendKind): string | undefined {
 
   reload?.addEventListener('click', () => window.location.reload());
 
+  function startEdit(row: HTMLTableRowElement) {
+    if (!form) return;
+    editingProfile = row.dataset.user ?? null;
+    const fill = (name: string, value: string | undefined) => {
+      const element = input(name);
+      if (element) element.value = value ?? '';
+    };
+    fill('displayName', row.dataset.displayName);
+    fill('lastName', row.dataset.lastName);
+    fill('firstName', row.dataset.firstName);
+    fill('email', row.dataset.email);
+    fill('phone', row.dataset.phone);
+    if (noAccess) noAccess.checked = false;
+    if (exception) exception.checked = false;
+    if (formTitle) formTitle.textContent = 'Modifică utilizatorul';
+    if (editLabel) editLabel.textContent = `${row.dataset.displayName || row.dataset.email || ''} (ID ${row.dataset.fId ?? ''})`;
+    if (editBanner) editBanner.hidden = false;
+    if (editCancel) editCancel.hidden = false;
+    formSection?.classList.add('editing');
+    for (const other of userRows) other.classList.toggle('editing', other === row);
+    updateMode();
+    formSection?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    displayNameInput?.focus({ preventScroll: true });
+  }
+
+  function stopEdit() {
+    editingProfile = null;
+    form?.reset();
+    if (formTitle) formTitle.textContent = 'Utilizator nou';
+    if (editBanner) editBanner.hidden = true;
+    if (editCancel) editCancel.hidden = true;
+    formSection?.classList.remove('editing');
+    for (const row of userRows) row.classList.remove('editing');
+    updateMode();
+  }
+  editCancel?.addEventListener('click', stopEdit);
+
   form?.addEventListener('submit', async (event) => {
     event.preventDefault();
     updateMode();
     if (submitButton?.disabled) return;
     const value = (name: string) => input(name)?.value.trim() ?? '';
+    if (editingProfile) {
+      const fieldset = form.querySelector('fieldset');
+      if (fieldset) fieldset.disabled = true;
+      const result = await postJson('/api/utilizatori/modificare', {
+        profileId: editingProfile,
+        displayName: value('displayName'),
+        lastName: value('lastName'),
+        firstName: value('firstName'),
+        email: value('email'),
+        phone: value('phone'),
+      });
+      if (fieldset) fieldset.disabled = false;
+      if (!result.ok) {
+        feedback('create', result.error, false);
+        return;
+      }
+      feedback('create', 'Datele au fost salvate.', true);
+      setTimeout(() => window.location.reload(), 900);
+      return;
+    }
     const role = form.querySelector<HTMLSelectElement>('select[name="role"]')?.value ?? 'enorias';
     const common = {
       displayName: value('displayName'),
@@ -655,6 +1089,7 @@ function sendBlocked(row: ManagedUser, kind: SendKind): string | undefined {
   for (const row of root?.querySelectorAll<HTMLTableRowElement>('tr[data-user]') ?? []) {
     const profileId = row.dataset.user;
     if (!profileId) continue;
+    row.querySelector<HTMLButtonElement>('[data-edit]')?.addEventListener('click', () => startEdit(row));
     const send = row.querySelector<HTMLButtonElement>('[data-send]');
     send?.addEventListener('click', () => {
       const path = send.dataset.send === 'anunt' ? '/api/utilizatori/anunt' : '/api/utilizatori/invitatie';
@@ -676,6 +1111,81 @@ function sendBlocked(row: ManagedUser, kind: SendKind): string | undefined {
         : `Ștergeți definitiv contul ${remove.dataset.name ?? ''} și toate datele asociate? Operația nu poate fi anulată.`;
       if (!window.confirm(question)) return;
       void rowAction(remove, '/api/utilizatori/cont', { action: 'sterge', profileId }, 'Contul a fost șters.');
+    });
+  }
+
+  for (const toggle of root?.querySelectorAll<HTMLInputElement>('[data-function-switch]') ?? []) {
+    toggle.addEventListener('change', async () => {
+      toggle.disabled = true;
+      // „Creare utilizatori” acordă ambele funcții care deschid pagina Utilizatori.
+      const keys = toggle.dataset.functionSwitch === 'creare'
+        ? ['utilizatori.invitare', 'utilizatori.creare_manuala']
+        : [toggle.dataset.functionSwitch ?? ''];
+      let error: string | null = null;
+      for (const functionKey of keys) {
+        const result = await postJson('/api/developer/functie-utilizator', {
+          userId: toggle.dataset.profile,
+          functionKey,
+          granted: toggle.checked,
+        });
+        if (!result.ok) {
+          error = result.error;
+          break;
+        }
+      }
+      if (error) {
+        toggle.checked = !toggle.checked;
+        feedback('list', error, false);
+      } else {
+        const label = toggle.parentElement?.querySelector('span');
+        if (label) label.textContent = toggle.checked ? 'Da' : 'Nu';
+      }
+      toggle.disabled = false;
+    });
+  }
+
+  const usersSearch = root?.querySelector<HTMLInputElement>('[data-users-search]');
+  const usersCount = root?.querySelector<HTMLElement>('[data-users-count]');
+  const usersFilters = [...(root?.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-users-filter]') ?? [])];
+  function filterUsers() {
+    const term = normalize(usersSearch?.value ?? '');
+    let visible = 0;
+    for (const row of userRows) {
+      const fields = {
+        id: row.dataset.fId ?? '',
+        name: row.dataset.fName ?? '',
+        contact: row.dataset.fContact ?? '',
+        role: row.dataset.fRole ?? '',
+        state: row.dataset.fState ?? '',
+      };
+      const matches = usersFilters.every((control) => {
+        const filterValue = normalize(control.value);
+        if (!filterValue) return true;
+        const key = control.dataset.usersFilter as keyof typeof fields;
+        return key === 'role' ? fields.role === control.value : fields[key].includes(filterValue);
+      });
+      row.hidden = !matches || Boolean(term && !Object.values(fields).join(' ').includes(term));
+      if (!row.hidden) visible += 1;
+    }
+    if (usersCount) usersCount.textContent = `${visible} din ${userRows.length} utilizatori`;
+  }
+  usersSearch?.addEventListener('input', filterUsers);
+  for (const control of usersFilters) control.addEventListener(control instanceof HTMLSelectElement ? 'change' : 'input', filterUsers);
+
+  for (const button of root?.querySelectorAll<HTMLButtonElement>('[data-deleted-action]') ?? []) {
+    button.addEventListener('click', async () => {
+      const purge = button.dataset.deletedAction === 'sterge';
+      if (purge && !window.confirm(`Ștergeți definitiv contul ${button.dataset.name ?? ''}? Operația nu poate fi anulată.`)) return;
+      button.disabled = true;
+      const result = await postJson('/api/developer/conturi-sterse', { action: button.dataset.deletedAction, profileId: button.dataset.profile });
+      if (!result.ok) {
+        feedback('deleted', result.error, false);
+        button.disabled = false;
+        return;
+      }
+      const warning = typeof result.data.warning === 'string' ? ` ${result.data.warning}` : '';
+      feedback('deleted', `${purge ? 'Contul a fost șters definitiv.' : 'Contul a fost reactivat.'}${warning}`, true);
+      setTimeout(() => window.location.reload(), warning ? 2500 : 900);
     });
   }
 

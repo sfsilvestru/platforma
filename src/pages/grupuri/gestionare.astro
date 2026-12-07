@@ -2,6 +2,7 @@
 import AppLayout from '../../layouts/AppLayout.astro';
 import SectionHeading from '../../components/SectionHeading.astro';
 import ManagedGroupCard from '../../components/groups/ManagedGroupCard.astro';
+import { FolderInput } from '@lucide/astro';
 import { revealRows } from '../../lib/personal-data/cipher';
 
 const { supabase, personalData, readOnly } = Astro.locals;
@@ -14,6 +15,8 @@ interface ManagedMember {
   profile_id: string;
   account_id: number;
   display_name: string;
+  last_name: string | null;
+  first_name: string | null;
   has_own_access: boolean;
   is_admin: boolean;
   created_by_group: boolean;
@@ -34,11 +37,15 @@ interface ManagedUser {
   profile_id: string;
   account_id: number;
   display_name: string;
+  last_name: string | null;
+  first_name: string | null;
   email: string | null;
   has_own_access: boolean;
   family_group_id: string | null;
   social_group_id: string | null;
   orphaned: boolean;
+  confession_priest_key?: string | null;
+  confession_priest_name?: string | null;
 }
 interface ManagedRequest {
   request_id: string;
@@ -57,7 +64,6 @@ interface ManagedRequest {
   status: 'in_asteptare' | 'acceptata' | 'respinsa';
   created_profile_id: string | null;
 }
-interface Conflict { profile_id: string; kept_group_id: string; removed_group_id: string; recorded_at: string }
 interface GroupRequest {
   group_id: string;
   kind: 'familie' | 'social';
@@ -67,16 +73,45 @@ interface GroupRequest {
   owner_account_id: number;
   requested_at: string;
 }
-interface Snapshot { groups: ManagedGroup[]; group_requests: GroupRequest[]; users: ManagedUser[]; requests: ManagedRequest[]; conflicts: Conflict[] }
+interface Snapshot { groups: ManagedGroup[]; group_requests: GroupRequest[]; users: ManagedUser[]; requests: ManagedRequest[] }
 
-const snapshot = (snapshotResult.data ?? { groups: [], group_requests: [], users: [], requests: [], conflicts: [] }) as Snapshot;
+const snapshot = (snapshotResult.data ?? { groups: [], group_requests: [], users: [], requests: [] }) as Snapshot;
+async function revealNames<T extends { display_name: string; last_name: string | null; first_name: string | null }>(rows: T[]) {
+  let result = await revealRows(personalData, rows, 'display_name', 'display_name');
+  result = await revealRows(personalData, result, 'last_name', 'last_name');
+  return revealRows(personalData, result, 'first_name', 'first_name');
+}
 const groups = await Promise.all(snapshot.groups.map(async (group) => ({
   ...await revealRows(personalData, [group], 'name', 'group_name').then(([row]) => row),
-  members: await revealRows(personalData, group.members, 'display_name', 'display_name'),
+  members: await revealNames(group.members),
 })));
-let users = await revealRows(personalData, snapshot.users, 'display_name', 'display_name');
+let users = await revealNames(snapshot.users);
 users = await revealRows(personalData, users, 'email', 'email');
+const [assignmentResult, priestOptionsResult] = readOnly
+  ? [{ data: [], error: null }, { data: [], error: null }]
+  : await Promise.all([supabase.rpc('group_management_priest_assignments'), supabase.rpc('confession_priest_options')]);
+let assignments = await revealRows(
+  personalData,
+  (assignmentResult.data ?? []) as { profile_id: string; priest_key: string | null; priest_name: string | null }[],
+  'priest_name',
+  'display_name',
+);
+users = users.map((user) => {
+  const assignment = assignments.find((row) => row.profile_id === user.profile_id);
+  return { ...user, confession_priest_key: assignment?.priest_key ?? null, confession_priest_name: assignment?.priest_name ?? null };
+});
+// Duhovnicul se alege doar pentru enoriași (preoții nu au duhovnic asignat în programator).
+const priestAssignable = new Set(assignments.map((row) => row.profile_id));
+const priests = await revealRows(
+  personalData,
+  (priestOptionsResult.data ?? []) as { priest_key: string; display_name: string }[],
+  'display_name',
+  'display_name',
+  { sort: true },
+);
 let requests = await revealRows(personalData, snapshot.requests, 'requester_name', 'display_name');
+let groupRequests = await revealRows(personalData, snapshot.group_requests, 'name', 'group_name');
+groupRequests = await revealRows(personalData, groupRequests, 'owner_name', 'display_name');
 requests = await revealRows(personalData, requests, 'group_name', 'group_name');
 requests = await revealRows(personalData, requests, 'display_name', 'display_name');
 requests = await revealRows(personalData, requests, 'last_name', 'last_name');
@@ -85,17 +120,24 @@ requests = await revealRows(personalData, requests, 'email', 'email');
 requests = await revealRows(personalData, requests, 'phone', 'phone');
 const families = groups.filter((group) => group.kind === 'familie');
 const socialGroups = groups.filter((group) => group.kind === 'social');
-const conflicts = snapshot.conflicts ?? [];
+const orphans = users.filter((user) => user.orphaned && !user.has_own_access);
+const attentionCount = groupRequests.length + requests.length + orphans.length;
 const dateFormat = new Intl.DateTimeFormat('ro-RO', { dateStyle: 'short', timeZone: 'Europe/Bucharest' });
 const formatDate = (value: string) => dateFormat.format(new Date(value));
+// Verde: fără grup; galben: doar familie; roșu: doar grup social; mov: ambele.
+const userColor = (user: ManagedUser) => user.family_group_id && user.social_group_id ? 'purple'
+  : user.family_group_id ? 'yellow' : user.social_group_id ? 'red' : 'green';
+const fullNameLabel = (person: { first_name: string | null; last_name: string | null; account_id: number; has_own_access: boolean }) =>
+  [[person.first_name, person.last_name].filter(Boolean).join(' ') || 'Prenume și nume necompletate', `ID ${person.account_id}`,
+    person.has_own_access ? null : 'fără acces'].filter(Boolean).join(' · ');
 ---
 
-<AppLayout title="Familie și grupuri sociale">
+<AppLayout title="Familii și grupuri sociale">
   <div class="manage-page" data-group-management>
     <header class="page-heading">
-      <SectionHeading title="Familie și grupuri sociale" icon="users" />
+      <SectionHeading title="Familii și grupuri sociale" icon="users" />
       <p class="muted">Administrare centralizată a familiilor, grupurilor și apartenențelor.</p>
-      <a class="btn small-btn" href="/grupuri">Pagina mea</a>
+      <a class="btn small-btn" href="/grupuri">Pagina cu Familia și Grupul meu</a>
     </header>
     {readOnly && <p class="alert" role="status">Mod doar citire: administrarea grupurilor nu este disponibilă.</p>}
     {snapshotResult.error && <p class="alert alert-error" role="alert">Datele nu au putut fi încărcate.</p>}
@@ -104,17 +146,17 @@ const formatDate = (value: string) => dateFormat.format(new Date(value));
     <section class="attention" aria-labelledby="cereri-title">
       <div class="attention-heading">
         <h2 id="cereri-title">Cereri și atenționări</h2>
-        <span class="count">{snapshot.group_requests.length + requests.length + users.filter((user) => user.orphaned && !user.has_own_access).length + conflicts.length}</span>
+        <span class="count">{attentionCount}</span>
       </div>
-      {snapshot.group_requests.length === 0 && requests.length === 0 && users.every((user) => !user.orphaned || user.has_own_access) && conflicts.length === 0 && (
-        <p class="muted empty">Nu sunt cereri sau atenționări.</p>
-      )}
+      {attentionCount === 0 && <p class="muted empty">Nu sunt cereri sau atenționări.</p>}
       <ul class="attention-list">
-        {snapshot.group_requests.map((request) => (
-          <li class="attention-item">
+        {groupRequests.map((request) => (
+          <li class="attention-item kind-group">
+            <span class="attention-tag">{request.kind === 'familie' ? 'Familie nouă' : 'Grup social nou'}</span>
             <div class="request-copy">
-              <strong>Grup social propus: {request.name}</strong>
-              <span class="muted">Solicitant {request.owner_name} · ID {request.owner_account_id} · {formatDate(request.requested_at)}</span>
+              <strong>{request.name}</strong>
+              <span class="muted">Solicitant: {request.owner_name} · ID {request.owner_account_id}</span>
+              <span class="muted">{formatDate(request.requested_at)}</span>
             </div>
             <div class="request-actions">
               <button type="button" class="btn btn-primary small-btn" data-group-request-approve={request.group_id}>Acceptă</button>
@@ -123,13 +165,15 @@ const formatDate = (value: string) => dateFormat.format(new Date(value));
           </li>
         ))}
         {requests.map((request) => (
-          <li class="attention-item" data-request={request.request_id}>
+          <li class="attention-item kind-member" data-request={request.request_id}>
+            <span class="attention-tag">{request.status === 'acceptata' ? 'Invitație de trimis' : 'Membru nou'}</span>
             <div class="request-copy">
               <strong>{request.display_name}</strong>
-              <span class="muted">· ID solicitant {request.requester_account_id} · {request.group_kind === 'familie' ? 'Familie' : 'Grup social'}</span>
-              {request.group_name && <span>Grup propus: {request.group_name}</span>}
+              {(request.first_name || request.last_name) && <span>{[request.first_name, request.last_name].filter(Boolean).join(' ')}</span>}
+              <span class="muted">
+                {request.group_kind === 'familie' ? 'Familie' : 'Grup social'}{request.group_name ? `: ${request.group_name}` : ''} · solicitant ID {request.requester_account_id}
+              </span>
               <span class="muted">{request.email || 'fără e-mail'}{request.phone ? ` · ${request.phone}` : ''} · {formatDate(request.requested_at)}</span>
-              {request.status === 'acceptata' && <span class="muted">Aprobată · cont rezervat</span>}
             </div>
             <div class="request-actions">
               {request.status === 'in_asteptare' ? (
@@ -143,30 +187,21 @@ const formatDate = (value: string) => dateFormat.format(new Date(value));
             </div>
           </li>
         ))}
-        {users.filter((user) => user.orphaned && !user.has_own_access).map((user) => (
-          <li class="attention-item" data-orphan={user.profile_id}>
+        {orphans.map((user) => (
+          <li class="attention-item kind-orphan" data-orphan={user.profile_id}>
+            <span class="attention-tag">Fără grup activ</span>
             <div class="request-copy">
               <strong>{user.display_name}</strong>
-              <span class="muted">· ID {user.account_id} · fără acces propriu · fără grup activ</span>
+              <span class="muted">ID {user.account_id} · fără acces propriu</span>
               {user.email && <span class="muted">{user.email}</span>}
             </div>
-            {user.email
-              ? <button type="button" class="btn btn-primary small-btn" data-send-invitation={user.profile_id}>Trimite invitația</button>
-              : <span class="attention-tag">Orfan</span>}
+            {user.email && (
+              <div class="request-actions">
+                <button type="button" class="btn btn-primary small-btn" data-send-invitation={user.profile_id}>Trimite invitația</button>
+              </div>
+            )}
           </li>
         ))}
-        {conflicts.map((conflict) => {
-          const user = users.find((item) => item.profile_id === conflict.profile_id);
-          return (
-            <li class="attention-item">
-              <div class="request-copy">
-                <strong>{user?.display_name ?? `ID ${user?.account_id ?? 'necunoscut'}`}</strong>
-                <span class="muted">Apartenența socială duplicată a fost restrânsă; verificați grupurile păstrate.</span>
-              </div>
-              <span class="attention-tag">Revizuire</span>
-            </li>
-          );
-        })}
       </ul>
     </section>
 
@@ -178,7 +213,7 @@ const formatDate = (value: string) => dateFormat.format(new Date(value));
         </div>
         <label class="filter-field"><span class="sr-only">Caută familie</span><input class="input" type="search" placeholder="Caută familie" data-filter="group" /></label>
         <div class="group-list">
-          {families.map((group) => <ManagedGroupCard group={group} />)}
+          {families.map((group) => <ManagedGroupCard group={{ ...group, members: group.members.map((member) => ({ ...member, full_label: fullNameLabel(member) })) }} />)}
         </div>
         <p class="drop-hint">Trage un enoriaș aici pentru a crea o familie nouă.</p>
       </section>
@@ -187,26 +222,42 @@ const formatDate = (value: string) => dateFormat.format(new Date(value));
         <div class="column-heading"><div><h2 id="users-title">Enoriași</h2><span class="muted">{users.length}</span></div></div>
         <label class="filter-field"><span class="sr-only">Caută enoriaș</span><input class="input" type="search" placeholder="Caută enoriaș" data-filter="user" /></label>
         <div class="user-list" data-drop-users>
-          {users.map((user) => {
-            const color = user.family_group_id && user.social_group_id ? 'both'
-              : user.family_group_id ? 'family' : user.social_group_id ? 'social' : 'none';
-            return (
+          {users.map((user) => (
+            <div
+              class:list={['user-entry', `user-${userColor(user)}`]}
+              draggable="true"
+              data-user-entry
+              data-profile={user.profile_id}
+              data-search-value={`${user.display_name} ${user.first_name ?? ''} ${user.last_name ?? ''} ${user.email ?? ''} ${user.account_id}`.toLocaleLowerCase('ro-RO')}
+            >
               <button
                 type="button"
-                class:list={['user-chip', `user-${color}`]}
-                draggable="true"
+                class="user-chip"
                 data-user-card
+                data-fullname={fullNameLabel(user)}
                 data-profile={user.profile_id}
+                data-name={user.display_name}
+                data-has-access={user.has_own_access ? '1' : '0'}
                 data-family-group={user.family_group_id ?? ''}
                 data-social-group={user.social_group_id ?? ''}
-                data-search-value={user.display_name.toLocaleLowerCase('ro-RO')}
                 aria-pressed="false"
-                title={`ID ${user.account_id}${user.has_own_access ? '' : ' · fără acces propriu'}`}
               >
                 {user.display_name}
+                {!user.has_own_access && <span class="no-access">fără acces</span>}
               </button>
-            );
-          })}
+              {priestAssignable.has(user.profile_id) && (
+                <select class="input priest-select" data-priest-user={user.profile_id} aria-label={`Duhovnic pentru ${user.display_name}`} disabled={readOnly}>
+                  <option value="" disabled selected={!user.confession_priest_key}>Duhovnic</option>
+                  {priests.map((priest) => (
+                    <option value={priest.priest_key} selected={user.confession_priest_key === priest.priest_key}>{priest.display_name}</option>
+                  ))}
+                </select>
+              )}
+              <button type="button" class="place-btn" data-place-user={user.profile_id} aria-label={`Adaugă-l pe ${user.display_name} într-o familie sau un grup`} title="Adaugă în familie sau grup" disabled={readOnly}>
+                <FolderInput size={17} aria-hidden="true" />
+              </button>
+            </div>
+          ))}
         </div>
         <p class="drop-hint">Trage aici un membru pentru a-l scoate din grup.</p>
       </section>
@@ -218,7 +269,7 @@ const formatDate = (value: string) => dateFormat.format(new Date(value));
         </div>
         <label class="filter-field"><span class="sr-only">Caută grup social</span><input class="input" type="search" placeholder="Caută grup social" data-filter="group" /></label>
         <div class="group-list">
-          {socialGroups.map((group) => <ManagedGroupCard group={group} />)}
+          {socialGroups.map((group) => <ManagedGroupCard group={{ ...group, members: group.members.map((member) => ({ ...member, full_label: fullNameLabel(member) })) }} />)}
         </div>
         <p class="drop-hint">Trage un enoriaș aici pentru a crea un grup social.</p>
       </section>
@@ -228,11 +279,47 @@ const formatDate = (value: string) => dateFormat.format(new Date(value));
       <form method="dialog" data-create-form>
         <h2 data-create-title>Grup nou</h2>
         <label class="field" for="group-name"><span>Denumire</span><input class="input" id="group-name" name="name" required minlength="2" maxlength="80" /></label>
-        <label class="check" data-create-admin-wrap hidden><input type="checkbox" name="isAdmin" checked /><span>Administrator pentru enoriașul mutat aici</span></label>
+        <p class="muted dialog-note" data-create-admin-note hidden></p>
         <label class="check" data-create-move-wrap hidden><input type="checkbox" name="move" /><span>Mută-l și din grupul de familie existent</span></label>
         <div class="dialog-actions">
           <button type="button" class="btn" data-dialog-cancel>Anulează</button>
           <button type="submit" class="btn btn-primary">Creează</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog class="dialog" data-rename-dialog aria-labelledby="rename-title">
+      <form method="dialog" data-rename-form>
+        <h2 id="rename-title">Redenumește</h2>
+        <label class="field" for="rename-name"><span>Noul nume</span><input class="input" id="rename-name" name="name" required minlength="2" maxlength="80" /></label>
+        <div class="dialog-actions">
+          <button type="button" class="btn" data-rename-cancel>Anulează</button>
+          <button type="submit" class="btn btn-primary">Salvează</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog class="dialog" data-place-dialog aria-labelledby="place-title">
+      <form method="dialog" data-place-form>
+        <h2 id="place-title">Adaugă în familie sau grup</h2>
+        <p class="muted" data-place-name></p>
+        <label class="field" for="place-target">
+          <span>Destinație</span>
+          <select class="input" id="place-target" name="target" required>
+            <option value="" disabled selected>Alegeți</option>
+            <optgroup label="Familii">
+              {families.map((group) => <option value={group.group_id}>{group.name}</option>)}
+              <option value="nou:familie">+ Familie nouă…</option>
+            </optgroup>
+            <optgroup label="Grupuri sociale">
+              {socialGroups.map((group) => <option value={group.group_id}>{group.name}</option>)}
+              <option value="nou:social">+ Grup social nou…</option>
+            </optgroup>
+          </select>
+        </label>
+        <div class="dialog-actions">
+          <button type="button" class="btn" data-place-cancel>Anulează</button>
+          <button type="submit" class="btn btn-primary">Continuă</button>
         </div>
       </form>
     </dialog>
@@ -247,6 +334,7 @@ const formatDate = (value: string) => dateFormat.format(new Date(value));
         </div>
       </form>
     </dialog>
+    <div class="name-tip" role="tooltip" hidden data-name-tip></div>
   </div>
 </AppLayout>
 
@@ -260,7 +348,7 @@ const formatDate = (value: string) => dateFormat.format(new Date(value));
   const createDialog = page?.querySelector<HTMLDialogElement>('[data-create-dialog]');
   const moveDialog = page?.querySelector<HTMLDialogElement>('[data-move-dialog]');
   let dragging: { profileId: string; groupId?: string; kind?: string; familyGroup?: string; socialGroup?: string } | null = null;
-  let moveTarget: { groupId: string; profileId: string; isAdmin: boolean } | null = null;
+  let moveTarget: { groupId: string; profileId: string } | null = null;
 
   function message(text: string, error = false) {
     if (!feedback) return;
@@ -272,7 +360,7 @@ const formatDate = (value: string) => dateFormat.format(new Date(value));
   function filter(input: HTMLInputElement) {
     const term = input.value.trim().toLocaleLowerCase('ro-RO');
     const column = input.closest<HTMLElement>('.column');
-    for (const item of column?.querySelectorAll<HTMLElement>('[data-group-card], [data-user-card]') ?? []) {
+    for (const item of column?.querySelectorAll<HTMLElement>('[data-group-card], [data-user-entry]') ?? []) {
       item.hidden = !item.dataset.searchValue?.includes(term);
     }
   }
@@ -283,13 +371,15 @@ const formatDate = (value: string) => dateFormat.format(new Date(value));
   function selectUser(button: HTMLButtonElement) {
     const selected = button.getAttribute('aria-pressed') === 'true';
     for (const user of users) user.setAttribute('aria-pressed', 'false');
-    if (!selected) button.setAttribute('aria-pressed', 'true');
+    for (const group of groups) group.hidden = false;
+    if (selected) return;
+    button.setAttribute('aria-pressed', 'true');
     const familyId = button.dataset.familyGroup;
     const socialId = button.dataset.socialGroup;
     if (!familyId && !socialId) return;
     for (const group of groups) {
       const target = group.dataset.kind === 'familie' ? familyId : socialId;
-      group.hidden = Boolean(target && group.dataset.group !== target);
+      group.hidden = !target || group.dataset.group !== target;
     }
   }
   for (const button of users) button.addEventListener('click', () => selectUser(button));
@@ -300,8 +390,21 @@ const formatDate = (value: string) => dateFormat.format(new Date(value));
       message(result.error, true);
       return false;
     }
-    window.location.reload();
+    if (typeof result.data.cancelled === 'number' && result.data.cancelled > 0) {
+      message(`Duhovnicul a fost actualizat; au fost anulate ${result.data.cancelled} programări viitoare.`);
+      window.setTimeout(() => window.location.reload(), 1600);
+    } else {
+      window.location.reload();
+    }
     return true;
+  }
+
+  for (const select of page?.querySelectorAll<HTMLSelectElement>('[data-priest-user]') ?? []) {
+    select.addEventListener('change', () => {
+      if (!select.value) return;
+      select.disabled = true;
+      void send('duhovnic', { profileId: select.dataset.priestUser, priestKey: select.value });
+    });
   }
 
   for (const button of page?.querySelectorAll<HTMLButtonElement>('[data-toggle-enabled]') ?? []) {
@@ -310,14 +413,36 @@ const formatDate = (value: string) => dateFormat.format(new Date(value));
       enabled: button.dataset.enabled !== '1',
     }));
   }
+  function isSoleAdmin(groupId: string | undefined, profileId: string | undefined) {
+    const card = groups.find((group) => group.dataset.group === groupId);
+    const admins = [...(card?.querySelectorAll<HTMLElement>('[data-group-member][data-admin="1"]') ?? [])];
+    return admins.length === 1 && admins[0].dataset.profile === profileId;
+  }
   for (const button of page?.querySelectorAll<HTMLButtonElement>('[data-manager-admin]') ?? []) {
-    button.addEventListener('click', () => void send('membru', {
-      groupId: button.dataset.group,
-      profileId: button.dataset.managerAdmin,
-      inGroup: true,
-      isAdmin: button.dataset.enabled !== '1',
-      move: false,
-    }));
+    button.addEventListener('click', () => {
+      const demote = button.dataset.enabled === '1';
+      if (demote && isSoleAdmin(button.dataset.group, button.dataset.managerAdmin)
+        && !window.confirm('Este singurul administrator: grupul va fi șters. Continuați?')) return;
+      button.disabled = true;
+      void send('membru', {
+        groupId: button.dataset.group,
+        profileId: button.dataset.managerAdmin,
+        inGroup: true,
+        isAdmin: !demote,
+        move: false,
+      });
+    });
+  }
+  for (const button of page?.querySelectorAll<HTMLButtonElement>('[data-remove-member]') ?? []) {
+    button.addEventListener('click', () => {
+      const sole = isSoleAdmin(button.dataset.group, button.dataset.removeMember);
+      const question = sole
+        ? `${button.dataset.name ?? 'Enoriașul'} este singurul administrator: grupul va fi șters. Continuați?`
+        : `Îl scoateți pe ${button.dataset.name ?? 'enoriaș'} din grup?`;
+      if (!window.confirm(question)) return;
+      button.disabled = true;
+      void send('membru', { groupId: button.dataset.group, profileId: button.dataset.removeMember, inGroup: false, isAdmin: false, move: false });
+    });
   }
   for (const button of page?.querySelectorAll<HTMLButtonElement>('[data-delete-group]') ?? []) {
     button.addEventListener('click', () => {
@@ -333,13 +458,25 @@ const formatDate = (value: string) => dateFormat.format(new Date(value));
     createDialog.dataset.profile = profileId ?? '';
     const title = createDialog.querySelector<HTMLElement>('[data-create-title]');
     const name = createDialog.querySelector<HTMLInputElement>('[name="name"]');
-    const adminWrap = createDialog.querySelector<HTMLElement>('[data-create-admin-wrap]');
+    const adminNote = createDialog.querySelector<HTMLElement>('[data-create-admin-note]');
     const moveWrap = createDialog.querySelector<HTMLElement>('[data-create-move-wrap]');
     const profile = users.find((user) => user.dataset.profile === profileId);
     const crossFamily = kind === 'social' && Boolean(profile?.dataset.familyGroup);
     if (title) title.textContent = kind === 'familie' ? 'Familie nouă' : 'Grup social nou';
     if (name) name.value = '';
-    if (adminWrap) adminWrap.hidden = !profileId;
+    if (adminNote) {
+      const sameKindGroup = kind === 'familie' ? profile?.dataset.familyGroup : profile?.dataset.socialGroup;
+      const sameKindName = groups.find((group) => group.dataset.group === sameKindGroup)?.querySelector('h3')?.textContent?.trim();
+      const role = profile?.dataset.hasAccess === '1'
+        ? `${profile.dataset.name ?? 'Enoriașul'} va fi administratorul grupului.`
+        : `${profile?.dataset.name ?? 'Enoriașul'} nu are acces propriu și nu poate fi administrator; grupul rămâne inactiv până la adăugarea unui administrator.`;
+      const warning = sameKindGroup
+        ? ` Atenție: este deja în ${kind === 'familie' ? 'familia' : 'grupul social'} „${sameKindName ?? '—'}” și va fi mutat de acolo (se permite o singură ${kind === 'familie' ? 'familie' : 'apartenență la un grup social'}).`
+        : '';
+      adminNote.hidden = !profile;
+      adminNote.classList.toggle('warning', Boolean(sameKindGroup));
+      adminNote.textContent = role + warning;
+    }
     if (moveWrap) moveWrap.hidden = !crossFamily;
     createDialog.showModal();
   }
@@ -354,41 +491,116 @@ const formatDate = (value: string) => dateFormat.format(new Date(value));
     const form = event.currentTarget as HTMLFormElement;
     const name = form.querySelector<HTMLInputElement>('[name="name"]')?.value.trim() ?? '';
     const profileId = dialog.dataset.profile || undefined;
-    const isAdmin = form.querySelector<HTMLInputElement>('[name="isAdmin"]')?.checked ?? false;
-    const move = form.querySelector<HTMLInputElement>('[name="move"]')?.checked ?? false;
+    const profile = users.find((user) => user.dataset.profile === profileId);
+    const kind = dialog.dataset.kind ?? 'social';
+    const crossFamily = kind === 'social' && Boolean(profile?.dataset.familyGroup);
+    const existingSameKind = kind === 'familie' ? Boolean(profile?.dataset.familyGroup) : Boolean(profile?.dataset.socialGroup);
+    const move = (form.querySelector<HTMLInputElement>('[name="move"]')?.checked ?? false)
+      || (Boolean(profileId) && existingSameKind && !crossFamily);
     dialog.close();
-    await send('creeaza-grup', { kind: dialog.dataset.kind, name, profileId, isAdmin, move });
+    // Primul membru cu acces propriu devine administrator în baza de date.
+    await send('creeaza-grup', { kind, name, profileId, isAdmin: false, move });
   });
 
-  function addToGroup(groupId: string, profileId: string, move: boolean, isAdmin: boolean) {
-    void send('membru', { groupId, profileId, inGroup: true, isAdmin, move });
+  /** Aceeași logică pentru drop și pentru alegerea din dialog (mobil/tastatură). */
+  function placeOnGroup(group: HTMLElement, source: { profileId: string; groupId?: string; kind?: string }) {
+    const targetId = group.dataset.group ?? '';
+    const kind = group.dataset.kind ?? 'social';
+    if (!targetId || source.groupId === targetId) return;
+    const user = users.find((button) => button.dataset.profile === source.profileId);
+    const current = kind === 'familie' ? user?.dataset.familyGroup : user?.dataset.socialGroup;
+    if (current === targetId) {
+      message('Enoriașul este deja în acest grup.');
+      return;
+    }
+    if (kind === 'social' && source.kind === 'familie' && user?.dataset.familyGroup) {
+      moveTarget = { groupId: targetId, profileId: source.profileId };
+      moveDialog?.showModal();
+      return;
+    }
+    let move = source.kind === kind && Boolean(source.groupId);
+    if (!move && current) {
+      const currentName = groups.find((item) => item.dataset.group === current)?.querySelector('h3')?.textContent?.trim() ?? '—';
+      const label = kind === 'familie' ? `în familia „${currentName}”` : `în grupul social „${currentName}”`;
+      const rule = kind === 'familie' ? 'o singură familie' : 'un singur grup social';
+      if (!window.confirm(`${user?.dataset.name ?? 'Enoriașul'} este deja ${label}; are voie în ${rule}. Îl mutați aici?`)) return;
+      move = true;
+    }
+    addToGroup(targetId, source.profileId, move);
   }
-  for (const group of page?.querySelectorAll<HTMLElement>('[data-drop-group]') ?? []) {
-    group.addEventListener('dragover', (event) => event.preventDefault());
+
+  function addToGroup(groupId: string, profileId: string, move: boolean) {
+    void send('membru', { groupId, profileId, inGroup: true, isAdmin: false, move });
+  }
+  for (const group of groups) {
+    group.addEventListener('dragover', (event) => {
+      event.preventDefault();
+      group.classList.add('drop-over');
+    });
+    group.addEventListener('dragleave', (event) => {
+      if (!group.contains(event.relatedTarget as Node | null)) group.classList.remove('drop-over');
+    });
     group.addEventListener('drop', (event) => {
       event.preventDefault();
-      if (!dragging || dragging.groupId === group.dataset.dropGroup) return;
-      const kind = group.dataset.kind ?? 'social';
-      if (kind === 'social' && dragging.familyGroup && !moveTarget) {
-        moveTarget = { groupId: group.dataset.dropGroup ?? '', profileId: dragging.profileId, isAdmin: !group.querySelector('[data-group-member][data-admin="1"]') };
-        moveDialog?.showModal();
-        return;
-      }
-      const hasAdmin = Boolean(group.querySelector('.admin-mark'));
-      addToGroup(group.dataset.dropGroup ?? '', dragging.profileId, false, !hasAdmin);
+      group.classList.remove('drop-over');
+      if (dragging) placeOnGroup(group, dragging);
     });
   }
   for (const choice of page?.querySelectorAll<HTMLButtonElement>('[data-move-choice]') ?? []) {
     choice.addEventListener('click', () => {
-      if (moveTarget && choice.dataset.moveChoice === 'move') {
-        addToGroup(moveTarget.groupId, moveTarget.profileId, true, moveTarget.isAdmin);
-      } else if (moveTarget) {
-        addToGroup(moveTarget.groupId, moveTarget.profileId, false, moveTarget.isAdmin);
-      }
+      if (moveTarget) addToGroup(moveTarget.groupId, moveTarget.profileId, choice.dataset.moveChoice === 'move');
       moveTarget = null;
       moveDialog?.close();
     });
   }
+
+  const renameDialog = page?.querySelector<HTMLDialogElement>('[data-rename-dialog]');
+  const renameInput = renameDialog?.querySelector<HTMLInputElement>('[name="name"]');
+  for (const button of page?.querySelectorAll<HTMLButtonElement>('[data-rename-group]') ?? []) {
+    button.addEventListener('click', () => {
+      if (!renameDialog || !renameInput) return;
+      renameDialog.dataset.group = button.dataset.renameGroup ?? '';
+      const title = renameDialog.querySelector<HTMLElement>('h2');
+      if (title) title.textContent = button.dataset.kind === 'familie' ? 'Redenumește familia' : 'Redenumește grupul social';
+      renameInput.value = button.dataset.name ?? '';
+      renameDialog.showModal();
+    });
+  }
+  renameDialog?.querySelector<HTMLButtonElement>('[data-rename-cancel]')?.addEventListener('click', () => renameDialog.close());
+  renameDialog?.querySelector<HTMLFormElement>('[data-rename-form]')?.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const groupId = renameDialog.dataset.group;
+    const name = renameInput?.value.trim() ?? '';
+    renameDialog.close();
+    if (groupId) void send('redenumeste-grup', { groupId, name });
+  });
+
+  const placeDialog = page?.querySelector<HTMLDialogElement>('[data-place-dialog]');
+  const placeSelect = placeDialog?.querySelector<HTMLSelectElement>('[name="target"]');
+  for (const button of page?.querySelectorAll<HTMLButtonElement>('[data-place-user]') ?? []) {
+    button.addEventListener('click', () => {
+      if (!placeDialog || !placeSelect) return;
+      placeDialog.dataset.profile = button.dataset.placeUser ?? '';
+      const name = placeDialog.querySelector<HTMLElement>('[data-place-name]');
+      if (name) name.textContent = users.find((user) => user.dataset.profile === button.dataset.placeUser)?.dataset.name ?? '';
+      placeSelect.value = '';
+      placeDialog.showModal();
+    });
+  }
+  placeDialog?.querySelector<HTMLButtonElement>('[data-place-cancel]')?.addEventListener('click', () => placeDialog.close());
+  placeDialog?.querySelector<HTMLFormElement>('[data-place-form]')?.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const profileId = placeDialog.dataset.profile ?? '';
+    const target = placeSelect?.value ?? '';
+    if (!profileId || !target) return;
+    placeDialog.close();
+    if (target.startsWith('nou:')) {
+      openCreate(target.slice(4), profileId);
+      return;
+    }
+    const group = groups.find((item) => item.dataset.group === target);
+    if (group) placeOnGroup(group, { profileId });
+  });
   for (const target of page?.querySelectorAll<HTMLElement>('[data-drop-users]') ?? []) {
     target.addEventListener('dragover', (event) => event.preventDefault());
     target.addEventListener('drop', (event) => {
@@ -408,12 +620,15 @@ const formatDate = (value: string) => dateFormat.format(new Date(value));
       };
       event.dataTransfer?.setData('text/plain', dragging.profileId);
     });
-    chip.addEventListener('dragend', () => { dragging = null; });
+    chip.addEventListener('dragend', () => {
+      dragging = null;
+      for (const group of groups) group.classList.remove('drop-over');
+    });
   }
   for (const column of page?.querySelectorAll<HTMLElement>('.groups-column') ?? []) {
     column.addEventListener('dragover', (event) => event.preventDefault());
     column.addEventListener('drop', (event) => {
-      if ((event.target as HTMLElement).closest('[data-drop-group]')) return;
+      if ((event.target as HTMLElement).closest('[data-group-card]')) return;
       event.preventDefault();
       if (dragging) openCreate(column.dataset.kind ?? 'social', dragging.profileId);
     });
@@ -434,49 +649,149 @@ const formatDate = (value: string) => dateFormat.format(new Date(value));
   for (const button of page?.querySelectorAll<HTMLButtonElement>('[data-send-invitation]') ?? []) {
     button.addEventListener('click', () => void send('trimite-invitatie', { profileId: button.dataset.sendInvitation }));
   }
+
+  // Prenumele și numele apar la hover, focus sau atingere; tooltip fix, ca să nu fie tăiat de tăvile derulante.
+  const nameTip = page?.querySelector<HTMLElement>('[data-name-tip]');
+  let tipTimer: number | undefined;
+  function showName(target: HTMLElement) {
+    if (!nameTip || !target.dataset.fullname) return;
+    window.clearTimeout(tipTimer);
+    nameTip.textContent = target.dataset.fullname;
+    nameTip.hidden = false;
+    const anchor = target.getBoundingClientRect();
+    const tip = nameTip.getBoundingClientRect();
+    const top = anchor.top - tip.height - 6 >= 4 ? anchor.top - tip.height - 6 : anchor.bottom + 6;
+    nameTip.style.top = `${top}px`;
+    nameTip.style.left = `${Math.max(4, Math.min(anchor.left, window.innerWidth - tip.width - 4))}px`;
+  }
+  function hideName() {
+    if (nameTip) nameTip.hidden = true;
+  }
+  for (const target of page?.querySelectorAll<HTMLElement>('[data-fullname]') ?? []) {
+    target.addEventListener('pointerenter', (event) => { if (event.pointerType === 'mouse') showName(target); });
+    target.addEventListener('pointerleave', (event) => { if (event.pointerType === 'mouse') hideName(); });
+    target.addEventListener('pointerdown', (event) => {
+      if (event.pointerType === 'mouse') return;
+      showName(target);
+      tipTimer = window.setTimeout(hideName, 2500);
+    });
+    target.addEventListener('focus', () => showName(target));
+    target.addEventListener('blur', hideName);
+  }
+  for (const list of page?.querySelectorAll<HTMLElement>('.group-list, .user-list') ?? []) list.addEventListener('scroll', hideName, { passive: true });
+  window.addEventListener('scroll', hideName, { passive: true });
 </script>
 
 <style>
-  .manage-page { display: grid; gap: 1rem; }
+  .manage-page {
+    --tray: color-mix(in srgb, var(--gutter) 70%, var(--bg));
+    --raised: 0 1px 2px rgb(0 0 0 / .28), 0 3px 8px rgb(0 0 0 / .14);
+    display: grid;
+    gap: 1rem;
+  }
   .page-heading p { margin: 0; }
-  .attention { padding: 1rem; border: 1px solid var(--border); background: var(--surface-2); }
-  .attention-heading,.column-heading,.group-card-heading,.request-actions { display: flex; align-items: center; gap: .55rem; flex-wrap: wrap; }
+  .attention {
+    padding: .9rem;
+    border: 1px solid var(--border);
+    border-radius: .8rem;
+    background: var(--tray);
+    box-shadow: inset 0 2px 7px rgb(0 0 0 / .3), inset 0 -1px 0 rgb(255 255 255 / .04);
+  }
+  .attention-heading,.column-heading,.request-actions { display: flex; align-items: center; gap: .55rem; flex-wrap: wrap; }
   .attention-heading,.column-heading { justify-content: space-between; }
-  .attention-heading h2,.column-heading h2 { margin: 0; font-size: 1.1rem; }
-  .count,.attention-tag { padding: .12rem .45rem; border-radius: 999px; background: var(--surface-3); font-size: .78rem; }
-  .attention-list,.group-list,.user-list { display: grid; gap: .45rem; margin: .75rem 0 0; padding: 0; list-style: none; }
-  .attention-item { display: flex; justify-content: space-between; align-items: center; gap: .6rem; padding-block: .55rem; border-top: 1px solid var(--border); }
-  .request-copy { display: grid; gap: .15rem; min-width: 0; }
+  .attention-heading h2,.column-heading h2 { margin: 0; color: var(--text); font-size: 1.1rem; }
+  .count,.attention-tag { padding: .12rem .5rem; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-2); color: var(--text); font-size: .78rem; font-weight: 600; }
+  .attention-list,.group-list,.user-list { display: grid; gap: .5rem; margin: .75rem 0 0; padding: 0; list-style: none; }
+  .attention-list { grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr)); gap: .65rem; max-height: 24rem; overflow-y: auto; overscroll-behavior: contain; padding: .15rem .3rem .3rem .1rem; }
+  .attention-item {
+    --tone: var(--accent);
+    display: grid;
+    align-content: start;
+    justify-items: start;
+    gap: .45rem;
+    padding: .65rem .75rem;
+    border: 1px solid color-mix(in srgb, var(--text) 16%, var(--border));
+    border-top: 4px solid var(--tone);
+    border-radius: .6rem;
+    background: var(--surface);
+    box-shadow: var(--raised);
+  }
+  .attention-item .attention-tag { border-color: color-mix(in srgb, var(--tone) 55%, var(--border)); background: color-mix(in srgb, var(--tone) 18%, var(--surface)); }
+  .kind-group { --tone: #3f7fc4; }
+  .kind-member { --tone: #3f9a5a; }
+  .kind-orphan { --tone: #d8a400; }
+  .request-copy { display: grid; gap: .15rem; min-width: 0; color: var(--text); overflow-wrap: anywhere; }
+  .request-copy strong { font-size: .98rem; }
+  /* Tăvi derulante: circa 3–4 grupuri, respectiv 6–7 enoriași vizibili. */
+  .group-list,.user-list { align-content: start; overflow-y: auto; overscroll-behavior: contain; padding: .15rem .3rem .3rem .1rem; scrollbar-gutter: stable; }
+  .group-list { max-height: 27rem; }
+  .user-list { max-height: 21rem; }
+  .request-actions { margin-top: auto; }
   .empty { margin: .65rem 0 0; }
-  .columns { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: .8rem; align-items: start; }
-  .column { min-width: 0; padding: .8rem; border-top: 2px solid var(--border); background: var(--surface-1); }
+  .columns { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: .9rem; align-items: start; }
+  .column {
+    min-width: 0;
+    padding: .8rem;
+    border: 1px solid var(--border);
+    border-radius: .8rem;
+    background: var(--tray);
+    box-shadow: inset 0 2px 7px rgb(0 0 0 / .3), inset 0 -1px 0 rgb(255 255 255 / .04);
+  }
   .column-heading>div { display: flex; align-items: center; gap: .5rem; }
   .filter-field { display: block; margin-top: .6rem; }
+  .filter-field .input { background: var(--surface); }
   .input { min-width: 0; }
-  .group-card { min-width: 0; border: 1px solid var(--border); background: var(--surface-2); }
-  .group-card-heading { padding: .55rem; border-bottom: 1px solid var(--border); }
-  .group-card-heading h3 { flex: 1; min-width: 5rem; margin: 0; font-size: .98rem; overflow-wrap: anywhere; }
-  .group-status { color: var(--success, #238636); font-size: .76rem; }
-  .group-status.disabled { color: var(--danger, #c62828); }
-  .icon-action { min-height: 2rem; padding: .22rem .4rem; border: 1px solid var(--border); background: transparent; color: inherit; cursor: pointer; }
-  .icon-action.danger { color: var(--danger, #c62828); }
-  .group-members { display: flex; flex-wrap: wrap; align-content: start; gap: .35rem; min-height: 2.8rem; padding: .5rem; }
-  .member-chip,.user-chip { display: inline-flex; align-items: center; gap: .35rem; width: fit-content; max-width: 100%; padding: .3rem .5rem; border: 1px solid var(--border); background: var(--surface-1); color: var(--text); overflow-wrap: anywhere; cursor: grab; }
-  .user-list .user-chip { width: 100%; text-align: left; }
-  .user-green { background: color-mix(in srgb, #31834a 20%, var(--surface-1)); }
-  .user-yellow { background: color-mix(in srgb, #d39e00 22%, var(--surface-1)); }
-  .user-red { background: color-mix(in srgb, #d13b35 19%, var(--surface-1)); }
-  .user-purple { background: color-mix(in srgb, #8b5eb7 21%, var(--surface-1)); }
-  .admin-mark { display: inline-grid; place-items: center; width: 1.15rem; aspect-ratio: 1; border-radius: 50%; background: #238636; color: white; font-size: .72rem; font-weight: 700; }
+  .user-entry {
+    --tone: #3f9a5a;
+    display: flex;
+    align-items: center;
+    gap: .3rem;
+    min-height: 2.75rem;
+    padding: .2rem .3rem .2rem .2rem;
+    border: 1px solid color-mix(in srgb, var(--tone) 45%, var(--border));
+    border-left: 5px solid var(--tone);
+    border-radius: .5rem;
+    background: color-mix(in srgb, var(--tone) 22%, var(--surface));
+    box-shadow: var(--raised);
+    cursor: grab;
+    transition: transform .12s, box-shadow .12s;
+  }
+  .user-entry:hover { transform: translateY(-1px); box-shadow: 0 2px 4px rgb(0 0 0 / .3), 0 6px 14px rgb(0 0 0 / .18); }
+  .user-green { --tone: #3f9a5a; }
+  .user-yellow { --tone: #d8a400; }
+  .user-red { --tone: #d64b42; }
+  .user-purple { --tone: #9466c4; }
+  .user-chip { display: flex; flex: 1 1 0; flex-wrap: wrap; align-items: baseline; gap: .1rem .4rem; min-width: 0; padding: .3rem .4rem; border: 0; border-radius: .4rem; background: transparent; color: var(--text); font-size: .93rem; font-weight: 650; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+  .user-chip[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .user-chip:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+  .no-access { color: var(--text-muted); font-size: .72rem; font-weight: 500; }
+  .priest-select { flex: 0 1 9rem; width: auto; min-width: 5.5rem; min-height: 2.1rem; padding-block: .15rem; background: var(--surface); color: var(--text); font-size: .8rem; text-overflow: ellipsis; }
+  .place-btn { display: inline-grid; flex: none; place-items: center; width: 2.1rem; height: 2.1rem; padding: 0; border: 1px solid var(--border); border-radius: .4rem; background: var(--surface); color: var(--text); cursor: pointer; }
+  .place-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+  .place-btn:disabled { opacity: .5; cursor: not-allowed; }
   .drop-hint { margin: .55rem 0 0; color: var(--text-muted); font-size: .78rem; }
+  .name-tip { position: fixed; z-index: 1000; max-width: min(20rem, calc(100vw - 8px)); padding: .3rem .55rem; border-radius: .35rem; background: var(--text); color: var(--bg); font-size: .8rem; font-weight: 600; box-shadow: var(--shadow); pointer-events: none; }
   [hidden] { display: none !important; }
-  .dialog { width: min(30rem, calc(100vw - 2rem)); padding: 1rem; border: 1px solid var(--border); background: var(--surface-1); color: var(--text); }
+  .dialog { width: min(30rem, calc(100vw - 2rem)); padding: 1rem; border: 1px solid var(--border); border-radius: .7rem; background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
   .dialog::backdrop { background: rgb(0 0 0 / .55); }
   .dialog form { display: grid; gap: .8rem; }
   .dialog h2 { margin: 0; font-size: 1.15rem; }
+  .dialog-note { margin: 0; color: var(--text-muted); font-size: .85rem; }
+  .dialog-note.warning { padding: .5rem .6rem; border-left: 3px solid #d39e00; background: color-mix(in srgb, #d39e00 16%, var(--surface)); color: var(--text); }
   .field { display: grid; gap: .3rem; }
   .check { display: flex; align-items: flex-start; gap: .5rem; }
   .dialog-actions { display: flex; justify-content: flex-end; gap: .5rem; flex-wrap: wrap; }
-  @media (max-width: 900px) { .columns { grid-template-columns: 1fr; } }
-  @media (max-width: 520px) { .attention-item { align-items: flex-start; flex-direction: column; } }
+  @media (max-width: 900px) {
+    .columns { grid-template-columns: 1fr; }
+    .group-list { max-height: 24rem; }
+    .drop-hint { display: none; }
+  }
+  @media (max-width: 520px) {
+    .attention { padding: .75rem; }
+    .column { padding: .6rem; }
+  }
+  @media (max-width: 360px) {
+    .user-entry { flex-wrap: wrap; }
+    .priest-select { flex: 1 1 100%; order: 3; }
+  }
 </style>

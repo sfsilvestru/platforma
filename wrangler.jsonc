@@ -19,8 +19,9 @@
   "keep_vars": true,
   // Originalele .eml ale corespondenței (criptate cu MAIL_ENCRYPTION_KEY). Bucketul privat se creează înainte de deploy.
   "r2_buckets": [{ "binding": "MAIL_STORAGE", "bucket_name": "platforma-corespondenta-staging" }],
-  // Curățarea stocării și trimiterea anunțurilor în loturi.
-  "triggers": { "crons": ["*/5 * * * *"] },
+  // La 5 minute: coada anunțurilor prin e-mail și curățarea stocării (rulări scurte când nu e nimic de făcut).
+  // Zilnic (03:30 UTC): ștergerea definitivă a conturilor șterse de utilizatori de peste 30 de zile.
+  "triggers": { "crons": ["*/5 * * * *", "30 3 * * *"] },
   "env": {
     "staging": {
       "name": "platforma-staging",

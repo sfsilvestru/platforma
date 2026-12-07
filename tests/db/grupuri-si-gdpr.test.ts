@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { PGlite } from '@electric-sql/pglite';
-import { asUser, createTestDatabase, createUser, lookup, seal } from './harness';
+import { asServer, asUser, createTestDatabase, createUser, lookup, seal } from './harness';
 
 let db: PGlite;
 let developer: string;
@@ -22,7 +22,8 @@ const grantFunction = (profile: string, key: string) =>
   db.query('insert into public.user_functions (user_id, function_key) values ($1, $2)', [profile, key]);
 
 async function createFamily(owner = familyAdmin, _quota = 0) {
-  return (await as<{ id: string }>(owner, 'select public.create_family_group($1) as id', [seal('Familia Test')]))[0].id;
+  const name = `Familia ${owner}`;
+  return (await as<{ id: string }>(owner, 'select public.create_family_group($1, $2) as id', [seal(name), lookup(name)]))[0].id;
 }
 
 async function createMember(owner: string, group: string, name: string) {
@@ -46,26 +47,19 @@ beforeEach(async () => {
 });
 
 describe('dreptul de administrare a familiei', () => {
-  it('se acordă de un preot cu `familie.acordare`, doar enoriașilor, după ID-ul contului', async () => {
-    await expect(as(priest, 'select public.set_family_admin($1, true)', [await accountId(relative)])).rejects.toThrow(/Neautorizat/);
-    await grantFunction(priest, 'familie.acordare');
-    await as(priest, 'select public.set_family_admin($1, true)', [await accountId(relative)]);
-    expect((await as<{ display_name: string }>(priest, 'select display_name from public.family_admins_list()')).map((r) => r.display_name).sort())
-      .toEqual(['Cap Familie', 'Rudă Test']);
-    await expect(as(priest, 'select public.set_family_admin($1, true)', [await accountId(admin)])).rejects.toThrow(/enoriașii/);
-    await as(priest, 'select public.set_family_admin($1, false)', [await accountId(relative)]);
-    expect(await as(relative, `select public.has_function('familie.administrare') as ok`)).toEqual([{ ok: false }]);
-  });
-
-  it('administratorul o are implicit, iar delegarea generală de moderare nu ajunge', async () => {
-    await as(admin, 'select public.set_family_admin($1, true)', [await accountId(relative)]);
+  it('îl acordă doar developerul, doar enoriașilor; delegarea generală de moderare nu ajunge', async () => {
+    await expect(as(admin, `select public.set_user_function($1, 'familie.administrare', true)`, [relative])).rejects.toThrow(/Neautorizat/);
     await grantFunction(stranger, 'privilegii.delegare_moderare');
     await expect(as(stranger, `select public.set_user_function($1, 'familie.administrare', true)`, [relative])).rejects.toThrow(/Neautorizat/);
+    await expect(as(developer, `select public.set_user_function($1, 'familie.administrare', true)`, [priest])).rejects.toThrow(/enoriașii/);
+    await as(developer, `select public.set_user_function($1, 'familie.administrare', true)`, [relative]);
+    expect(await as(relative, `select public.has_function('familie.administrare') as ok`)).toEqual([{ ok: true }]);
   });
 
-  it('`familie.acordare` se poate da doar preoților', async () => {
-    await expect(as(developer, `select public.set_user_function($1, 'familie.acordare', true)`, [relative])).rejects.toThrow(/preoții/);
-    await as(developer, `select public.set_user_function($1, 'familie.acordare', true)`, [priest]);
+  it('funcțiile vechi fără interfață nu mai există', async () => {
+    expect((await db.query(
+      `select key from public.app_functions where key in ('familie.acordare', 'grupuri.aprobare', 'utilizatori.stergere')`,
+    )).rows).toEqual([]);
   });
 });
 
@@ -167,9 +161,10 @@ describe('grup de tip familie', () => {
     await as(familyAdmin, 'select public.invite_existing_to_group($1, $2)', [family, await accountId(relative)]);
     await as(relative, 'select public.respond_group_invitation($1, true)', [family]);
     await as(familyAdmin, 'select public.set_group_member_admin($1, $2, true)', [family, relative]);
-    await as(familyAdmin, 'select public.request_account_deletion($1)', [familyAdmin]);
+    await as(familyAdmin, 'select public.delete_own_account($1)', [familyAdmin]);
+    await db.query(`update public.profiles set self_deleted_at = now() - interval '31 days' where id = $1`, [familyAdmin]);
 
-    await as(admin, 'select public.delete_profile_account($1)', [familyAdmin]);
+    await asServer(db, (tx) => tx.query('select * from public.purge_self_deleted_accounts(10)'));
     expect((await db.query<{ owner_id: string }>('select owner_id from public.groups where id = $1', [family])).rows)
       .toEqual([{ owner_id: relative }]);
     expect(await as<{ group_id: string; is_owner: boolean }>(
@@ -190,24 +185,44 @@ describe('grup de tip familie', () => {
   });
 
   it('refuză numele de grup necriptat și creatorii fără drept', async () => {
-    await expect(as(familyAdmin, `select public.create_family_group('Familia Clar')`)).rejects.toThrow(/invalidă/);
-    await expect(as(relative, 'select public.create_family_group($1)', [seal('Familia')])).rejects.toThrow(/Neautorizat/);
+    await expect(as(familyAdmin, `select public.create_family_group('Familia Clar', $1)`, [lookup('Familia Clar')])).rejects.toThrow(/invalidă/);
+    await expect(as(relative, 'select public.create_family_group($1, $2)', [seal('Familia'), lookup('Familia')])).rejects.toThrow(/Neautorizat/);
+  });
+
+  it('numele familiilor și grupurilor sunt unice în platformă', async () => {
+    await as(familyAdmin, 'select public.create_family_group($1, $2)', [seal('Familia Unică'), lookup('Familia Unică')]);
+    await expect(as(stranger, 'select public.request_social_group($1, $2)', [seal('familia unică'), lookup('familia unică')]))
+      .rejects.toThrow(/Există deja/);
+    await expect(as(stranger, 'select public.request_family_group($1, $2)', [seal('Familia Unică'), lookup('Familia Unică')]))
+      .rejects.toThrow(/Există deja/);
+    await expect(as(developer, 'select public.group_management_create_group($1, $2, $3)', ['social', seal('Familia Unică'), lookup('Familia Unică')]))
+      .rejects.toThrow(/Există deja/);
+
+    // Redenumirea: administratorul grupului sau managerul, fără aprobare, tot cu nume unic.
+    const family = (await as<{ id: string }>(familyAdmin, 'select group_id as id from public.my_groups()'))[0].id;
+    const social = (await as<{ id: string }>(stranger, 'select public.request_social_group($1, $2) as id', [seal('Vecinii'), lookup('Vecinii')]))[0].id;
+    await expect(as(relative, 'select public.rename_group($1, $2, $3)', [family, seal('Alt Nume'), lookup('Alt Nume')])).rejects.toThrow(/Neautorizat/);
+    await expect(as(familyAdmin, 'select public.rename_group($1, $2, $3)', [family, seal('Vecinii'), lookup('Vecinii')])).rejects.toThrow(/Există deja/);
+    await as(familyAdmin, 'select public.rename_group($1, $2, $3)', [family, seal('familia unică'), lookup('familia unică')]);
+    await as(familyAdmin, 'select public.rename_group($1, $2, $3)', [family, seal('Familia Nouă'), lookup('Familia Nouă')]);
+    await as(developer, 'select public.group_management_rename_group($1, $2, $3)', [social, seal('Vecinii Buni'), lookup('Vecinii Buni')]);
+    expect((await db.query<{ name: string }>('select name from public.groups where id = $1', [social])).rows)
+      .toEqual([{ name: seal('Vecinii Buni') }]);
   });
 });
 
 describe('grup social', () => {
-  it('grupul și fiecare membru existent se aprobă; membrul trebuie să accepte', async () => {
-    const group = (await as<{ id: string }>(stranger, 'select public.request_social_group($1) as id', [seal('Vecini')]))[0].id;
+  it('grupul se aprobă de manager; membrul existent intră după acordul lui, fără altă aprobare', async () => {
+    const group = (await as<{ id: string }>(stranger, 'select public.request_social_group($1, $2) as id', [seal('Vecini'), lookup('Vecini')]))[0].id;
     await expect(as(stranger, 'select public.invite_existing_to_group($1, $2)', [group, await accountId(relative)])).rejects.toThrow(/Neautorizat/);
-    await expect(as(stranger, 'select public.decide_group_request($1, true)', [group])).rejects.toThrow(/Neautorizat/);
-    expect((await as<{ item_type: string }>(admin, 'select item_type from public.group_approvals()'))).toEqual([{ item_type: 'grup' }]);
-    await as(admin, 'select public.decide_group_request($1, true)', [group]);
+    await expect(as(stranger, 'select public.group_management_decide_group($1, true)', [group])).rejects.toThrow(/Neautorizat/);
+    await as(developer, 'select public.group_management_decide_group($1, true)', [group]);
 
     await as(stranger, 'select public.invite_existing_to_group($1, $2)', [group, await accountId(relative)]);
     await as(relative, 'select public.respond_group_invitation($1, true)', [group]);
+    expect(await as<{ member_state: string }>(relative, 'select member_state from public.my_groups() where group_id = $1', [group]))
+      .toEqual([{ member_state: 'activ' }]);
     expect(await as(stranger, 'select public.can_represent($1) as ok', [relative])).toEqual([{ ok: false }]);
-    expect((await as<{ item_type: string }>(developer, 'select item_type from public.group_approvals()'))).toEqual([{ item_type: 'membru' }]);
-    await as(developer, 'select public.decide_group_member($1, $2, true)', [group, relative]);
     await as(relative, 'select public.set_group_schedule_delegation($1, $2, true)', [group, stranger]);
     expect(await as(stranger, 'select public.can_represent($1) as ok', [relative])).toEqual([{ ok: true }]);
 
@@ -216,22 +231,34 @@ describe('grup social', () => {
     await as(familyAdmin, 'select public.invite_existing_to_group($1, $2)', [family, await accountId(relative)]);
   });
 
-  it('un grup respins nu poate fi folosit, iar aprobarea cere funcția', async () => {
-    const group = (await as<{ id: string }>(stranger, 'select public.request_social_group($1) as id', [seal('Cor')]))[0].id;
-    await expect(as(priest, 'select * from public.group_approvals()')).rejects.toThrow(/Neautorizat/);
-    await as(admin, 'select public.decide_group_request($1, false)', [group]);
+  it('un grup respins este șters și nu poate fi folosit', async () => {
+    const group = (await as<{ id: string }>(stranger, 'select public.request_social_group($1, $2) as id', [seal('Cor'), lookup('Cor')]))[0].id;
+    await as(developer, 'select public.group_management_decide_group($1, false)', [group]);
+    expect((await db.query('select 1 from public.groups where id = $1', [group])).rows).toEqual([]);
     await expect(createMember(stranger, group, 'Bunic Test')).rejects.toThrow(/Neautorizat/);
   });
 
   it('administratorul creează membri fără limită în grupul social aprobat', async () => {
-    const group = (await as<{ id: string }>(stranger, 'select public.request_social_group($1) as id', [seal('Ajutor')]))[0].id;
-    await as(admin, 'select public.decide_group_request($1, true)', [group]);
+    const group = (await as<{ id: string }>(stranger, 'select public.request_social_group($1, $2) as id', [seal('Ajutor'), lookup('Ajutor')]))[0].id;
+    await as(developer, 'select public.group_management_decide_group($1, true)', [group]);
     const member = await createMember(stranger, group, 'Bunică Test');
     expect(await as(stranger, 'select public.can_represent($1) as ok', [member])).toEqual([{ ok: true }]);
   });
 });
 
 describe('programare în numele unui membru', () => {
+  it('expune administratorului grupului calendarele delegate ale membrilor, fără să expună străinii', async () => {
+    const family = await createFamily(familyAdmin);
+    await as(familyAdmin, 'select public.invite_existing_to_group($1, $2)', [family, await accountId(relative)]);
+    await as(relative, 'select public.respond_group_invitation($1, true)', [family]);
+    await as(relative, 'select public.set_group_schedule_delegation($1, $2, true)', [family, familyAdmin]);
+    await db.query("update public.profiles set confession_priest_key = 'adrian_argintariu' where id = $1", [relative]);
+    expect(await as<{ member_profile_id: string; priest_key: string; group_id: string }>(
+      familyAdmin, 'select member_profile_id, priest_key, group_id from public.group_confession_calendar_members()',
+    )).toEqual([{ member_profile_id: relative, priest_key: 'adrian_argintariu', group_id: family }]);
+    expect(await as(stranger, 'select * from public.group_confession_calendar_members()')).toEqual([]);
+  });
+
   it('reprezentantul alege duhovnicul, vede sesiunile, rezervă și anulează', async () => {
     await db.query("update public.confession_priests set profile_id = $1 where priest_key = 'alexandru_gherasim'", [priest]);
     const family = await createFamily(familyAdmin);
@@ -341,41 +368,73 @@ describe('drepturile persoanei vizate', () => {
     await expect(as(stranger, 'select public.personal_data_export($1)', [familyAdmin])).rejects.toThrow(/Neautorizat/);
   });
 
-  it('ștergerea cere o cerere, iar administratorul nu poate șterge preoți', async () => {
-    await expect(as(admin, 'select public.delete_profile_account($1)', [stranger])).rejects.toThrow(/Neautorizat/);
-    await as(stranger, 'select public.request_account_deletion($1)', [stranger]);
-    expect((await as<{ account_id: string }>(admin, 'select account_id::text from public.account_deletion_requests_list()')))
-      .toEqual([{ account_id: await accountId(stranger) }]);
-    await expect(as(relative, 'select * from public.account_deletion_requests_list()')).rejects.toThrow(/Neautorizat/);
-
-    const authUser = (await db.query<{ auth_user_id: string }>('select auth_user_id from public.profiles where id = $1', [stranger])).rows[0].auth_user_id;
-    expect(await as(admin, 'select public.delete_profile_account($1) as auth', [stranger])).toEqual([{ auth: authUser }]);
-    expect((await db.query('select id from public.profiles where id = $1', [stranger])).rows).toEqual([]);
-
-    await as(priest, 'select public.request_account_deletion($1)', [priest]);
-    await expect(as(admin, 'select public.delete_profile_account($1)', [priest])).rejects.toThrow(/Neautorizat/);
-    await as(developer, 'select public.delete_profile_account($1)', [priest]);
-    await expect(as(developer, 'select public.delete_profile_account($1)', [developer])).rejects.toThrow(/invalid/);
-  });
-
-  it('cererea se poate anula, iar administratorul unei familii cu membri fără acces nu se șterge înaintea lor', async () => {
-    await as(relative, 'select public.request_account_deletion($1)', [relative]);
-    await as(relative, 'select public.cancel_account_deletion($1)', [relative]);
-    expect(await as(relative, 'select public.account_deletion_requested_at($1) as at', [relative])).toEqual([{ at: null }]);
-
+  it('enoriașul își șterge contul și pe al membrului fără acces pe care îl reprezintă; preoții și străinii nu pot', async () => {
     const family = await createFamily(familyAdmin);
     const child = await createMember(familyAdmin, family, 'Copil Șters');
-    await as(familyAdmin, 'select public.request_account_deletion($1)', [familyAdmin]);
-    await expect(as(admin, 'select public.delete_profile_account($1)', [familyAdmin])).rejects.toThrow(/fără acces propriu/);
+    await expect(as(stranger, 'select public.delete_own_account($1)', [child])).rejects.toThrow(/Neautorizat/);
+    await expect(as(priest, 'select public.delete_own_account($1)', [priest])).rejects.toThrow(/invalid/);
+    await expect(as(developer, 'select public.delete_own_account($1)', [developer])).rejects.toThrow(/invalid/);
 
-    await as(familyAdmin, 'select public.request_account_deletion($1)', [child]);
-    await as(admin, 'select public.delete_profile_account($1)', [child]);
-    await as(admin, 'select public.delete_profile_account($1)', [familyAdmin]);
+    await as(familyAdmin, 'select public.delete_own_account($1)', [child]);
+    await as(familyAdmin, 'select public.delete_own_account($1)', [familyAdmin]);
+    expect((await db.query<{ is_active: boolean }>(
+      'select is_active from public.profiles where id = any($1::uuid[]) order by is_active', [[child, familyAdmin]],
+    )).rows).toEqual([{ is_active: false }, { is_active: false }]);
+
+    await db.query(`update public.profiles set self_deleted_at = now() - interval '31 days' where self_deleted_at is not null`);
+    await asServer(db, (tx) => tx.query('select * from public.purge_self_deleted_accounts(10)'));
+    expect((await db.query('select id from public.profiles where id = any($1::uuid[])', [[child, familyAdmin]])).rows).toEqual([]);
     expect((await db.query('select id from public.groups')).rows).toEqual([]);
   });
 });
 
 describe('administrarea globală a familiei și grupurilor sociale', () => {
+  it('preotul fără privilegiu poate solicita o familie care așteaptă aprobarea managerului', async () => {
+    const priestApplicant = await createUser(db, 'Preot Solicitant Familie');
+    await db.query("update public.profiles set role = 'preot' where id = $1", [priestApplicant]);
+    const group = (await as<{ id: string }>(priestApplicant,
+      'select public.request_family_group($1, $2) as id', [seal('Familia Preotului'), lookup('Familia Preotului')],
+    ))[0].id;
+    expect(await as<{ group_id: string; member_state: string; is_owner: boolean }>(
+      priestApplicant, 'select group_id, member_state, is_owner from public.my_groups() where group_id = $1', [group],
+    )).toEqual([{ group_id: group, member_state: 'activ', is_owner: true }]);
+    expect((await as<{ group_id: string }>(
+      developer, `select (item->>'group_id')::uuid as group_id from jsonb_array_elements(public.group_management_snapshot()->'group_requests') item`,
+    ))).toEqual([{ group_id: group }]);
+    await as(developer, 'select public.group_management_decide_group($1, true)', [group]);
+    expect(await as<{ is_active: boolean }>(
+      priestApplicant, 'select is_active from public.my_groups() where group_id = $1', [group],
+    )).toEqual([{ is_active: true }]);
+    const request = (await as<{ id: string }>(priestApplicant,
+      'select public.request_group_member($1, $2, null, $3, $4, null, null, null, null, null, null) as id',
+      ['familie', group, seal('Membru Cerut De Preot'), lookup('Membru Cerut De Preot')],
+    ))[0].id;
+    expect((await as<{ request_id: string }>(
+      developer, `select item->>'request_id' as request_id from jsonb_array_elements(public.group_management_snapshot()->'requests') item`,
+    ))).toEqual([{ request_id: request }]);
+  });
+
+  it('primul membru cu acces propriu adăugat de manager devine automat administrator', async () => {
+    const family = (await as<{ id: string }>(developer,
+      'select public.group_management_create_group($1, $2, $3) as id', ['familie', seal('Familia Automată'), lookup('Familia Automată')],
+    ))[0].id;
+    const noAccess = (await as<{ profile_id: string }>(developer,
+      `select * from public.create_profile($1, $2, null, null, null, null, null, null, 'enorias', true)`,
+      [seal('Copil Fără Acces'), lookup('Copil Fără Acces')],
+    ))[0].profile_id;
+    await as(developer, 'select public.group_management_set_member($1, $2, true, false, false)', [family, noAccess]);
+    await as(developer, 'select public.group_management_set_member($1, $2, true, false, false)', [family, relative]);
+    await as(developer, 'select public.group_management_set_member($1, $2, true, false, false)', [family, stranger]);
+    expect((await db.query<{ profile_id: string; is_admin: boolean }>(
+      'select profile_id, is_admin from public.group_members where group_id = $1 order by added_at, is_admin desc', [family],
+    )).rows.map((row) => [row.profile_id, row.is_admin])).toEqual(expect.arrayContaining([
+      [noAccess, false], [relative, true], [stranger, false],
+    ]));
+    // Membrii adăugați de manager intră direct, fără acceptarea invitației.
+    expect(await as<{ member_state: string }>(stranger, 'select member_state from public.my_groups() where group_id = $1', [family]))
+      .toEqual([{ member_state: 'activ' }]);
+  });
+
   it('protejează snapshot-ul, mută apartenențele și procesează cereri cu sau fără e-mail', async () => {
     const manager = await createUser(db, 'Manager Grupuri');
     const familyAdmin = await createUser(db, 'Administrator Familie Nouă');
@@ -385,20 +444,16 @@ describe('administrarea globală a familiei și grupurilor sociale', () => {
     await expect(as(stranger, 'select public.group_management_snapshot()')).rejects.toThrow(/Neautorizat/);
 
     const family = (await as<{ id: string }>(manager,
-      'select public.group_management_create_group($1, $2) as id', ['familie', seal('Familia Manager')],
+      'select public.group_management_create_group($1, $2, $3) as id', ['familie', seal('Familia Manager'), lookup('Familia Manager')],
     ))[0].id;
     await as(manager, 'select public.group_management_set_member($1, $2, true, true, false)', [family, familyAdmin]);
-    await as(familyAdmin, 'select public.respond_group_invitation($1, true)', [family]);
     await as(manager, 'select public.group_management_set_member($1, $2, true, false, false)', [family, member]);
-    await as(member, 'select public.respond_group_invitation($1, true)', [family]);
 
     const social = (await as<{ id: string }>(manager,
-      'select public.group_management_create_group($1, $2) as id', ['social', seal('Grup Manager')],
+      'select public.group_management_create_group($1, $2, $3) as id', ['social', seal('Grup Manager'), lookup('Grup Manager')],
     ))[0].id;
     await as(manager, 'select public.group_management_set_member($1, $2, true, true, false)', [social, socialAdmin]);
-    await as(socialAdmin, 'select public.respond_group_invitation($1, true)', [social]);
     await as(manager, 'select public.group_management_set_member($1, $2, true, false, false)', [social, member]);
-    await as(member, 'select public.respond_group_invitation($1, true)', [social]);
     expect(await as<{ group_id: string }>(member, 'select group_id from public.my_groups() order by kind'))
       .toEqual([{ group_id: family }, { group_id: social }]);
 
@@ -415,6 +470,9 @@ describe('administrarea globală a familiei și grupurilor sociale', () => {
     ))[0].id;
     expect((await db.query<{ auth_user_id: string | null }>('select auth_user_id from public.profiles where id = $1', [noAccessProfile])).rows)
       .toEqual([{ auth_user_id: null }]);
+    await expect(as(manager,
+      'select public.group_management_set_member($1, $2, true, true, false)', [social, noAccessProfile],
+    )).rejects.toThrow(/acces propriu/);
     await as(manager, 'select public.group_management_set_member($1, $2, false, false, false)', [social, noAccessProfile]);
     expect((await db.query('select 1 from public.profiles where id = $1', [noAccessProfile])).rows).toHaveLength(1);
 
@@ -448,10 +506,9 @@ describe('administrarea globală a familiei și grupurilor sociale', () => {
     expect(snapshot.users.find((user) => user.profile_id === noAccessProfile)?.orphaned).toBe(true);
 
     const emptyFamily = (await as<{ id: string }>(manager,
-      'select public.group_management_create_group($1, $2) as id', ['familie', seal('Familia fără admin')],
+      'select public.group_management_create_group($1, $2, $3) as id', ['familie', seal('Familia fără admin'), lookup('Familia fără admin')],
     ))[0].id;
     await as(manager, 'select public.group_management_set_member($1, $2, true, true, false)', [emptyFamily, socialAdmin]);
-    await as(socialAdmin, 'select public.respond_group_invitation($1, true)', [emptyFamily]);
     await as(manager, 'select public.group_management_set_member($1, $2, true, false, false)', [emptyFamily, socialAdmin]);
     expect((await db.query('select 1 from public.groups where id = $1', [emptyFamily])).rows).toEqual([]);
   });

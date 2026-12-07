@@ -2,28 +2,35 @@ import type { APIRoute } from 'astro';
 import { isSameOrigin, isUuid, jsonResponse } from '../../../lib/http';
 
 /**
- * Cerere (sau anulare) de ștergere a contului propriu ori, pentru reprezentanți, a unui membru fără acces propriu.
- * Ștergerea efectivă o face un administrator cu `utilizatori.stergere`.
+ * Ștergerea contului propriu de enoriaș sau, pentru reprezentanți, a unui membru fără acces propriu.
+ * Contul devine inactiv imediat; developerul îl poate reactiva 30 de zile, apoi sarcina programată îl șterge definitiv.
  */
 export const POST: APIRoute = async ({ request, url, locals, redirect }) => {
   if (!isSameOrigin(request, url)) return jsonResponse({ error: 'Origine invalidă.' }, 403);
   const { profile } = locals;
   const form = await request.formData().catch(() => null);
-  const action = form?.get('actiune');
   const member = form?.get('membru');
-  const target = member === null || member === undefined || member === '' ? profile?.id : member;
-  const back = member && isUuid(member) ? `/grupuri/spovedanie?membru=${member}` : '/profil';
-  if (!profile || (action !== 'cerere' && action !== 'anulare') || !isUuid(target)) {
-    return redirect(`${back}${back.includes('?') ? '&' : '?'}stare=eroare-cont`, 303);
-  }
-
-  const { error } = await locals.supabase.rpc(action === 'cerere' ? 'request_account_deletion' : 'cancel_account_deletion', {
-    p_profile: target,
-  });
+  const forMember = typeof member === 'string' && member !== '';
+  const target = forMember ? member : profile?.id;
+  const back = forMember && isUuid(member) ? `/grupuri/spovedanie?membru=${member}` : '/profil';
   const separator = back.includes('?') ? '&' : '?';
-  if (error) {
-    if (error.code !== '22023' && error.code !== '42501') console.error('Cererea de ștergere a eșuat', { code: error.code });
+  if (!profile || form?.get('actiune') !== 'sterge' || !isUuid(target)) {
     return redirect(`${back}${separator}stare=eroare-cont`, 303);
   }
-  return redirect(`${back}${separator}stare=stergere-${action}`, 303);
+
+  const { error } = await locals.supabase.rpc('delete_own_account', { p_profile: target });
+  if (error) {
+    if (error.code !== '22023' && error.code !== '42501') console.error('Ștergerea contului a eșuat', { code: error.code });
+    return redirect(`${back}${separator}stare=eroare-cont`, 303);
+  }
+  if (forMember) return redirect('/grupuri?stare=membru-sters', 303);
+
+  try {
+    await locals.auth.signOut();
+  } catch (signOutError) {
+    console.error('Ieșirea din cont după ștergere a eșuat', {
+      message: signOutError instanceof Error ? signOutError.message : 'necunoscut',
+    });
+  }
+  return redirect('/?stare=cont-sters', 303);
 };

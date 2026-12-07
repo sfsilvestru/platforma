@@ -13,7 +13,7 @@ Implicit, aceleași funcții de bază ca un [enoriaș](enorias.md):
 | `cateheza_copii.vizualizare` | Acces la Cateheza copii | activ |
 | `cateheza_adulti.vizualizare` | Acces la Cateheza adulți | planificat |
 | `pomelnic.trimitere` | Trimitere formular pomelnic | planificat |
-| `grupuri_sociale.solicitare` | Solicitare grupuri sociale (doar conturile de enoriaș pot crea grupuri) | activ |
+| `grupuri_sociale.solicitare` | Solicitare grup social sau familie (așteaptă aprobarea parohiei) și cereri de membri noi | activ |
 | `abonamente.vizualizare` | Abonamente proprii și situația plăților | activ |
 | `corespondenta.mesaje` | Căsuța personală de e-mail, căsuțele asignate și mesajele interne | activ |
 
@@ -22,7 +22,6 @@ Developerul poate acorda individual orice funcție de moderare sau administrare 
 | Cheie | Funcție | Stare |
 | --- | --- | --- |
 | `utilizatori.invitare` | Invitare enoriași prin e-mail, din pagina `/utilizatori`; vede lista utilizatorilor și poate suspenda sau șterge enoriași | activ |
-| `familie.acordare` | Acordarea dreptului de administrare a familiei | activ |
 | `grupuri.gestionare` | Administrare globală familie și grupuri sociale (doar explicit de la developer) | activ |
 
 Pentru evidența abonamentelor (de exemplu ziarul „Lumina”), developerul îi poate acorda:
