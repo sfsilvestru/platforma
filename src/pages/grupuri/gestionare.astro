@@ -64,7 +64,6 @@ interface ManagedRequest {
   status: 'in_asteptare' | 'acceptata' | 'respinsa';
   created_profile_id: string | null;
 }
-interface Conflict { profile_id: string; kept_group_id: string; removed_group_id: string; recorded_at: string }
 interface GroupRequest {
   group_id: string;
   kind: 'familie' | 'social';
@@ -74,9 +73,9 @@ interface GroupRequest {
   owner_account_id: number;
   requested_at: string;
 }
-interface Snapshot { groups: ManagedGroup[]; group_requests: GroupRequest[]; users: ManagedUser[]; requests: ManagedRequest[]; conflicts: Conflict[] }
+interface Snapshot { groups: ManagedGroup[]; group_requests: GroupRequest[]; users: ManagedUser[]; requests: ManagedRequest[] }
 
-const snapshot = (snapshotResult.data ?? { groups: [], group_requests: [], users: [], requests: [], conflicts: [] }) as Snapshot;
+const snapshot = (snapshotResult.data ?? { groups: [], group_requests: [], users: [], requests: [] }) as Snapshot;
 async function revealNames<T extends { display_name: string; last_name: string | null; first_name: string | null }>(rows: T[]) {
   let result = await revealRows(personalData, rows, 'display_name', 'display_name');
   result = await revealRows(personalData, result, 'last_name', 'last_name');
@@ -119,7 +118,8 @@ requests = await revealRows(personalData, requests, 'email', 'email');
 requests = await revealRows(personalData, requests, 'phone', 'phone');
 const families = groups.filter((group) => group.kind === 'familie');
 const socialGroups = groups.filter((group) => group.kind === 'social');
-const conflicts = snapshot.conflicts ?? [];
+const orphans = users.filter((user) => user.orphaned && !user.has_own_access);
+const attentionCount = snapshot.group_requests.length + requests.length + orphans.length;
 const dateFormat = new Intl.DateTimeFormat('ro-RO', { dateStyle: 'short', timeZone: 'Europe/Bucharest' });
 const formatDate = (value: string) => dateFormat.format(new Date(value));
 // Verde: fără grup; galben: doar familie; roșu: doar grup social; mov: ambele.
@@ -144,17 +144,17 @@ const fullNameLabel = (person: { first_name: string | null; last_name: string | 
     <section class="attention" aria-labelledby="cereri-title">
       <div class="attention-heading">
         <h2 id="cereri-title">Cereri și atenționări</h2>
-        <span class="count">{snapshot.group_requests.length + requests.length + users.filter((user) => user.orphaned && !user.has_own_access).length + conflicts.length}</span>
+        <span class="count">{attentionCount}</span>
       </div>
-      {snapshot.group_requests.length === 0 && requests.length === 0 && users.every((user) => !user.orphaned || user.has_own_access) && conflicts.length === 0 && (
-        <p class="muted empty">Nu sunt cereri sau atenționări.</p>
-      )}
+      {attentionCount === 0 && <p class="muted empty">Nu sunt cereri sau atenționări.</p>}
       <ul class="attention-list">
         {snapshot.group_requests.map((request) => (
-          <li class="attention-item">
+          <li class="attention-item kind-group">
+            <span class="attention-tag">{request.kind === 'familie' ? 'Familie nouă' : 'Grup social nou'}</span>
             <div class="request-copy">
-              <strong>{request.kind === 'familie' ? 'Familie propusă' : 'Grup social propus'}: {request.name}</strong>
-              <span class="muted">Solicitant {request.owner_name} · ID {request.owner_account_id} · {formatDate(request.requested_at)}</span>
+              <strong>{request.name}</strong>
+              <span class="muted">Solicitant: {request.owner_name} · ID {request.owner_account_id}</span>
+              <span class="muted">{formatDate(request.requested_at)}</span>
             </div>
             <div class="request-actions">
               <button type="button" class="btn btn-primary small-btn" data-group-request-approve={request.group_id}>Acceptă</button>
@@ -163,13 +163,15 @@ const fullNameLabel = (person: { first_name: string | null; last_name: string | 
           </li>
         ))}
         {requests.map((request) => (
-          <li class="attention-item" data-request={request.request_id}>
+          <li class="attention-item kind-member" data-request={request.request_id}>
+            <span class="attention-tag">{request.status === 'acceptata' ? 'Invitație de trimis' : 'Membru nou'}</span>
             <div class="request-copy">
               <strong>{request.display_name}</strong>
-              <span class="muted">· ID solicitant {request.requester_account_id} · {request.group_kind === 'familie' ? 'Familie' : 'Grup social'}</span>
-              {request.group_name && <span>Grup propus: {request.group_name}</span>}
+              {(request.first_name || request.last_name) && <span>{[request.first_name, request.last_name].filter(Boolean).join(' ')}</span>}
+              <span class="muted">
+                {request.group_kind === 'familie' ? 'Familie' : 'Grup social'}{request.group_name ? `: ${request.group_name}` : ''} · solicitant ID {request.requester_account_id}
+              </span>
               <span class="muted">{request.email || 'fără e-mail'}{request.phone ? ` · ${request.phone}` : ''} · {formatDate(request.requested_at)}</span>
-              {request.status === 'acceptata' && <span class="muted">Aprobată · cont rezervat</span>}
             </div>
             <div class="request-actions">
               {request.status === 'in_asteptare' ? (
@@ -183,30 +185,21 @@ const fullNameLabel = (person: { first_name: string | null; last_name: string | 
             </div>
           </li>
         ))}
-        {users.filter((user) => user.orphaned && !user.has_own_access).map((user) => (
-          <li class="attention-item" data-orphan={user.profile_id}>
+        {orphans.map((user) => (
+          <li class="attention-item kind-orphan" data-orphan={user.profile_id}>
+            <span class="attention-tag">Fără grup activ</span>
             <div class="request-copy">
               <strong>{user.display_name}</strong>
-              <span class="muted">· ID {user.account_id} · fără acces propriu · fără grup activ</span>
+              <span class="muted">ID {user.account_id} · fără acces propriu</span>
               {user.email && <span class="muted">{user.email}</span>}
             </div>
-            {user.email
-              ? <button type="button" class="btn btn-primary small-btn" data-send-invitation={user.profile_id}>Trimite invitația</button>
-              : <span class="attention-tag">Orfan</span>}
+            {user.email && (
+              <div class="request-actions">
+                <button type="button" class="btn btn-primary small-btn" data-send-invitation={user.profile_id}>Trimite invitația</button>
+              </div>
+            )}
           </li>
         ))}
-        {conflicts.map((conflict) => {
-          const user = users.find((item) => item.profile_id === conflict.profile_id);
-          return (
-            <li class="attention-item">
-              <div class="request-copy">
-                <strong>{user?.display_name ?? `ID ${user?.account_id ?? 'necunoscut'}`}</strong>
-                <span class="muted">Apartenența socială duplicată a fost restrânsă; verificați grupurile păstrate.</span>
-              </div>
-              <span class="attention-tag">Revizuire</span>
-            </li>
-          );
-        })}
       </ul>
     </section>
 
@@ -663,18 +656,43 @@ const fullNameLabel = (person: { first_name: string | null; last_name: string | 
     gap: 1rem;
   }
   .page-heading p { margin: 0; }
-  .attention { padding: 1rem; border: 1px solid var(--border); border-radius: .7rem; background: var(--surface); box-shadow: var(--raised); }
+  .attention {
+    padding: .9rem;
+    border: 1px solid var(--border);
+    border-radius: .8rem;
+    background: var(--tray);
+    box-shadow: inset 0 2px 7px rgb(0 0 0 / .3), inset 0 -1px 0 rgb(255 255 255 / .04);
+  }
   .attention-heading,.column-heading,.request-actions { display: flex; align-items: center; gap: .55rem; flex-wrap: wrap; }
   .attention-heading,.column-heading { justify-content: space-between; }
   .attention-heading h2,.column-heading h2 { margin: 0; color: var(--text); font-size: 1.1rem; }
   .count,.attention-tag { padding: .12rem .5rem; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-2); color: var(--text); font-size: .78rem; font-weight: 600; }
   .attention-list,.group-list,.user-list { display: grid; gap: .5rem; margin: .75rem 0 0; padding: 0; list-style: none; }
+  .attention-list { grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr)); gap: .65rem; max-height: 24rem; overflow-y: auto; overscroll-behavior: contain; padding: .15rem .3rem .3rem .1rem; }
+  .attention-item {
+    --tone: var(--accent);
+    display: grid;
+    align-content: start;
+    justify-items: start;
+    gap: .45rem;
+    padding: .65rem .75rem;
+    border: 1px solid color-mix(in srgb, var(--text) 16%, var(--border));
+    border-top: 4px solid var(--tone);
+    border-radius: .6rem;
+    background: var(--surface);
+    box-shadow: var(--raised);
+  }
+  .attention-item .attention-tag { border-color: color-mix(in srgb, var(--tone) 55%, var(--border)); background: color-mix(in srgb, var(--tone) 18%, var(--surface)); }
+  .kind-group { --tone: #3f7fc4; }
+  .kind-member { --tone: #3f9a5a; }
+  .kind-orphan { --tone: #d8a400; }
+  .request-copy { display: grid; gap: .15rem; min-width: 0; color: var(--text); overflow-wrap: anywhere; }
+  .request-copy strong { font-size: .98rem; }
   /* Tăvi derulante: circa 3–4 grupuri, respectiv 6–7 enoriași vizibili. */
   .group-list,.user-list { align-content: start; overflow-y: auto; overscroll-behavior: contain; padding: .15rem .3rem .3rem .1rem; scrollbar-gutter: stable; }
   .group-list { max-height: 27rem; }
   .user-list { max-height: 21rem; }
-  .attention-item { display: flex; justify-content: space-between; align-items: center; gap: .6rem; padding-block: .55rem; border-top: 1px solid var(--border); }
-  .request-copy { display: grid; gap: .15rem; min-width: 0; }
+  .request-actions { margin-top: auto; }
   .empty { margin: .65rem 0 0; }
   .columns { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: .9rem; align-items: start; }
   .column {
@@ -736,7 +754,6 @@ const fullNameLabel = (person: { first_name: string | null; last_name: string | 
   }
   @media (max-width: 520px) {
     .attention { padding: .75rem; }
-    .attention-item { align-items: flex-start; flex-direction: column; }
     .column { padding: .6rem; }
   }
   @media (max-width: 360px) {
