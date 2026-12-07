@@ -25,13 +25,25 @@ interface Group {
 interface Props {
   group: Group;
   readOnly: boolean;
-  forwardNotifications?: boolean;
+  /** Chei `grup:membru` pentru care administratorul curent primește notificările. */
+  forwardedMembers?: Set<string>;
 }
 
-const { group, readOnly, forwardNotifications = false } = Astro.props;
+const { group, readOnly, forwardedMembers = new Set<string>() } = Astro.props;
 const viewer = group.people.find((person) => person.is_me);
-const canAdminister = Boolean(viewer?.is_admin && viewer.consented && viewer.approved && !readOnly && group.is_active);
+const viewerIsAdmin = Boolean(viewer?.is_admin && viewer.consented && viewer.approved);
+const canAdminister = viewerIsAdmin && !readOnly && group.is_active;
 const admins = group.people.filter((person) => person.is_admin && person.consented && person.approved);
+const groupLock = readOnly ? 'Mod doar citire: grupul nu poate fi modificat.'
+  : !viewerIsAdmin ? 'Doar administratorii grupului pot modifica această opțiune.'
+    : group.status === 'in_asteptare' ? 'Grupul așteaptă aprobarea parohiei.'
+      : !group.is_active ? 'Grupul este dezactivat sau nu are un administrator activ.' : null;
+const pendingReason = (person: GroupPerson) => !person.consented ? 'Persoana nu a acceptat încă invitația în grup.'
+  : !person.approved ? 'Apartenența așteaptă aprobarea parohiei.' : null;
+const adminReason = (person: GroupPerson) => groupLock ?? (person.is_admin ? null
+  : !person.has_own_access ? 'Persoanele fără acces/posibilitate de conectare nu pot fi administratori.'
+    : pendingReason(person));
+const notifyReason = (person: GroupPerson) => groupLock ?? pendingReason(person);
 ---
 
 <section class="roster" data-roster data-group={group.groupId} data-kind={group.kind}>
@@ -39,31 +51,44 @@ const admins = group.people.filter((person) => person.is_admin && person.consent
   <p class="alert" role="status" aria-live="polite" hidden data-roster-feedback></p>
   {group.status === 'in_asteptare' && <p class="muted">Grupul așteaptă aprobarea parohiei.</p>}
   {!group.is_active && group.status === 'aprobat' && <p class="muted">Grup dezactivat sau fără administrator activ.</p>}
-  {canAdminister && (
-    <label class="option-check forward-check">
-      <input type="checkbox" checked={forwardNotifications} data-forward-notifications />
-      <span>Primesc și notificările membrilor (de exemplu chemarea la spovedanie), pe dispozitivele mele cu notificări activate.</span>
-    </label>
-  )}
   <ul class="roster-list">
     {group.people.map((person) => (
       <li class="roster-person" data-person={person.profile_id}>
         <div class="person-name">
           {person.is_admin && <span class="admin-mark" title="Administrator de grup" aria-label="Administrator de grup">A</span>}
           <span>{person.display_name}</span>
-          {!person.has_own_access && <span class="muted">fără acces</span>}
+          {!person.has_own_access && <span class="muted">(fără acces/posibilitate conectare)</span>}
           {person.is_me && <span class="muted">dumneavoastră</span>}
         </div>
         <div class="member-options">
-          <label class="option-check">
-            <input type="checkbox" checked={person.is_admin} disabled={!canAdminister || (!person.is_admin && (!person.has_own_access || !person.consented || !person.approved))} data-admin={person.profile_id} />
+          <label class="option-check" title={adminReason(person) ?? undefined}>
+            <input type="checkbox" checked={person.is_admin} aria-disabled={adminReason(person) ? 'true' : undefined} data-locked-reason={adminReason(person) ?? undefined} data-admin={person.profile_id} />
             <span>Administrator de grup</span>
           </label>
+          {adminReason(person) && <small class="lock-hint" hidden data-lock-hint>{adminReason(person)}</small>}
+          {viewerIsAdmin && !person.is_me && (
+            <>
+              <label class="option-check" title={notifyReason(person) ?? undefined}>
+                <input
+                  type="checkbox"
+                  checked={forwardedMembers.has(`${group.groupId}:${person.profile_id}`)}
+                  aria-disabled={notifyReason(person) ? 'true' : undefined}
+                  data-locked-reason={notifyReason(person) ?? undefined}
+                  data-notify={person.profile_id}
+                />
+                <span>Primesc notificările acestui membru (de exemplu chemarea la spovedanie)</span>
+              </label>
+              {notifyReason(person) && <small class="lock-hint" hidden data-lock-hint>{notifyReason(person)}</small>}
+            </>
+          )}
           {!person.has_own_access ? (
-            <label class="option-check">
-              <input type="checkbox" checked={person.delegate_all_admins} disabled={!canAdminister} data-delegate-all={person.profile_id} />
-              <span>Delegare programare spovedanie</span>
-            </label>
+            <>
+              <label class="option-check" title={groupLock ?? undefined}>
+                <input type="checkbox" checked={person.delegate_all_admins} aria-disabled={groupLock ? 'true' : undefined} data-locked-reason={groupLock ?? undefined} data-delegate-all={person.profile_id} />
+                <span>Delegare programare spovedanie</span>
+              </label>
+              {groupLock && <small class="lock-hint" hidden data-lock-hint>{groupLock}</small>}
+            </>
           ) : person.is_me ? (
             <div class="delegation-editor">
               <label for={`delegare-${group.groupId}`}>Poți fi programat la spovedanie de către:</label>
@@ -152,7 +177,7 @@ const admins = group.people.filter((person) => person.is_admin && person.consent
       return true;
     }
 
-    for (const box of roster.querySelectorAll<HTMLInputElement>('[data-admin]')) {
+    for (const box of roster.querySelectorAll<HTMLInputElement>('[data-admin]:not([data-locked-reason])')) {
       box.addEventListener('change', async () => {
         const others = [...roster.querySelectorAll<HTMLInputElement>('[data-admin]')].filter((item) => item !== box && item.checked);
         if (!box.checked && others.length === 0
@@ -163,7 +188,7 @@ const admins = group.people.filter((person) => person.is_admin && person.consent
         if (!(await act({ action: 'administrator', profileId: box.dataset.admin, enabled: box.checked }, box))) box.checked = !box.checked;
       });
     }
-    for (const box of roster.querySelectorAll<HTMLInputElement>('[data-delegate-all]')) {
+    for (const box of roster.querySelectorAll<HTMLInputElement>('[data-delegate-all]:not([data-locked-reason])')) {
       box.addEventListener('change', async () => {
         if (!(await act({ action: 'delegare-toti', profileId: box.dataset.delegateAll, enabled: box.checked }, box))) box.checked = !box.checked;
       });
@@ -177,18 +202,28 @@ const admins = group.people.filter((person) => person.is_admin && person.consent
       button.addEventListener('click', () => void act({ action: 'delegare', profileId: button.dataset.delegationRemove, enabled: false }, button));
     }
 
-    const forward = roster.querySelector<HTMLInputElement>('[data-forward-notifications]');
-    forward?.addEventListener('change', async () => {
-      forward.disabled = true;
-      const result = await postJson('/api/grupuri', { action: 'notificari', groupId, enabled: forward.checked });
-      forward.disabled = false;
-      if (!result.ok) {
-        forward.checked = !forward.checked;
-        show(result.error, true);
-        return;
-      }
-      show(forward.checked ? 'Veți primi și notificările membrilor.' : 'Nu mai primiți notificările membrilor.');
-    });
+    // Opțiunile blocate rămân focalizabile ca să-și poată arăta motivul la clic sau atingere.
+    for (const input of roster.querySelectorAll<HTMLInputElement>('input[data-locked-reason]')) {
+      input.addEventListener('click', (event) => {
+        event.preventDefault();
+        const hint = input.closest('label')?.nextElementSibling;
+        if (hint instanceof HTMLElement && hint.matches('[data-lock-hint]')) hint.hidden = !hint.hidden;
+      });
+    }
+
+    for (const box of roster.querySelectorAll<HTMLInputElement>('[data-notify]:not([data-locked-reason])')) {
+      box.addEventListener('change', async () => {
+        box.disabled = true;
+        const result = await postJson('/api/grupuri', { action: 'notificari', groupId, profileId: box.dataset.notify, enabled: box.checked });
+        box.disabled = false;
+        if (!result.ok) {
+          box.checked = !box.checked;
+          show(result.error, true);
+          return;
+        }
+        show(box.checked ? 'Veți primi și notificările acestui membru.' : 'Nu mai primiți notificările acestui membru.');
+      });
+    }
 
     const inviteForm = roster.querySelector<HTMLFormElement>('[data-invite]');
     inviteForm?.addEventListener('submit', async (event) => {
@@ -232,7 +267,9 @@ const admins = group.people.filter((person) => person.is_admin && person.consent
   .person-name { font-weight: 600; }
   .admin-mark { display: inline-grid; place-items: center; width: 1.2rem; aspect-ratio: 1; border-radius: 50%; background: #238636; color: white; font-size: .72rem; font-weight: 700; }
   .option-check { display: inline-flex; align-items: flex-start; gap: .35rem; font-size: .85rem; }
-  .forward-check { padding: .55rem .7rem; border: 1px solid var(--border); border-radius: .5rem; background: var(--surface-2); }
+  .option-check:has(input[aria-disabled="true"]) { color: var(--text-muted); cursor: help; }
+  .option-check input[aria-disabled="true"] { opacity: .55; cursor: help; }
+  .lock-hint { flex-basis: 100%; padding: .3rem .5rem; border-left: 3px solid var(--accent); background: var(--surface-2); color: var(--text-muted); font-size: .78rem; }
   .delegation-editor { display: grid; gap: .35rem; width: 100%; font-size: .85rem; }
   .delegation-add select { flex: 1; }
   .delegation-tag { display: inline-flex; align-items: center; gap: .3rem; padding: .2rem .4rem; border: 1px solid var(--border); background: var(--surface-2); }

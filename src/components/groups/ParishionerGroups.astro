@@ -8,9 +8,9 @@ import '../../styles/developer.css';
 const { supabase, personalData, readOnly, profile, functions } = Astro.locals;
 const result = readOnly ? { data: [], error: null } : await supabase.rpc('my_group_people');
 if (result.error) console.error('Grupurile nu au putut fi încărcate', { code: result.error.code });
-const notificationResult = readOnly ? { data: [], error: null } : await supabase.rpc('group_notification_settings');
-const forwardedGroups = new Set(((notificationResult.data ?? []) as { group_id: string; forward_notifications: boolean }[])
-  .filter((row) => row.forward_notifications).map((row) => row.group_id));
+const notificationResult = readOnly ? { data: [], error: null } : await supabase.rpc('group_member_notification_settings');
+const forwardedMembers = new Set(((notificationResult.data ?? []) as { group_id: string; member_profile_id: string }[])
+  .map((row) => `${row.group_id}:${row.member_profile_id}`));
 
 interface GroupPerson {
   group_id: string;
@@ -65,10 +65,14 @@ const statusText = status === 'grup-accepta' ? 'Ați intrat în grup.'
 
 <AppLayout title={title}>
   <div class="member-groups" data-member-groups>
-    <header class="member-heading">
-      <SectionHeading title={title} icon="users" />
-      {canManageAll && <a class="btn small-btn" href="/grupuri/gestionare">Administrare globală</a>}
-    </header>
+    {canManageAll ? (
+      <header class="member-heading">
+        <SectionHeading title={title} icon="users" />
+        <a class="btn small-btn" href="/grupuri/gestionare">Administrare globală</a>
+      </header>
+    ) : (
+      <h1 class="sr-only">{title}</h1>
+    )}
     {readOnly && <p class="muted">Mod doar citire: grupurile nu pot fi modificate.</p>}
     {result.error && <p class="alert alert-error" role="alert">Grupurile nu au putut fi încărcate.</p>}
     {statusText && <p class="alert" role="status">{statusText}</p>}
@@ -94,7 +98,7 @@ const statusText = status === 'grup-accepta' ? 'Ați intrat în grup.'
       <section class="member-column" aria-labelledby="familie-title">
         <header><h2 id="familie-title">Familie</h2></header>
         {familyGroups.length === 0 && !canCreateFamily && !canRequestFamily && <p class="muted">Nu faceți parte dintr-o familie.</p>}
-        {familyGroups.map((group) => <ParishionerGroupRoster group={group} readOnly={readOnly} forwardNotifications={forwardedGroups.has(group.groupId)} />)}
+        {familyGroups.map((group) => <ParishionerGroupRoster group={group} readOnly={readOnly} forwardedMembers={forwardedMembers} />)}
         {canCreateFamily && (
           <form class="create-form" data-action="creeaza-familie">
             <label class="field"><span>Numele familiei</span><input class="input" name="name" required minlength="2" maxlength="80" /></label>
@@ -112,7 +116,7 @@ const statusText = status === 'grup-accepta' ? 'Ați intrat în grup.'
       <section class="member-column" aria-labelledby="social-title">
         <header><h2 id="social-title">Grup social</h2></header>
         {socialGroups.length === 0 && !canRequestSocialGroup && <p class="muted">Nu faceți parte dintr-un grup social.</p>}
-        {socialGroups.map((group) => <ParishionerGroupRoster group={group} readOnly={readOnly} forwardNotifications={forwardedGroups.has(group.groupId)} />)}
+        {socialGroups.map((group) => <ParishionerGroupRoster group={group} readOnly={readOnly} forwardedMembers={forwardedMembers} />)}
         {canRequestSocialGroup && (
           <form class="create-form" data-action="solicita-grup">
             <label class="field"><span>Numele grupului</span><input class="input" name="name" required minlength="2" maxlength="80" /></label>

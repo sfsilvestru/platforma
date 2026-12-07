@@ -89,8 +89,14 @@ export const POST: APIRoute = async ({ request, url, locals }) => {
       break;
     }
     case 'notificari': {
-      if (!isUuid(body.groupId) || typeof body.enabled !== 'boolean') return jsonResponse({ error: 'Cerere invalidă.' }, 400);
-      result = await locals.supabase.rpc('set_group_forward_notifications', { p_group: body.groupId, p_enabled: body.enabled });
+      if (!isUuid(body.groupId) || !isUuid(body.profileId) || typeof body.enabled !== 'boolean') {
+        return jsonResponse({ error: 'Cerere invalidă.' }, 400);
+      }
+      result = await locals.supabase.rpc('set_group_member_notifications', {
+        p_group: body.groupId,
+        p_member: body.profileId,
+        p_enabled: body.enabled,
+      });
       break;
     }
     default:

@@ -429,6 +429,9 @@ describe('administrarea globală a familiei și grupurilor sociale', () => {
     )).rows.map((row) => [row.profile_id, row.is_admin])).toEqual(expect.arrayContaining([
       [noAccess, false], [relative, true], [stranger, false],
     ]));
+    // Membrii adăugați de manager intră direct, fără acceptarea invitației.
+    expect(await as<{ member_state: string }>(stranger, 'select member_state from public.my_groups() where group_id = $1', [family]))
+      .toEqual([{ member_state: 'activ' }]);
   });
 
   it('protejează snapshot-ul, mută apartenențele și procesează cereri cu sau fără e-mail', async () => {
@@ -443,17 +446,13 @@ describe('administrarea globală a familiei și grupurilor sociale', () => {
       'select public.group_management_create_group($1, $2) as id', ['familie', seal('Familia Manager')],
     ))[0].id;
     await as(manager, 'select public.group_management_set_member($1, $2, true, true, false)', [family, familyAdmin]);
-    await as(familyAdmin, 'select public.respond_group_invitation($1, true)', [family]);
     await as(manager, 'select public.group_management_set_member($1, $2, true, false, false)', [family, member]);
-    await as(member, 'select public.respond_group_invitation($1, true)', [family]);
 
     const social = (await as<{ id: string }>(manager,
       'select public.group_management_create_group($1, $2) as id', ['social', seal('Grup Manager')],
     ))[0].id;
     await as(manager, 'select public.group_management_set_member($1, $2, true, true, false)', [social, socialAdmin]);
-    await as(socialAdmin, 'select public.respond_group_invitation($1, true)', [social]);
     await as(manager, 'select public.group_management_set_member($1, $2, true, false, false)', [social, member]);
-    await as(member, 'select public.respond_group_invitation($1, true)', [social]);
     expect(await as<{ group_id: string }>(member, 'select group_id from public.my_groups() order by kind'))
       .toEqual([{ group_id: family }, { group_id: social }]);
 
@@ -509,7 +508,6 @@ describe('administrarea globală a familiei și grupurilor sociale', () => {
       'select public.group_management_create_group($1, $2) as id', ['familie', seal('Familia fără admin')],
     ))[0].id;
     await as(manager, 'select public.group_management_set_member($1, $2, true, true, false)', [emptyFamily, socialAdmin]);
-    await as(socialAdmin, 'select public.respond_group_invitation($1, true)', [emptyFamily]);
     await as(manager, 'select public.group_management_set_member($1, $2, true, false, false)', [emptyFamily, socialAdmin]);
     expect((await db.query('select 1 from public.groups where id = $1', [emptyFamily])).rows).toEqual([]);
   });

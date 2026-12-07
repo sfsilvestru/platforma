@@ -45,27 +45,32 @@ async function todaySlotWithMember() {
 describe('notificările membrilor pentru administratorul grupului', () => {
   it('chemarea membrului ajunge la administrator doar dacă a ales asta', async () => {
     await as(owner, 'select public.save_push_subscription($1, $2)', [lookup('telefon-parinte'), seal('{"endpoint":"p"}')]);
-    expect(await as(owner, 'select forward_notifications from public.group_notification_settings()'))
-      .toEqual([{ forward_notifications: false }]);
-    await expect(as(member, 'select public.set_group_forward_notifications($1, true)', [group])).rejects.toThrow(/Neautorizat/);
+    expect(await as(owner, 'select * from public.group_member_notification_settings()')).toEqual([]);
+    await expect(as(member, 'select public.set_group_member_notifications($1, $2, true)', [group, owner])).rejects.toThrow(/Neautorizat/);
 
     const slot = await todaySlotWithMember();
     await as(priest, 'select public.call_confession_attendee($1, 1)', [slot]);
     expect(await as(priest, 'select * from public.claim_push_messages(10)')).toEqual([]);
 
-    await as(owner, 'select public.set_group_forward_notifications($1, true)', [group]);
+    await as(owner, 'select public.set_group_member_notifications($1, $2, true)', [group, member]);
+    expect(await as(owner, 'select group_id, member_profile_id from public.group_member_notification_settings()'))
+      .toEqual([{ group_id: group, member_profile_id: member }]);
     await db.query("update public.confession_notices set created_at = now() - interval '2 minutes'");
     await as(priest, 'select public.call_confession_attendee($1, 1)', [slot]);
     expect(await as(priest, 'select topic from public.claim_push_messages(10)')).toEqual([{ topic: 'chemare' }]);
+
+    // Retragerea calității de administrator șterge și alegerile lui.
+    await db.query('update public.group_members set is_admin = false where group_id = $1 and profile_id = $2', [group, owner]);
+    expect((await db.query('select 1 from public.group_notification_forwards')).rows).toEqual([]);
   });
 
   it('administratorul secundar poate activa notificările și este destinatar', async () => {
     await as(owner, 'select public.set_group_member_admin($1, $2, true)', [group, member]);
     await as(member, 'select public.save_push_subscription($1, $2)', [lookup('telefon-membru'), seal('{"endpoint":"m"}')]);
     await as(owner, 'select public.save_push_subscription($1, $2)', [lookup('telefon-parinte'), seal('{"endpoint":"p"}')]);
-    await as(owner, 'select public.set_group_forward_notifications($1, true)', [group]);
-    expect(await as(member, 'select forward_notifications from public.group_notification_settings()'))
-      .toEqual([{ forward_notifications: true }]);
+    await expect(as(owner, 'select public.set_group_member_notifications($1, $2, true)', [group, owner])).rejects.toThrow(/invalid/);
+    await as(owner, 'select public.set_group_member_notifications($1, $2, true)', [group, member]);
+    expect(await as(member, 'select * from public.group_member_notification_settings()')).toEqual([]);
     const slot = await todaySlotWithMember();
     await as(priest, 'select public.call_confession_attendee($1, 1)', [slot]);
     expect(await as<{ topic: string }>(priest, 'select topic from public.claim_push_messages(10)'))
